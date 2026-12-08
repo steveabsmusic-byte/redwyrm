@@ -702,3 +702,4 @@ a.mkt-row:hover { border-color: rgba(240, 178, 74, .55); }
 .oauth-google b { color: #4285f4; font-family: Arial, sans-serif; font-size: 18px; }
 .oauth-apple { background: #000; color: #fff; border-color: #333; }
 .oauth small { text-align: center; }
+.gis-btn { display: flex; justify-content: center; min-height: 44px; }

@@ -1,6 +1,6 @@
 // Il tuo account: registrazione con nome utente e password, accesso, uscita, cambio password, cancellazione.
-import React, { useEffect, useState } from 'react';
-import { account, register, login, logout, changePassword, renameProfile, deleteAccount, enter, USERNAME_RE, externalProviders, oauth } from './lib/cloud.js';
+import React, { useEffect, useRef, useState } from 'react';
+import { account, register, login, logout, changePassword, renameProfile, deleteAccount, enter, USERNAME_RE, externalProviders, oauth, renderGoogleButton } from './lib/cloud.js';
 
 export function AccountPanel({ t, onChange }) {
   const [acc, setAcc] = useState(undefined); // undefined = caricamento
@@ -99,7 +99,7 @@ export function AccountPanel({ t, onChange }) {
       {err && <p className="err">{err}</p>}
       {(ext.google || ext.apple) && (
         <div className="oauth">
-          {ext.google && <button className="btn wide oauth-google" onClick={() => run(() => oauth('google'))}><b>G</b> {t('acc_google')}</button>}
+          {ext.google && <GoogleButton t={t} onDone={() => refresh()} onFallback={() => run(() => oauth('google'))} onError={() => setErr(t('cloudError'))} />}
           {ext.apple && <button className="btn wide oauth-apple" onClick={() => run(() => oauth('apple'))}> {t('acc_apple')}</button>}
           <small className="hint">{t('acc_or')}</small>
         </div>
@@ -132,4 +132,18 @@ export function AccountPanel({ t, onChange }) {
       )}
     </div>
   );
+}
+
+/** Pulsante ufficiale di Google; se non si carica (rete, blocchi) torna al pulsante classico. */
+function GoogleButton({ t, onDone, onFallback, onError }) {
+  const ref = useRef(null);
+  const [failed, setFailed] = useState(false);
+  const lang = (document.documentElement.lang || navigator.language || 'it').slice(0, 2);
+  useEffect(() => {
+    let alive = true;
+    renderGoogleButton(ref.current, { lang, onDone, onError }).catch(() => alive && setFailed(true));
+    return () => { alive = false; };
+  }, []); // eslint-disable-line
+  if (failed) return <button className="btn wide oauth-google" onClick={onFallback}><b>G</b> {t('acc_google')}</button>;
+  return <div className="gis-btn" ref={ref} />;
 }

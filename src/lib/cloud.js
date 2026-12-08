@@ -184,3 +184,40 @@ export async function oauth(provider) {
   const { error } = await sb().auth.signInWithOAuth({ provider, options: { redirectTo } });
   if (error) throw new Error('cloud');
 }
+
+// Pulsante ufficiale di Google (Google Identity Services): la finestra di Google mostra il sito dell'app
+// invece dell'indirizzo tecnico di Supabase. Il Client ID è pubblico per natura.
+export const GOOGLE_CLIENT_ID = '709330180347-7fhv1l2jvr4iltqnc7fhkis125cdn440.apps.googleusercontent.com';
+let gisLoad = null;
+export function loadGoogleIdentity() {
+  if (window.google?.accounts?.id) return Promise.resolve(window.google);
+  if (!gisLoad) {
+    gisLoad = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = 'https://accounts.google.com/gsi/client';
+      s.async = true;
+      s.onload = () => resolve(window.google);
+      s.onerror = () => { gisLoad = null; reject(new Error('gis')); };
+      document.head.appendChild(s);
+    });
+  }
+  return gisLoad;
+}
+const sha256hex = async (txt) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(txt)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+/** Disegna il pulsante Google in `el`; onDone viene chiamato dopo l'accesso a Supabase. */
+export async function renderGoogleButton(el, { lang = 'it', onDone, onError } = {}) {
+  const google = await loadGoogleIdentity();
+  const raw = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(24))));
+  const hashed = await sha256hex(raw);
+  google.accounts.id.initialize({
+    client_id: GOOGLE_CLIENT_ID,
+    nonce: hashed,
+    use_fedcm_for_prompt: true,
+    callback: async (resp) => {
+      const { error } = await sb().auth.signInWithIdToken({ provider: 'google', token: resp.credential, nonce: raw });
+      if (error) onError?.(error); else onDone?.();
+    },
+  });
+  el.innerHTML = '';
+  google.accounts.id.renderButton(el, { theme: 'filled_black', size: 'large', shape: 'pill', text: 'continue_with', locale: lang, width: Math.min(360, el.clientWidth || 320) });
+}

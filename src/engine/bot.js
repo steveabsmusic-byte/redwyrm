@@ -13,7 +13,8 @@ export function botAction(R, s, pid) {
       case 'declareBlockers': return { type: 'declareBlockers', blocks: chooseBlocks(R, s, pid) };
       case 'chooseTargets': {
         const fx = targetEffects(d.item.effects);
-        return { type: 'chooseTargets', targets: d.specs.map((sp, i) => pickTarget(R, s, pid, sp, fx[i], d.item.source) ?? null) };
+        // inneschi obbligatori: se non c'è un bersaglio "buono" se ne sceglie comunque uno legale (603.3d)
+        return { type: 'chooseTargets', targets: d.specs.map((sp, i) => { const t = pickTarget(R, s, pid, sp, fx[i], d.item.source); return t ?? (sp.optional ? null : R.allTargets(s, sp, pid, d.item.source)[0] ?? null); }) };
       }
       case 'discard': case 'discardEffect': {
         const hand = [...s.players[pid].hand].sort((a, b) => keepScore(R, s, pid, a) - keepScore(R, s, pid, b));

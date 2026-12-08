@@ -1,8 +1,9 @@
 // Community: account con un nome, mazzi pubblici, voti.
 import React, { useEffect, useState } from 'react';
+import { AccountPanel } from './account.jsx';
 import { ColorDots, MAIN_FORMATS, fmtName } from './components.jsx';
 import { newDeck, saveDeck, deckCount } from './lib/decks.js';
-import { currentProfile, enter, listPublic, myVotes, vote, publishDeck, unpublish } from './lib/cloud.js';
+import { currentProfile, listPublic, myVotes, vote, publishDeck, unpublish } from './lib/cloud.js';
 
 const COLOR_ORDER = 'WUBRG';
 
@@ -33,10 +34,6 @@ export function CommunityView({ engine, decks, refresh, ltext, t, toast }) {
   };
   useEffect(() => { if (me !== undefined) { const id = setTimeout(() => load(0), q ? 350 : 0); return () => clearTimeout(id); } return undefined; }, [order, format, q, me]); // eslint-disable-line
 
-  const doEnter = async () => {
-    setErr('');
-    try { setMe(await enter(name)); } catch (e) { setErr(e.message === 'name_taken' ? t('nameTaken') : t('cloudError')); }
-  };
   const doVote = async (row, v) => {
     const cur = votes[row.id] || 0;
     const next = cur === v ? 0 : v;
@@ -75,15 +72,7 @@ export function CommunityView({ engine, decks, refresh, ltext, t, toast }) {
       <h1 className="view-title">{t('commTitle')}</h1>
       <p className="view-sub">{t('commSub')}</p>
 
-      {me === null && (
-        <div className="panel">
-          <label className="field"><span>{t('yourName')}</span>
-            <input value={name} maxLength={32} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && doEnter()} />
-          </label>
-          <button className="btn primary wide" onClick={doEnter} disabled={name.trim().length < 2}>🍺 {t('enter')}</button>
-          <p className="hint">{t('accountNote')}</p>
-        </div>
-      )}
+      <AccountPanel t={t} onChange={setMe} />
 
       {me && decks.length > 0 && (
         <div className="panel">

@@ -24,7 +24,8 @@ import StreamJson from 'stream-json';
 import StreamArrayMod from 'stream-json/streamers/StreamArray.js';
 import StreamObjectMod from 'stream-json/streamers/StreamObject.js';
 import PickMod from 'stream-json/filters/Pick.js';
-import { TEXT_SHARDS, shardOf, shardFile } from '../src/lib/shard.js';
+import crypto from 'node:crypto';
+import { TEXT_SHARDS, shardOf, shardFile, printFile } from '../src/lib/shard.js';
 
 const { parser } = StreamJson;
 const { streamArray } = StreamArrayMod;
@@ -39,7 +40,7 @@ const args = Object.fromEntries(
 );
 
 // Aumentare quando cambia la forma dei file: l'app rifiuta dati che non sa leggere.
-const DATA_FORMAT = 3;
+const DATA_FORMAT = 4;
 const LANGS = ['it', 'es', 'fr', 'de', 'pt', 'ja'];
 const SKIP_LAYOUTS = new Set([
   'token', 'double_faced_token', 'emblem', 'art_series', 'planar', 'scheme', 'vanguard', 'augment', 'host',
@@ -125,6 +126,26 @@ function better(a, b) {
 }
 
 // ---------- 1. carte ----------
+
+// Una stampa in forma compatta:
+// [id, set, numero, rarità, data, segni, eur, eurFoil, usd, usdFoil, artista, illustrazione, lingua, facce]
+// segni: B senza bordo, S showcase, X arte estesa, F arte intera, E etched, P promo, T senza testo, R cornice retrò,
+//        N numerata, f esiste in foil, n esiste non foil
+const printRow = (c) => {
+  const fe = c.frame_effects || [];
+  const fin = c.finishes || [];
+  const flags = [
+    c.border_color === 'borderless' && 'B', fe.includes('showcase') && 'S', fe.includes('extendedart') && 'X', c.full_art && 'F',
+    fin.includes('etched') && 'E', c.promo && 'P', c.textless && 'T', (c.frame === '1993' || c.frame === '1997') && 'R',
+    (c.promo_types || []).includes('serialized') && 'N', fin.includes('foil') && 'f', fin.includes('nonfoil') && 'n',
+  ].filter(Boolean).join('');
+  const ill = (c.illustration_id || c.card_faces?.[0]?.illustration_id || '').slice(0, 8);
+  const dual = !c.image_uris && c.card_faces?.[1]?.image_uris ? 2 : 1;
+  return [c.id, c.set, c.collector_number, (c.rarity || 'c')[0], c.released_at || '', flags,
+    num(c.prices?.eur), num(c.prices?.eur_foil), num(c.prices?.usd), num(c.prices?.usd_foil),
+    c.artist || c.card_faces?.[0]?.artist || '', ill, c.lang === 'en' ? '' : c.lang, dual];
+};
+
 async function buildCards() {
   const source = args.cards || (await scryfallBulkUri('all_cards'));
   console.log('Carte da:', source);
@@ -132,6 +153,8 @@ async function buildCards() {
   const best = new Map(); // oracle_id -> card (en)
   const paper = new Set(); // oracle_id esistenti su carta
   const minPrice = new Map(); // oracle_id -> {eur, usd}
+  const prints = new Map(); // oracle_id -> stampe su carta (inglese + illustrazioni uniche in altre lingue)
+  const sets = {}; // codice -> [nome, data, tipo]
   const printed = Object.fromEntries(LANGS.map((l) => [l, new Map()])); // lang -> oracle_id -> [name,type,text]
   const typeVotes = Object.fromEntries(LANGS.map((l) => [l, new Map()])); // lang -> local -> Map(en->n)
   const kwVotes = Object.fromEntries(LANGS.map((l) => [l, new Map()]));
@@ -155,6 +178,8 @@ async function buildCards() {
     if (isPaper) {
       paper.add(oid);
       if (global.__printOracle) global.__printOracle.set(c.id, oid);
+      if (!sets[c.set]) sets[c.set] = [c.set_name, c.released_at || '', c.set_type];
+      (prints.get(oid) || prints.set(oid, []).get(oid)).push(printRow(c));
       const p = minPrice.get(oid) || { eur: null, usd: null };
       const eur = num(c.prices?.eur), usd = num(c.prices?.usd);
       if (eur != null && (p.eur == null || eur < p.eur)) p.eur = eur;
@@ -196,6 +221,19 @@ async function buildCards() {
     }
   }
   console.log(`Stampe lette: ${n}. Carte uniche (en): ${best.size}. Esistenti su carta: ${paper.size}`);
+  // stampe: tutte quelle inglesi + quelle in altre lingue con un'illustrazione che in inglese non esiste
+  for (const [oid, list] of prints) {
+    const enArt = new Set(list.filter((r) => !r[12]).map((r) => r[11]));
+    const seen = new Set();
+    const keep = list.filter((r) => {
+      if (!r[12]) return true;
+      if (enArt.has(r[11]) || seen.has(r[11])) return false;
+      seen.add(r[11]);
+      return true;
+    });
+    keep.sort((a, b) => (b[4] || '').localeCompare(a[4] || '') || a[1].localeCompare(b[1]));
+    prints.set(oid, keep);
+  }
 
   const cards = [];
   for (const [oid, c] of best) {
@@ -265,7 +303,7 @@ async function buildCards() {
     names[l] = [];
     for (const [oid, [nm, tl, tx]] of printed[l]) if (valid.has(oid)) names[l].push([oid, nm, tl, tx]);
   }
-  return { cards, dict, names };
+  return { prints, sets, cards, dict, names };
 }
 
 // ---------- 2. combo ----------
@@ -428,7 +466,7 @@ async function cardTraderPrices(put, out) {
 const t0 = Date.now();
 fs.mkdirSync(OUT, { recursive: true });
 if (process.env.CARDTRADER_TOKEN) global.__printOracle = new Map(); // serve solo per abbinare le stampe di CardTrader
-const { cards, dict, names } = await buildCards();
+const { prints, sets, cards, dict, names } = await buildCards();
 const byName = new Map();
 for (const c of cards) {
   byName.set(c.n, c);
@@ -447,12 +485,27 @@ for (const k of comboData.combos) {
 comboData.shards = TEXT_SHARDS;
 
 const files = {};
+const hashes = {}; // impronta di ogni file: l'app riscarica solo quelli cambiati
 const write = (name, data) => {
   const body = JSON.stringify(data);
   fs.writeFileSync(path.join(OUT, name), body);
   files[name] = body.length;
+  hashes[name] = crypto.createHash('sha1').update(body).digest('hex').slice(0, 16);
 };
+// i dati che cambiano ogni giorno (prezzi minimi e popolarità) stanno in un file piccolo a parte,
+// così il grande file delle carte resta uguale da un giorno all'altro e non va riscaricato
+const daily = {};
+for (const c of cards) {
+  daily[c.id] = [c.eur, c.usd, c.er];
+  delete c.eur; delete c.usd; delete c.er;
+}
 write('cards.json', cards);
+write('daily.json', daily);
+// stampe e versioni alternative, in pacchetti scaricati quando apri una carta
+const pshards = Array.from({ length: TEXT_SHARDS }, () => ({}));
+for (const [oid, list] of prints) if (cardIndex.has(oid)) pshards[shardOf(oid)][oid] = list;
+pshards.forEach((sh, i) => write(printFile(i), sh));
+write('sets.json', sets);
 write('dict.json', dict);
 for (const l of LANGS) write(`names-${l}.json`, names[l]);
 // indice leggero: oracle_id -> nomi in tutte le lingue (per cercare in qualsiasi lingua)
@@ -467,7 +520,7 @@ shards.forEach((sh, i) => write(shardFile(i), sh));
 const version = new Date().toISOString();
 fs.writeFileSync(
   path.join(OUT, 'manifest.json'),
-  JSON.stringify({ format: DATA_FORMAT, version, cards: cards.length, combos: comboData.combos.length, langs: LANGS, files }, null, 1)
+  JSON.stringify({ format: DATA_FORMAT, version, cards: cards.length, combos: comboData.combos.length, langs: LANGS, files, hashes }, null, 1)
 );
 console.log(`Fatto in ${((Date.now() - t0) / 1000).toFixed(1)}s →`, OUT);
 console.log(Object.entries(files).map(([k, v]) => `  ${k}: ${(v / 1e6).toFixed(2)} MB`).join('\n'));

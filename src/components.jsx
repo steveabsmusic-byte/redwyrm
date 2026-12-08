@@ -1,3 +1,5 @@
+import { PrintsSection } from './prints.jsx';
+import { printImg, preferredPrint, cardImg } from './lib/art.js';
 import { cardMarketPrices, marketUrl, money, getPriceSettings } from './lib/prices.js';
 import React, { useEffect, useState } from 'react';
 
@@ -73,7 +75,7 @@ export function CardTile({ card, ltext, onOpen, badges, missing, onAdd }) {
   return (
     <button className={`tile ${missing ? 'tile-missing' : ''}`} onClick={() => onOpen(card)}>
       {card.img?.n && !broken ? (
-        <img src={card.img.n} alt={card.n} loading="lazy" decoding="async" onError={() => setBroken(true)} />
+        <img src={cardImg(card)} alt={card.n} loading="lazy" decoding="async" onError={() => setBroken(true)} />
       ) : (
         <div className="tile-text">
           <strong>{local || card.n}</strong>
@@ -104,9 +106,11 @@ export function CardTile({ card, ltext, onOpen, badges, missing, onAdd }) {
 export function CardSheet({ card, ltext, lang, t, onClose, onAdvise, comboCount, addSlot, prices }) {
   const [face, setFace] = useState(0);
   const [broken, setBroken] = useState(false);
+  const [print, setPrint] = useState(null); // stampa scelta nella sezione "Stampe e versioni"
   useEffect(() => {
     setFace(0);
     setBroken(false);
+    setPrint(null);
     const onKey = (e) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', onKey);
     document.body.classList.add('noscroll');
@@ -115,7 +119,10 @@ export function CardSheet({ card, ltext, lang, t, onClose, onAdvise, comboCount,
   if (!card) return null;
   const local = ltext?.[card.id];
   const faces = card.faces;
-  const img = faces?.[face]?.img || (face === 0 ? card.img?.n : null) || card.img?.n;
+  const pref = preferredPrint(card.id);
+  const img = print ? printImg(print[0], 'normal', print[13] === 2 ? face : 0)
+    : pref ? printImg(pref.id, 'normal', pref.dual ? face : 0)
+      : faces?.[face]?.img || (face === 0 ? card.img?.n : null) || card.img?.n;
   const cm = card.buy?.cm || `https://www.cardmarket.com/en/Magic/Products/Search?searchString=${encodeURIComponent(card.n)}`;
 
   return (
@@ -178,6 +185,8 @@ export function CardSheet({ card, ltext, lang, t, onClose, onAdvise, comboCount,
               {card.sf && <a className="btn ghost" href={card.sf} target="_blank" rel="noopener noreferrer">Scryfall ↗</a>}
             </div>
           </section>
+
+          <PrintsSection card={card} t={t} selected={print?.[0]} onSelect={(r) => { setPrint(r); setBroken(false); document.querySelector('.sheet')?.scrollTo({ top: 0, behavior: 'smooth' }); }} />
 
           <section>
             <h3>{t('legal')}</h3>

@@ -1,3 +1,4 @@
+import { mergeDaily } from '../src/lib/daily.js';
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import { SearchEngine } from '../src/lib/search.js';
@@ -9,7 +10,7 @@ import * as P from '../src/lib/playtest.js';
 const load = (f) => JSON.parse(fs.readFileSync(new URL(`../public/data/${f}`, import.meta.url)));
 globalThis.btoa ??= (s) => Buffer.from(s, 'binary').toString('base64');
 globalThis.atob ??= (s) => Buffer.from(s, 'base64').toString('binary');
-const eng = new SearchEngine({ cards: load('cards.json'), dict: load('dict.json'), lnames: load('lnames.json') });
+const eng = new SearchEngine({ cards: mergeDaily(load('cards.json'), load('daily.json')), dict: load('dict.json'), lnames: load('lnames.json') });
 const a = new Assistant(eng, load('combos.json'));
 let pass = 0; const t = (l, f) => { f(); pass++; console.log('ok', l); };
 const id = (n) => eng.cards.find((c) => c.n === n).id;

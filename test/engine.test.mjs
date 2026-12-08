@@ -1,3 +1,4 @@
+import { mergeDaily } from '../src/lib/daily.js';
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import { SearchEngine } from '../src/lib/search.js';
@@ -5,7 +6,7 @@ import { compileCard, parseEffect } from '../src/engine/compile.js';
 import { Rules } from '../src/engine/game.js';
 import { botAction } from '../src/engine/bot.js';
 const load = (f) => JSON.parse(fs.readFileSync(new URL(`../public/data/${f}`, import.meta.url)));
-const eng = new SearchEngine({ cards: load('cards.json'), dict: load('dict.json'), lnames: load('lnames.json') });
+const eng = new SearchEngine({ cards: mergeDaily(load('cards.json'), load('daily.json')), dict: load('dict.json'), lnames: load('lnames.json') });
 const R = new Rules(eng);
 let pass = 0; const t = (l, f) => { f(); pass++; console.log('ok', l); };
 const C = (n) => eng.cards.find((c) => c.n === n);

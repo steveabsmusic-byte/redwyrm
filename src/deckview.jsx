@@ -2,6 +2,7 @@
 import React, { useMemo, useState } from 'react';
 import { ManaCost, ColorDots } from './components.jsx';
 import { isLand } from './lib/deckstats.js';
+import { cardImg } from './lib/art.js';
 
 const TYPE_ORDER = ['Creature', 'Planeswalker', 'Battle', 'Instant', 'Sorcery', 'Artifact', 'Enchantment', 'Land', 'Other'];
 const typeOf = (c) => (isLand(c) ? 'Land' : TYPE_ORDER.find((x) => new RegExp(`\\b${x}\\b`).test((c.tl || '').split(' // ')[0])) || 'Other');
@@ -88,7 +89,7 @@ export function DeckCards({ engine, deck, ltext, t, onOpen, onQty }) {
   );
   const Img = ({ c, n, cls }) => (
     <div className={`dv-card ${cls || ''}`} onClick={() => onOpen(c)} role="button" tabIndex={0}>
-      {c.img?.n ? <img src={c.img.n} alt={name(c)} loading="lazy" draggable="false" /> : <span className="dv-noimg">{name(c)}</span>}
+      {c.img?.n ? <img src={cardImg(c)} alt={name(c)} loading="lazy" draggable="false" /> : <span className="dv-noimg">{name(c)}</span>}
       {n > 1 && <span className="dv-badge">×{n}</span>}
       <Qty c={c} n={n} />
     </div>

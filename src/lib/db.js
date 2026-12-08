@@ -1,10 +1,12 @@
 // Archivio locale (IndexedDB): il database delle carte vive sul dispositivo e funziona offline.
-import { shardOf, shardFile, TEXT_SHARDS } from './shard.js';
+import { shardOf, shardFile, printFile, TEXT_SHARDS } from './shard.js';
+import { mergeDaily } from './daily.js';
+export { mergeDaily };
 const DB = 'redwyrm';
 const STORE = 'files';
 const BASE = `${import.meta.env.BASE_URL}data/`;
 /** Formato dei dati che questa versione dell'app sa leggere (vedi DATA_FORMAT in scripts/build-data.mjs). */
-export const DATA_FORMAT = 3;
+export const DATA_FORMAT = 4;
 
 /** Dati più nuovi dell'app: l'app va aggiornata prima di scaricarli. */
 export class AppOutdatedError extends Error {}
@@ -53,32 +55,50 @@ async function fetchJson(name, onBytes) {
 export async function loadLocal(lang) {
   const manifest = await getFile('manifest');
   if (!manifest) return null;
-  const [cards, dict, lnames, combos, names, prices] = await Promise.all([
+  const [cards, dict, lnames, combos, names, prices, daily] = await Promise.all([
     getFile('cards.json'), getFile('dict.json'), getFile('lnames.json'), getFile('combos.json'),
     lang !== 'en' ? getFile(`names-${lang}.json`) : null,
-    getFile('prices.json'),
+    getFile('prices.json'), getFile('daily.json'),
   ]);
   if (!cards) return null;
+  mergeDaily(cards, daily);
   return { manifest, cards, dict, lnames, combos: combos || [], names: names || [], prices: prices || null };
 }
 
+/** Il file sul dispositivo è uguale a quello pubblicato? (impronta nel manifest) */
+async function fresh(remote, f) {
+  const h = remote.hashes?.[f];
+  if (!h) return (await getFile(`${f}.v`)) === remote.version;
+  return (await getFile(`${f}.h`)) === h;
+}
+async function store(remote, f, v) {
+  await putFile(f, v);
+  if (remote.hashes?.[f]) await putFile(`${f}.h`, remote.hashes[f]);
+  await putFile(`${f}.v`, remote.version);
+}
+
 /**
- * Controlla se online c'è una versione più recente e la scarica.
- * Prima le carte (così la ricerca è pronta subito), poi le combo in sottofondo.
+ * Controlla se online c'è una versione più recente e scarica solo i file cambiati.
+ * Prima le carte (così la ricerca è pronta subito), poi combo e prezzi, poi le spiegazioni in sottofondo.
  */
 export async function syncRemote(lang, onProgress, onCoreReady) {
   const remote = await fetchJson('manifest.json');
   if ((remote.format || 1) > DATA_FORMAT) throw new AppOutdatedError(`dati formato ${remote.format}, app formato ${DATA_FORMAT}`);
   const local = await getFile('manifest');
-  const sameVersion = local && local.version === remote.version && (local.format || 1) === (remote.format || 1);
-  const needLang = lang !== 'en' && (await getFile(`names-${lang}.json.v`)) !== remote.version;
-  const needCombos = (await getFile('combos.json.v')) !== remote.version;
-  const needPrices = !!remote.files?.['prices.json'] && (await getFile('prices.json.v')) !== remote.version;
-  if (sameVersion && !needLang && !needCombos && !needPrices) return { updated: false, manifest: local };
-
-  const core = sameVersion ? [] : ['cards.json', 'dict.json', 'lnames.json'];
-  if (needLang) core.push(`names-${lang}.json`);
-  const all = [...core, ...(needCombos ? ['combos.json'] : []), ...(needPrices ? ['prices.json'] : [])];
+  const sameFormat = local && (local.format || 1) === (remote.format || 1);
+  const coreNames = ['cards.json', 'dict.json', 'lnames.json', 'daily.json', 'sets.json', ...(lang !== 'en' ? [`names-${lang}.json`] : [])].filter((f) => remote.files?.[f] != null);
+  const extraNames = ['combos.json', 'prices.json'].filter((f) => remote.files?.[f] != null);
+  const core = [];
+  for (const f of coreNames) if (!sameFormat || !(await fresh(remote, f))) core.push(f);
+  const extra = [];
+  for (const f of extraNames) if (!sameFormat || !(await fresh(remote, f))) extra.push(f);
+  const versionChanged = !local || local.version !== remote.version;
+  if (!core.length && !extra.length) {
+    if (versionChanged) await putFile('manifest', remote);
+    if (remote.files?.[shardFile(0)]) downloadTexts(remote).catch(() => {});
+    return { updated: false, manifest: remote };
+  }
+  const all = [...core, ...extra];
   const total = all.reduce((s, f) => s + (remote.files?.[f] || 0), 0) || 1;
   let done = 0;
   const get = async (f) => {
@@ -86,43 +106,34 @@ export async function syncRemote(lang, onProgress, onCoreReady) {
     done += remote.files?.[f] || 0;
     return v;
   };
-
   if (core.length) {
     const fetched = {};
     for (const f of core) fetched[f] = await get(f);
-    for (const [k, v] of Object.entries(fetched)) {
-      await putFile(k, v);
-      if (k.startsWith('names-')) await putFile(`${k}.v`, remote.version);
-    }
+    for (const [k, v] of Object.entries(fetched)) await store(remote, k, v);
     await putFile('manifest', remote);
     try { await navigator.storage?.persist?.(); } catch {}
     await onCoreReady?.();
   }
-  if (needCombos) {
-    await putFile('combos.json', await get('combos.json'));
-    await putFile('combos.json.v', remote.version);
-    if (!core.length) await putFile('manifest', remote);
+  for (const f of extra) {
+    try { await store(remote, f, await get(f)); } catch (e) { if (f === 'combos.json') throw e; }
   }
-  if (needPrices) {
-    try { await putFile('prices.json', await get('prices.json')); await putFile('prices.json.v', remote.version); } catch {}
-  }
+  if (!core.length) await putFile('manifest', remote);
   onProgress?.(1);
-  // spiegazioni delle combo: in sottofondo, un pacchetto piccolo alla volta (niente picchi di memoria)
-  if ((await getFile('combo-text.v')) !== remote.version && remote.files?.[shardFile(0)]) {
-    downloadTexts(remote.version).catch(() => {});
-  }
+  // spiegazioni delle combo: in sottofondo, solo i pacchetti cambiati
+  if (remote.files?.[shardFile(0)]) downloadTexts(remote).catch(() => {});
   return { updated: true, manifest: remote };
 }
 
 let textDownload = null;
-async function downloadTexts(version) {
+async function downloadTexts(remote) {
   if (textDownload) return textDownload;
   textDownload = (async () => {
     for (let i = 0; i < TEXT_SHARDS; i++) {
-      await putFile(shardFile(i), await fetchJson(shardFile(i)));
+      const f = shardFile(i);
+      if (await fresh(remote, f)) continue;
+      await store(remote, f, await fetchJson(f));
       shardCache.delete(i);
     }
-    await putFile('combo-text.v', version);
   })();
   try { await textDownload; } finally { textDownload = null; }
 }
@@ -141,6 +152,29 @@ export async function getComboText(id) {
     if (shardCache.size > 4) shardCache.delete(shardCache.keys().next().value); // poca memoria occupata
   }
   return shardCache.get(i)[id] || null;
+}
+
+const printCache = new Map();
+/** Tutte le stampe di una carta. Il pacchetto si scarica alla prima apertura e resta sul dispositivo. */
+export async function getPrints(oid) {
+  const i = shardOf(oid);
+  if (!printCache.has(i)) {
+    const f = printFile(i);
+    const manifest = await getFile('manifest');
+    let sh = await getFile(f);
+    const stale = manifest?.hashes?.[f] && (await getFile(`${f}.h`)) !== manifest.hashes[f];
+    if (!sh || stale) {
+      try { sh = await fetchJson(f); if (manifest) await store(manifest, f, sh); } catch (e) { if (!sh) throw e; }
+    }
+    printCache.set(i, sh);
+    if (printCache.size > 3) printCache.delete(printCache.keys().next().value);
+  }
+  return printCache.get(i)[oid] || [];
+}
+let setsCache = null;
+export async function getSets() {
+  if (!setsCache) setsCache = (await getFile('sets.json')) || (await fetchJson('sets.json').catch(() => ({})));
+  return setsCache;
 }
 
 export async function storageUsed() {

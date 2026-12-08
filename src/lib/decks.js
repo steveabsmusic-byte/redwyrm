@@ -1,3 +1,4 @@
+import { preferredPrint } from './art.js';
 // Mazzi: archivio sul dispositivo, importazione/esportazione testo, link di condivisione.
 const DB = 'redwyrm-decks';
 const STORE = 'decks';
@@ -92,7 +93,8 @@ export function importText(engine, text, base = newDeck('Mazzo importato')) {
 
 /** Esporta nel formato più diffuso (MTG Arena / Moxfield). */
 export function exportText(engine, deck) {
-  const name = (id) => engine.byId.get(id)?.n || id;
+  // con la versione scelta dall'utente: "1 Nome (SET) 123", formato letto da Arena, Moxfield e Archidekt
+  const name = (id) => { const n = engine.byId.get(id)?.n || id; const p = preferredPrint(id); return p?.set ? `${n} (${p.set.toUpperCase()}) ${p.cn}` : n; };
   const lines = [];
   if (deck.commander.length) {
     lines.push('Commander');

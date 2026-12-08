@@ -7,7 +7,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "data": "node scripts/build-data.mjs",
-    "test": "node test/make-fixtures.mjs && node scripts/build-data.mjs --cards test/fixtures/all_cards.jsonl.gz --combos test/fixtures/variants.json --identifiers test/fixtures/mtgjson-identifiers.json --mtgprices test/fixtures/mtgjson-prices.json --fx 1.1 && node scripts/build-data.mjs --cards test/fixtures/all_cards.json --combos test/fixtures/variants.json --identifiers test/fixtures/mtgjson-identifiers.json --mtgprices test/fixtures/mtgjson-prices.json --fx 1.1 && node test/search.test.mjs && node test/assistant.test.mjs && node test/decks.test.mjs && node test/engine.test.mjs && node test/prices.test.mjs"
+    "test": "node test/make-fixtures.mjs && node scripts/build-data.mjs --cards test/fixtures/all_cards.jsonl.gz --combos test/fixtures/variants.json --identifiers test/fixtures/mtgjson-identifiers.json --mtgprices test/fixtures/mtgjson-prices.json --fx 1.1 && node scripts/build-data.mjs --cards test/fixtures/all_cards.json --combos test/fixtures/variants.json --identifiers test/fixtures/mtgjson-identifiers.json --mtgprices test/fixtures/mtgjson-prices.json --fx 1.1 && node test/search.test.mjs && node test/assistant.test.mjs && node test/decks.test.mjs && node test/engine.test.mjs && node test/prices.test.mjs && node test/prints.test.mjs"
   },
   "dependencies": {
     "@fontsource/cinzel": "^5.3.1",

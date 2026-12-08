@@ -97,3 +97,74 @@ export function openRoom(code, { role, onMessage, onPresence }) {
     close: () => { try { ch.send({ type: 'broadcast', event: 'msg', payload: { t: 'bye' } }); } catch {} sb().removeChannel(ch); },
   };
 }
+
+// ----------------------------------------------------------------- account con nome utente e password
+// Niente email: l'indirizzo è costruito dal nome utente e non riceve mai messaggi (conferma email disattivata).
+// Così ci si registra in un attimo e non raccogliamo dati personali; in cambio la password non si può recuperare.
+export const ACCOUNT_DOMAIN = 'players.redwyrm.app';
+export const USERNAME_RE = /^[a-z0-9][a-z0-9._-]{2,19}$/;
+const emailOf = (u) => `${u.trim().toLowerCase()}@${ACCOUNT_DOMAIN}`;
+const userOf = (email) => (email && email.endsWith(`@${ACCOUNT_DOMAIN}`) ? email.split('@')[0] : null);
+const mapErr = (e) => {
+  const m = `${e?.code || ''} ${e?.message || ''}`.toLowerCase();
+  if (/already|exists|registered/.test(m)) return 'username_taken';
+  if (/invalid login|invalid_credentials/.test(m)) return 'bad_login';
+  if (/password/.test(m) && /(short|weak|least|characters)/.test(m)) return 'weak_password';
+  if (/confirm/.test(m)) return 'confirm_required';
+  return 'cloud';
+};
+
+export async function account() {
+  const { data: { session } } = await sb().auth.getSession();
+  if (!session) return null;
+  const u = session.user;
+  const { data: profile } = await sb().from('profiles').select('id,name,created_at').eq('id', u.id).maybeSingle();
+  return { id: u.id, anonymous: !!u.is_anonymous, username: userOf(u.email), profile };
+}
+async function ensureProfile(id, name) {
+  const { error } = await sb().from('profiles').upsert({ id, name });
+  if (error) throw new Error(error.code === '23505' ? 'name_taken' : 'cloud');
+}
+/** Registrazione. Se stai già usando un account senza nome (anonimo), lo trasforma: mazzi pubblicati e voti restano tuoi. */
+export async function register({ username, password, name }) {
+  username = username.trim().toLowerCase();
+  if (!USERNAME_RE.test(username)) throw new Error('bad_username');
+  if ((password || '').length < 8) throw new Error('weak_password');
+  const display = (name || username).trim().replace(/\s+/g, ' ').slice(0, 32);
+  const { data: { session } } = await sb().auth.getSession();
+  if (session?.user?.is_anonymous) {
+    const { data, error } = await sb().auth.updateUser({ email: emailOf(username), password });
+    if (error) throw new Error(mapErr(error));
+    if (data.user?.email !== emailOf(username) && data.user?.new_email) throw new Error('confirm_required');
+    await ensureProfile(data.user.id, display);
+    return account();
+  }
+  const { data, error } = await sb().auth.signUp({ email: emailOf(username), password });
+  if (error) throw new Error(mapErr(error));
+  if (!data.session) throw new Error('confirm_required');
+  await ensureProfile(data.user.id, display);
+  return account();
+}
+export async function login({ username, password }) {
+  const { error } = await sb().auth.signInWithPassword({ email: emailOf(username), password });
+  if (error) throw new Error(mapErr(error));
+  return account();
+}
+export async function logout() { await sb().auth.signOut(); }
+export async function changePassword(password) {
+  if ((password || '').length < 8) throw new Error('weak_password');
+  const { error } = await sb().auth.updateUser({ password });
+  if (error) throw new Error(mapErr(error));
+}
+export async function renameProfile(name) {
+  const a = await account();
+  if (!a) throw new Error('cloud');
+  await ensureProfile(a.id, name.trim().replace(/\s+/g, ' ').slice(0, 32));
+  return account();
+}
+/** Cancella per sempre l'account: profilo, mazzi pubblicati e voti. I mazzi sul dispositivo restano. */
+export async function deleteAccount() {
+  const { error } = await sb().rpc('delete_my_account');
+  if (error) throw new Error('cloud');
+  await sb().auth.signOut({ scope: 'local' }).catch(() => {});
+}

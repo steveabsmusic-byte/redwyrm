@@ -4,6 +4,7 @@ import { Rules, STEPS } from './engine/game.js';
 import { botAction } from './engine/bot.js';
 import { compileCard } from './engine/compile.js';
 import { ManaCost } from './components.jsx';
+import { cardImg } from './lib/art.js';
 import { deckCount } from './lib/decks.js';
 import { openRoom, roomCode, currentProfile } from './lib/cloud.js';
 
@@ -384,7 +385,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
     const chosen = atk[iid] || blk[iid] || pick.includes(iid) || pend?.discard?.includes(iid);
     const cls = ['g-card', small && 'small', big && 'big', o.tapped && 'tapped', (o.attacking || atk[iid]) && 'attacking', chosen && 'chosen', (pending === iid || atkFocus === iid) && 'pending',
       pickable && 'pickable', playable && 'playable', usable && 'usable', sel === iid && 'sel', onField && o.sick && creature && !R.kw(s, iid, 'haste') && 'sick', god && !creature && 'dormant'].filter(Boolean).join(' ');
-    const img = o.token ? null : c?.img?.s || c?.img?.n;
+    const img = o.token ? null : c?.img ? cardImg(c, 's') : null;
     const n = atkNum(iid);
     const blocking = o.blocking || blk[iid];
     return (
@@ -468,7 +469,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
     if (!o || o.hidden) return null;
     const c = card(iid);
     const inf = info(iid);
-    const img = o.token ? null : c?.faces?.[0]?.img || c?.img?.n;
+    const img = o.token ? null : c?.img ? cardImg(c) : c?.faces?.[0]?.img;
     const loc = o.cid ? ltext?.[o.cid] : null;
     const creature = o.zone === 'battlefield' && R.is(s, iid, 'Creature');
     const god = o.zone === 'battlefield' && inf?.statics.find((st) => st.kind === 'devotionGod');

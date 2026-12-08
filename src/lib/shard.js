@@ -6,3 +6,4 @@ export function shardOf(id) {
   return h % TEXT_SHARDS;
 }
 export const shardFile = (i) => `combo-text-${String(i).padStart(2, '0')}.json`;
+export const printFile = (i) => `prints-${String(i).padStart(2, '0')}.json`;

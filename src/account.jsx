@@ -1,0 +1,112 @@
+// Il tuo account: registrazione con nome utente e password, accesso, uscita, cambio password, cancellazione.
+import React, { useEffect, useState } from 'react';
+import { account, register, login, logout, changePassword, renameProfile, deleteAccount, enter, USERNAME_RE } from './lib/cloud.js';
+
+export function AccountPanel({ t, onChange }) {
+  const [acc, setAcc] = useState(undefined); // undefined = caricamento
+  const [mode, setMode] = useState('login'); // login | register | quick
+  const [f, setF] = useState({ username: '', password: '', password2: '', name: '' });
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [edit, setEdit] = useState(null); // name | password | delete
+  const [val, setVal] = useState('');
+  const [ok, setOk] = useState('');
+
+  const refresh = async () => { const a = await account().catch(() => null); setAcc(a); onChange?.(a?.profile ? { id: a.id, name: a.profile.name } : null); return a; };
+  useEffect(() => { refresh(); }, []); // eslint-disable-line
+  const run = async (fn) => {
+    setErr(''); setOk(''); setBusy(true);
+    try { await fn(); await refresh(); } catch (e) { setErr(t(`acc_${e.message}`) === `acc_${e.message}` ? t('cloudError') : t(`acc_${e.message}`)); }
+    setBusy(false);
+  };
+  const set = (k) => (e) => setF({ ...f, [k]: k === 'username' ? e.target.value.toLowerCase().replace(/\s/g, '') : e.target.value });
+
+  if (acc === undefined) return <div className="panel"><p className="hint">…</p></div>;
+
+  // registrato
+  if (acc && !acc.anonymous && acc.username) {
+    return (
+      <div className="panel account">
+        <div className="acc-head">
+          <span className="acc-avatar">{(acc.profile?.name || acc.username)[0].toUpperCase()}</span>
+          <div><b>{acc.profile?.name || acc.username}</b><small>@{acc.username}</small></div>
+        </div>
+        {ok && <p className="ok-line">✓ {ok}</p>}
+        {err && <p className="err">{err}</p>}
+        {!edit && (
+          <div className="row wrap">
+            <button className="chip" onClick={() => { setEdit('name'); setVal(acc.profile?.name || ''); }}>✎ {t('acc_rename')}</button>
+            <button className="chip" onClick={() => { setEdit('password'); setVal(''); }}>🔑 {t('acc_changePw')}</button>
+            <button className="chip" onClick={() => run(logout)}>⎋ {t('acc_logout')}</button>
+            <button className="chip danger" onClick={() => { setEdit('delete'); setVal(''); }}>🗑 {t('acc_delete')}</button>
+          </div>
+        )}
+        {edit === 'name' && (
+          <div className="acc-form">
+            <input value={val} maxLength={32} onChange={(e) => setVal(e.target.value)} placeholder={t('acc_displayName')} />
+            <div className="row"><button className="btn ghost" onClick={() => setEdit(null)}>{t('cancel')}</button><button className="btn primary" disabled={busy || val.trim().length < 2} onClick={() => run(async () => { await renameProfile(val); setEdit(null); setOk(t('acc_saved')); })}>{t('confirm')}</button></div>
+          </div>
+        )}
+        {edit === 'password' && (
+          <div className="acc-form">
+            <input type="password" autoComplete="new-password" value={val} onChange={(e) => setVal(e.target.value)} placeholder={t('acc_newPassword')} />
+            <div className="row"><button className="btn ghost" onClick={() => setEdit(null)}>{t('cancel')}</button><button className="btn primary" disabled={busy || val.length < 8} onClick={() => run(async () => { await changePassword(val); setEdit(null); setOk(t('acc_saved')); })}>{t('confirm')}</button></div>
+          </div>
+        )}
+        {edit === 'delete' && (
+          <div className="acc-form danger-zone">
+            <p>{t('acc_deleteWarn')}</p>
+            <input value={val} onChange={(e) => setVal(e.target.value.toLowerCase())} placeholder={acc.username} autoCapitalize="none" />
+            <div className="row"><button className="btn ghost" onClick={() => setEdit(null)}>{t('cancel')}</button><button className="btn danger" disabled={busy || val !== acc.username} onClick={() => run(async () => { await deleteAccount(); setEdit(null); })}>🗑 {t('acc_deleteForever')}</button></div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  const pwOk = f.password.length >= 8 && f.password === f.password2;
+  const userOk = USERNAME_RE.test(f.username);
+  return (
+    <div className="panel account">
+      {acc?.anonymous && (
+        <div className="acc-head">
+          <span className="acc-avatar">{(acc.profile?.name || '?')[0].toUpperCase()}</span>
+          <div><b>{acc.profile?.name}</b><small>{t('acc_deviceOnly')}</small></div>
+          <button className="chip danger" onClick={() => { if (confirm(t('acc_deleteWarn'))) run(deleteAccount); }}>🗑</button>
+        </div>
+      )}
+      <div className="seg">
+        {!acc && <button className={mode === 'login' ? 'on' : ''} onClick={() => setMode('login')}>{t('acc_login')}</button>}
+        <button className={mode === 'register' || (acc && mode !== 'quick') ? 'on' : ''} onClick={() => setMode('register')}>{acc ? t('acc_upgrade') : t('acc_register')}</button>
+        {!acc && <button className={mode === 'quick' ? 'on' : ''} onClick={() => setMode('quick')}>{t('acc_quick')}</button>}
+      </div>
+      {err && <p className="err">{err}</p>}
+      {(mode === 'login' && !acc) && (
+        <form className="acc-form" onSubmit={(e) => { e.preventDefault(); run(() => login(f)); }}>
+          <input value={f.username} onChange={set('username')} placeholder={t('acc_username')} autoCapitalize="none" autoComplete="username" />
+          <input type="password" value={f.password} onChange={set('password')} placeholder={t('acc_password')} autoComplete="current-password" />
+          <button className="btn primary wide" disabled={busy || !f.username || !f.password}>{t('acc_login')}</button>
+        </form>
+      )}
+      {(mode === 'register' || (acc && mode !== 'quick')) && (
+        <form className="acc-form" onSubmit={(e) => { e.preventDefault(); if (userOk && pwOk) run(() => register(f)); }}>
+          <input value={f.username} onChange={set('username')} placeholder={t('acc_username')} autoCapitalize="none" autoComplete="username" />
+          <small className={f.username && !userOk ? 'err' : 'hint'}>{t('acc_usernameRule')}</small>
+          {!acc && <input value={f.name} maxLength={32} onChange={set('name')} placeholder={t('acc_displayNameOpt')} />}
+          <input type="password" value={f.password} onChange={set('password')} placeholder={t('acc_password')} autoComplete="new-password" />
+          <input type="password" value={f.password2} onChange={set('password2')} placeholder={t('acc_password2')} autoComplete="new-password" />
+          {f.password2 && f.password !== f.password2 && <small className="err">{t('acc_pwMismatch')}</small>}
+          <button className="btn primary wide" disabled={busy || !userOk || !pwOk}>{acc ? t('acc_upgrade') : t('acc_create')}</button>
+          <p className="hint">{t('acc_noEmailNote')}</p>
+        </form>
+      )}
+      {mode === 'quick' && !acc && (
+        <form className="acc-form" onSubmit={(e) => { e.preventDefault(); run(() => enter(f.name)); }}>
+          <input value={f.name} maxLength={32} onChange={set('name')} placeholder={t('yourName')} />
+          <button className="btn wide" disabled={busy || f.name.trim().length < 2}>🍺 {t('enter')}</button>
+          <p className="hint">{t('accountNote')}</p>
+        </form>
+      )}
+    </div>
+  );
+}

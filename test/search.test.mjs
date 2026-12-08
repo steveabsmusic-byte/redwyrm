@@ -1,10 +1,11 @@
+import { mergeDaily } from '../src/lib/daily.js';
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import { SearchEngine, stem } from '../src/lib/search.js';
 const load = (f) => JSON.parse(fs.readFileSync(new URL(`../public/data/${f}`, import.meta.url)));
 const it = load('names-it.json');
 const ltext = Object.fromEntries(it.map(([id, n, t, x]) => [id, [n, t, x]]));
-const eng = new SearchEngine({ cards: load('cards.json'), dict: load('dict.json'), lnames: load('lnames.json'), ltext });
+const eng = new SearchEngine({ cards: mergeDaily(load('cards.json'), load('daily.json')), dict: load('dict.json'), lnames: load('lnames.json'), ltext });
 const names = (q, o) => eng.search(q, o).results.map((r) => r.card.n);
 let pass = 0;
 const t = (label, fn) => { fn(); pass++; console.log('ok', label); };

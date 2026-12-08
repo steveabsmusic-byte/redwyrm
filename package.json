@@ -7,11 +7,12 @@
     "build": "vite build",
     "preview": "vite preview",
     "data": "node scripts/build-data.mjs",
-    "test": "node test/make-fixtures.mjs && node scripts/build-data.mjs --cards test/fixtures/all_cards.jsonl.gz --combos test/fixtures/variants.json && node scripts/build-data.mjs --cards test/fixtures/all_cards.json --combos test/fixtures/variants.json && node test/search.test.mjs && node test/assistant.test.mjs && node test/decks.test.mjs"
+    "test": "node test/make-fixtures.mjs && node scripts/build-data.mjs --cards test/fixtures/all_cards.jsonl.gz --combos test/fixtures/variants.json && node scripts/build-data.mjs --cards test/fixtures/all_cards.json --combos test/fixtures/variants.json && node test/search.test.mjs && node test/assistant.test.mjs && node test/decks.test.mjs && node test/engine.test.mjs"
   },
   "dependencies": {
     "@fontsource/cinzel": "^5.3.1",
     "@fontsource/cinzel-decorative": "^5.3.1",
+    "@supabase/supabase-js": "^2.120.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },

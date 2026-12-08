@@ -6,6 +6,8 @@ import { makeT, detectLang } from './i18n.js';
 import { CardSheet } from './components.jsx';
 import { SearchView, AssistantView, InfoView } from './views.jsx';
 import { DecksView, AddToDeck } from './decks.jsx';
+import { PlayView } from './play.jsx';
+import { CommunityView } from './community.jsx';
 import { listDecks, saveDeck, fromShareCode } from './lib/decks.js';
 
 const svg = (d) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{d}</svg>;
@@ -14,6 +16,10 @@ const TABS = [
   ['search', svg(<><circle cx="10" cy="10" r="6" /><path d="M14.5 14.5 20 20" /><path d="M10 7v6M7 10h6" opacity=".6" /></>)],
   // baule dei mazzi
   ['decks', svg(<><rect x="3.5" y="8" width="17" height="11" rx="1.5" /><path d="M3.5 12h17" /><path d="M5 8a7 4 0 0 1 14 0" /><path d="M11 12v2.5h2V12" /></>)],
+  // spade incrociate
+  ['play', svg(<><path d="M5 4l9.5 9.5M4 5l1-1" /><path d="M19 4 9.5 13.5M20 5l-1-1" /><path d="M7.5 14.5l2 2M14.5 14.5l-2 2" /><path d="M6 16l2 2-2.5 2.5L3.5 18.5 6 16ZM18 16l-2 2 2.5 2.5 2-2L18 16Z" /></>)],
+  // boccale della locanda
+  ['community', svg(<><path d="M6 8h10v10a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V8Z" /><path d="M16 10h2a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2h-2" /><path d="M6 8a3 3 0 0 1 3-3 3 3 0 0 1 5 0 2.5 2.5 0 0 1 2 3" /><path d="M9.5 12v5M12.5 12v5" opacity=".6" /></>)],
   // sfera di cristallo
   ['assistant', svg(<><circle cx="12" cy="10" r="6.5" /><path d="M9 8.5a3 3 0 0 1 3-2" /><path d="M6 20h12M8 20l1.2-3.6M16 20l-1.2-3.6" /></>)],
   // pergamena
@@ -158,6 +164,10 @@ export default function App() {
           <SearchView engine={engine} ltext={ltext} t={t} onOpen={onOpen} />
         ) : tab === 'decks' ? (
           <DecksView engine={engine} assistant={assistant} ltext={ltext} lang={lang} t={t} decks={decks} refresh={refreshDecks} openId={openDeck} setOpenId={setOpenDeck} onOpen={onOpen} />
+        ) : tab === 'play' ? (
+          <PlayView engine={engine} decks={decks} ltext={ltext} t={t} onOpen={onOpen} />
+        ) : tab === 'community' ? (
+          <CommunityView engine={engine} decks={decks} refresh={refreshDecks} ltext={ltext} t={t} toast={(m) => { setToast(m); setTimeout(() => setToast(''), 2500); }} />
         ) : tab === 'assistant' ? (
           <AssistantView assistant={assistant} ltext={ltext} lang={lang} t={t} onOpen={onOpen} seed={seed} clearSeed={() => setSeed(null)} />
         ) : null}

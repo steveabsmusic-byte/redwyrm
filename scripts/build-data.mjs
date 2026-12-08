@@ -262,7 +262,7 @@ async function buildCards() {
 
 // ---------- 2. combo ----------
 async function buildCombos(cardByName) {
-  const source = args.combos || 'https://backend.commanderspellbook.com/variants.json.gz';
+  const source = args.combos || 'https://json.commanderspellbook.com/variants.json.gz';
   console.log('Combo da:', source);
   let stream;
   try {

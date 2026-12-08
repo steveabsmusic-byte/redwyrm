@@ -1,6 +1,7 @@
 // Genera dati campione nella stessa forma dei bulk Scryfall / Commander Spellbook.
 // SOLO PER TEST: non vengono pubblicati, la build reale usa i dati ufficiali.
 import fs from 'node:fs';
+import zlib from 'node:zlib';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
@@ -54,7 +55,10 @@ const extra = [
   tr(E.shivan, 'ja', 'シヴ山のドラゴン', 'クリーチャー — ドラゴン', '飛行\n{R}：シヴ山のドラゴンはターン終了時まで+1/+0の修整を受ける。'),
   tr(E.utvara, 'ja', 'ウトヴァラのヘルカイト', 'クリーチャー — ドラゴン', '飛行\nあなたがコントロールするドラゴン1体が攻撃するたび、飛行を持つ赤の6/6のドラゴン・クリーチャー・トークンを1体生成する。'),
 ];
-fs.writeFileSync(path.join(dir, 'all_cards.json'), JSON.stringify([...Object.values(E), ...extra]));
+const all = [...Object.values(E), ...extra];
+fs.writeFileSync(path.join(dir, 'all_cards.json'), JSON.stringify(all));
+// stesso contenuto nel formato attuale di Scryfall: una carta per riga, compresso
+fs.writeFileSync(path.join(dir, 'all_cards.jsonl.gz'), zlib.gzipSync(all.map((c) => JSON.stringify(c)).join('\n') + '\n'));
 
 const card = (name) => ({ card: { name }, quantity: 1 });
 fs.writeFileSync(path.join(dir, 'variants.json'), JSON.stringify({

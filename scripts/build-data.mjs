@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { Readable } from 'node:stream';
+import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import StreamJson from 'stream-json';
 import StreamArrayMod from 'stream-json/streamers/StreamArray.js';
@@ -72,7 +73,25 @@ async function scryfallBulkUri(type) {
   const json = await res.json();
   const item = json.data.find((d) => d.type === type);
   if (!item) throw new Error(`bulk ${type} non trovato`);
-  return item.download_uri;
+  // Scryfall ha pubblicato prima file JSON (download_uri), oggi file JSONL compressi (jsonl_download_uri).
+  const uri = item.jsonl_download_uri || item.download_uri;
+  if (!uri) throw new Error(`bulk ${type}: nessun indirizzo di download nella risposta (${Object.keys(item).join(', ')})`);
+  return uri;
+}
+
+/** Legge un file di carte riga per riga (JSONL) o come elenco JSON, e restituisce un oggetto alla volta. */
+async function* readRecords(source) {
+  const stream = await openJsonStream(source);
+  const isLines = /\.jsonl(\.gz)?(\?|$)/.test(source);
+  if (isLines) {
+    const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
+    for await (const line of rl) {
+      const t = line.trim();
+      if (t) yield JSON.parse(t);
+    }
+    return;
+  }
+  for await (const { value } of stream.pipe(parser()).pipe(streamArray())) yield value;
 }
 
 // ---------- helpers ----------
@@ -103,7 +122,6 @@ function better(a, b) {
 async function buildCards() {
   const source = args.cards || (await scryfallBulkUri('all_cards'));
   console.log('Carte da:', source);
-  const stream = (await openJsonStream(source)).pipe(parser()).pipe(streamArray());
 
   const best = new Map(); // oracle_id -> card (en)
   const paper = new Set(); // oracle_id esistenti su carta
@@ -121,7 +139,7 @@ async function buildCards() {
     m.set(en, (m.get(en) || 0) + 1);
   };
 
-  for await (const { value: c } of stream) {
+  for await (const c of readRecords(source)) {
     n++;
     if (n % 100000 === 0) console.log(`  ${n} stampe lette`);
     const oid = oracleIdOf(c);
@@ -254,6 +272,7 @@ async function buildCombos(cardByName) {
     return [];
   }
   const combos = [];
+  try {
   for await (const { value: v } of stream) {
     if (v.status && !['OK', 'E'].includes(v.status)) continue;
     const ids = [];
@@ -278,6 +297,9 @@ async function buildCombos(cardByName) {
       br: v.bracketTag || '',
       leg: Object.keys(leg).filter((k) => leg[k]),
     });
+  }
+  } catch (e) {
+    console.warn('Lettura combo interrotta:', e.message, `(tenute ${combos.length} combo)`);
   }
   combos.sort((a, b) => (b.pop || 0) - (a.pop || 0));
   console.log(`Combo: ${combos.length}`);

@@ -26,7 +26,8 @@ jobs:
       # il piano gratuito di Supabase si sospende dopo 7 giorni senza attività: un ping al giorno lo tiene sveglio
       - name: Ping Supabase
         continue-on-error: true
-        run: curl -sS -m 20 -X POST "https://epjmoohdhdmbesaojobf.supabase.co/rest/v1/rpc/ping" -H "apikey: sb_publishable_1WrfUIIF45OR000zBNFKVA_Jt6u1sAN" -H "Content-Type: application/json" -d '{}'
+        run: |
+          curl -sS -m 20 -X POST "https://epjmoohdhdmbesaojobf.supabase.co/rest/v1/rpc/ping" -H "apikey: sb_publishable_1WrfUIIF45OR000zBNFKVA_Jt6u1sAN" -H "Content-Type: application/json" -d '{}'
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:

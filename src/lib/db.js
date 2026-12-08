@@ -55,29 +55,45 @@ export async function loadLocal(lang) {
   return { manifest, cards, dict, lnames, combos: combos || [], names: names || [] };
 }
 
-/** Controlla se online c'è una versione più recente e la scarica. */
-export async function syncRemote(lang, onProgress) {
+/**
+ * Controlla se online c'è una versione più recente e la scarica.
+ * Prima le carte (così la ricerca è pronta subito), poi le combo in sottofondo.
+ */
+export async function syncRemote(lang, onProgress, onCoreReady) {
   const remote = await fetchJson('manifest.json');
   const local = await getFile('manifest');
+  const sameVersion = local && local.version === remote.version;
   const needLang = lang !== 'en' && (await getFile(`names-${lang}.json.v`)) !== remote.version;
-  if (local && local.version === remote.version && !needLang) return { updated: false, manifest: local };
+  const needCombos = (await getFile('combos.json.v')) !== remote.version;
+  if (sameVersion && !needLang && !needCombos) return { updated: false, manifest: local };
 
-  const wanted = local && local.version === remote.version
-    ? [`names-${lang}.json`]
-    : ['cards.json', 'dict.json', 'lnames.json', 'combos.json', ...(lang !== 'en' ? [`names-${lang}.json`] : [])];
-  const total = wanted.reduce((s, f) => s + (remote.files?.[f] || 0), 0) || 1;
+  const core = sameVersion ? [] : ['cards.json', 'dict.json', 'lnames.json'];
+  if (needLang) core.push(`names-${lang}.json`);
+  const all = [...core, ...(needCombos ? ['combos.json'] : [])];
+  const total = all.reduce((s, f) => s + (remote.files?.[f] || 0), 0) || 1;
   let done = 0;
-  const fetched = {};
-  for (const f of wanted) {
-    fetched[f] = await fetchJson(f, (b) => onProgress?.(Math.min(0.99, (done + b) / total), f));
+  const get = async (f) => {
+    const v = await fetchJson(f, (b) => onProgress?.(Math.min(0.99, (done + b) / total), f));
     done += remote.files?.[f] || 0;
+    return v;
+  };
+
+  if (core.length) {
+    const fetched = {};
+    for (const f of core) fetched[f] = await get(f);
+    for (const [k, v] of Object.entries(fetched)) {
+      await putFile(k, v);
+      if (k.startsWith('names-')) await putFile(`${k}.v`, remote.version);
+    }
+    await putFile('manifest', remote);
+    try { await navigator.storage?.persist?.(); } catch {}
+    await onCoreReady?.();
   }
-  for (const [k, v] of Object.entries(fetched)) {
-    await putFile(k, v);
-    if (k.startsWith('names-')) await putFile(`${k}.v`, remote.version);
+  if (needCombos) {
+    await putFile('combos.json', await get('combos.json'));
+    await putFile('combos.json.v', remote.version);
+    if (!core.length) await putFile('manifest', remote);
   }
-  await putFile('manifest', remote);
-  try { await navigator.storage?.persist?.(); } catch {}
   onProgress?.(1);
   return { updated: true, manifest: remote };
 }

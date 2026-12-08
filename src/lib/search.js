@@ -210,7 +210,12 @@ export class SearchEngine {
     }
     const w = norm(t.raw);
     if (w.length >= 2) {
-      if (c._n.includes(w) || c._ln.some((x) => x.includes(w))) best = Math.max(best, 8);
+      // se la parola ha un significato preciso (colore, tipo, abilità…), nel nome deve comparire come parola intera:
+      // "verde" non deve trovare "Verdetto"
+      const nameHit = t.interps.length
+        ? (x) => new RegExp(`(^|[^\\p{L}])${escapeRe(w)}($|[^\\p{L}])`, 'u').test(x)
+        : (x) => x.includes(w);
+      if (nameHit(c._n) || c._ln.some(nameHit)) best = Math.max(best, 8);
       else if (w.length >= 3 && new RegExp(`(^|[^a-z])${escapeRe(w)}`).test(c._ot)) best = Math.max(best, 2);
       else if (w.length >= 3 && c._lt.includes(w)) best = Math.max(best, 2);
     }

@@ -45,13 +45,28 @@ const mentionsTribe = (card, tribe) => new RegExp(`\\b${tribe}s?\\b`, 'i').test(
 const isCommanderCandidate = (c) => (/Legendary/.test(c.tl) && /Creature/.test(c.tl)) || /can be your commander/i.test(c.ot || '');
 
 export class Assistant {
-  constructor(engine, combos = []) {
+  constructor(engine, comboData = []) {
     this.engine = engine;
-    this.combos = combos;
+    this.combos = Assistant.expandCombos(comboData);
     this.comboByCard = new Map();
-    for (const k of combos) for (const id of k.c) (this.comboByCard.get(id) || this.comboByCard.set(id, []).get(id)).push(k);
+    for (const k of this.combos) for (const id of k.c) (this.comboByCard.get(id) || this.comboByCard.set(id, []).get(id)).push(k);
     this.themeCache = new Map();
   }
+  /** combos.json usa una tabella di stringhe per risparmiare spazio: qui la riespandiamo. */
+  static expandCombos(data) {
+    if (Array.isArray(data)) return data; // formato vecchio
+    const st = data?.strings || [];
+    const get = (i) => (typeof i === 'number' ? st[i] : i);
+    return (data?.combos || []).map((k) => ({ ...k, req: (k.req || []).map(get), prod: (k.prod || []).map(get), leg: (k.leg || []).map(get) }));
+  }
+
+  /** Aggiunge le combo dopo, quando arrivano (le carte sono già cercabili prima). */
+  setCombos(comboData) {
+    this.combos = Assistant.expandCombos(comboData);
+    this.comboByCard = new Map();
+    for (const k of this.combos) for (const id of k.c) (this.comboByCard.get(id) || this.comboByCard.set(id, []).get(id)).push(k);
+  }
+
   themesOf(c) {
     if (!this.themeCache.has(c.id)) this.themeCache.set(c.id, cardThemes(c));
     return this.themeCache.get(c.id);

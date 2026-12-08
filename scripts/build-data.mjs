@@ -269,9 +269,15 @@ async function buildCombos(cardByName) {
     stream = (await openJsonStream(source)).pipe(parser()).pipe(pick({ filter: 'variants' })).pipe(streamArray());
   } catch (e) {
     console.warn('Combo non disponibili:', e.message);
-    return [];
+    return { strings: [], combos: [] };
   }
   const combos = [];
+  const strings = [];
+  const strIdx = new Map();
+  const S = (x) => {
+    if (!strIdx.has(x)) { strIdx.set(x, strings.length); strings.push(x); }
+    return strIdx.get(x);
+  };
   try {
   for await (const { value: v } of stream) {
     if (v.status && !['OK', 'E'].includes(v.status)) continue;
@@ -287,15 +293,15 @@ async function buildCombos(cardByName) {
     combos.push({
       id: v.id,
       c: ids,
-      req: (v.requires || []).map((r) => r.template?.name).filter(Boolean),
-      prod: (v.produces || []).map((p) => p.feature?.name).filter(Boolean),
+      req: (v.requires || []).map((r) => r.template?.name).filter(Boolean).map(S),
+      prod: (v.produces || []).map((p) => p.feature?.name).filter(Boolean).map(S),
       pre: [v.easyPrerequisites, v.notablePrerequisites].filter(Boolean).join('\n'),
       d: v.description || '',
       mana: v.manaNeeded || '',
       ci: v.identity || '',
       pop: v.popularity ?? 0,
       br: v.bracketTag || '',
-      leg: Object.keys(leg).filter((k) => leg[k]),
+      leg: Object.keys(leg).filter((k) => leg[k]).map(S),
     });
   }
   } catch (e) {
@@ -303,7 +309,7 @@ async function buildCombos(cardByName) {
   }
   combos.sort((a, b) => (b.pop || 0) - (a.pop || 0));
   console.log(`Combo: ${combos.length}`);
-  return combos;
+  return { strings, combos };
 }
 
 // ---------- main ----------
@@ -315,7 +321,7 @@ for (const c of cards) {
   byName.set(c.n, c);
   if (c.faces) for (const f of c.faces) if (!byName.has(f.n)) byName.set(f.n, c);
 }
-const combos = await buildCombos(byName);
+const comboData = await buildCombos(byName);
 
 const files = {};
 const write = (name, data) => {
@@ -332,11 +338,11 @@ LANGS.forEach((l, i) => {
   for (const [oid, nm] of names[l]) (lnames[oid] ||= Array(LANGS.length).fill(''))[i] = nm;
 });
 write('lnames.json', lnames);
-write('combos.json', combos);
+write('combos.json', comboData);
 const version = new Date().toISOString();
 fs.writeFileSync(
   path.join(OUT, 'manifest.json'),
-  JSON.stringify({ version, cards: cards.length, combos: combos.length, langs: LANGS, files }, null, 1)
+  JSON.stringify({ version, cards: cards.length, combos: comboData.combos.length, langs: LANGS, files }, null, 1)
 );
 console.log(`Fatto in ${((Date.now() - t0) / 1000).toFixed(1)}s →`, OUT);
 console.log(Object.entries(files).map(([k, v]) => `  ${k}: ${(v / 1e6).toFixed(2)} MB`).join('\n'));

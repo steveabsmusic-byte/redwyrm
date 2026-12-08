@@ -30,5 +30,6 @@ t('id:verde (identità)', () => assert.ok(names('id:verde').every((n) => ['Grizz
 t('rarità mitica', () => assert.deepEqual(names('r:mitica', { order: 'name' }), ['Heliod, Sun-Crowned', 'Utvara Hellkite']));
 t('esclusione -volare', () => assert.ok(!names('drago -volare').includes('Shivan Dragon')));
 t('autocomplete italiano', () => assert.equal(eng.autocomplete('ful')[0].label, 'Fulmine → Lightning Bolt'));
+t('parola con significato: niente corrispondenze parziali nel nome', () => assert.ok(!names('verde').includes('Lightning Bolt')));
 t('nessun risultato inventato', () => assert.equal(eng.search('zzqx').total, 0));
 console.log(`\n${pass} test superati`);

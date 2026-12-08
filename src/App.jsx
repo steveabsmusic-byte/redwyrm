@@ -33,8 +33,12 @@ export default function App() {
   const sync = useCallback(async (l) => {
     setStatus((s) => ({ ...s, busy: true, progress: 0, error: null }));
     try {
-      const r = await syncRemote(l, (p) => setStatus((s) => ({ ...s, progress: p })));
-      if (r.updated) setData(await loadLocal(l));
+      const r = await syncRemote(
+        l,
+        (p) => setStatus((s) => ({ ...s, progress: p })),
+        async () => setData(await loadLocal(l)) // carte pronte: la ricerca parte subito
+      );
+      if (r.updated) setData(await loadLocal(l)); // combo arrivate
       setStatus({ busy: false, progress: 1, error: null, first: false });
     } catch (e) {
       setStatus((s) => ({ ...s, busy: false, error: navigator.onLine ? String(e.message || e) : null }));

@@ -619,3 +619,4 @@ section h3, .group h3, .panel h3 { font-family: var(--title); font-weight: 700; 
 @media (max-width: 600px) { .g-zoom, .g-zoom.left, .g-zoom.right { left: 50%; right: auto; transform: translate(-50%, -50%); } }
 @keyframes zoomIn { from { opacity: 0; } to { opacity: 1; } }
 .g-card { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; touch-action: manipulation; }
+@media (max-width: 440px) { .tabs button { font-size: 9.5px; letter-spacing: -.03em; } }

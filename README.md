@@ -5,6 +5,9 @@ App gratuita per Magic: The Gathering. Funziona sul telefono come un'app install
 - **Database completo offline**: tutte le carte che esistono su carta. Sono escluse le carte solo digitali e le pedine. Si aggiorna da solo ogni giorno, quindi le nuove espansioni arrivano senza fare nulla.
 - **Ricerca in 7 lingue senza IA**: italiano, inglese, spagnolo, francese, tedesco, portoghese e giapponese. Cerca nomi, tipi, parole chiave e termini delle regole ("draghi", "artefatto +1 +1", "segnalini verde", "ドラゴン"). La sintassi avanzata funziona così: `t:creatura mv<=2 r:mitica`, `id:rg f:commander`, `-volare`.
 - **Assistente del giocatore**: descrivi il mazzo che vuoi ("draghi rossi con pedine", "commander con Heliod") e ricevi carte suggerite, ognuna con il motivo, più combo complete o a cui manca una carta. Gratuito, offline, senza crediti.
+- **Mazzi**: salvati sul dispositivo, comandante per primo, carte divise per tipo, curva di mana, terre consigliate con la formula di Frank Karsten, probabilità della mano iniziale, costo, controllo delle regole del formato (dimensione, copie, legalità, identità di colore), importazione/esportazione (Moxfield, Arena, Archidekt) e link di condivisione senza server.
+- **Genera mazzo completo**: 100 carte (Commander) o 60 (altri formati) con carte vere e legali: rampa, pescata, rimozione, sinergie, pezzi di combo e terre calcolate.
+- **Playtest in solitario**: mano da 7, mulligan di Londra (primo gratuito a più giocatori e in Brawl), turni, una terra per turno, tappare, zone, tassa del comandante, vita; simulazione di 1000 partite.
 - **Zero costi, zero abbonamenti, zero pubblicità.**
 
 ## Come è fatta
@@ -43,7 +46,7 @@ Il primo avvio scarica il database una sola volta (decine di MB). Da lì la rice
 
 ```bash
 npm install
-npm test          # dati campione + 26 test su ricerca e assistente
+npm test          # dati campione + test su ricerca, assistente, mazzi e playtest
 npm run data      # scarica i dati reali (serve internet, alcuni GB in streaming)
 npm run dev       # anteprima locale
 npm run build
@@ -57,7 +60,5 @@ L'app deve restare gratuita: lo richiedono la Fan Content Policy di Wizards e le
 
 ## Prossime fasi
 
-1. Deck builder (comandante per primo, divisione per tipo, curva di mana, terre consigliate, costo del mazzo) con l'assistente che lavora sul mazzo intero.
-2. Generazione di liste complete (100 carte per Commander, 60 per gli altri formati) a partire da temi e combo.
-3. Account, community, mazzi pubblici e valutazioni.
-4. Playtest e partite tra amici con regole automatiche, sul motore open source XMage (licenza MIT).
+1. Account, community, mazzi pubblici e valutazioni (serve un server con account).
+2. Partite tra amici e contro un bot con regole automatiche, sul motore open source XMage (licenza MIT).

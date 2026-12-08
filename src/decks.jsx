@@ -6,7 +6,8 @@ import { generateDeck } from './lib/autobuild.js';
 import { PlaytestView } from './playtest.jsx';
 
 const TYPE_ORDER = ['Creature', 'Planeswalker', 'Battle', 'Instant', 'Sorcery', 'Artifact', 'Enchantment', 'Land', 'Other'];
-const typeOf = (c) => TYPE_ORDER.find((x) => new RegExp(`\\b${x}\\b`).test((c.tl || '').split(' // ')[0])) || 'Other';
+// le terre prima di tutto (una terra-artefatto conta come terra, come nelle statistiche)
+const typeOf = (c) => (isLand(c) ? 'Land' : TYPE_ORDER.find((x) => new RegExp(`\\b${x}\\b`).test((c.tl || '').split(' // ')[0])) || 'Other');
 const pct = (x) => (x == null ? '—' : `${Math.round(x * 100)}%`);
 async function copy(text) {
   try { await navigator.clipboard.writeText(text); return true; } catch { return false; }

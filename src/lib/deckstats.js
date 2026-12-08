@@ -99,7 +99,7 @@ export function deckStats(engine, deck) {
   }
   for (const [c, q] of rows) {
     const front = (c.tl || '').split(' // ')[0];
-    const type = TYPE_ORDER.find((t) => new RegExp(`\\b${t}\\b`).test(front)) || 'Other';
+    const type = isLand(c) ? 'Land' : TYPE_ORDER.find((t) => new RegExp(`\\b${t}\\b`).test(front)) || 'Other';
     types[type] = (types[type] || 0) + q;
     if (isLand(c)) {
       lands += q;

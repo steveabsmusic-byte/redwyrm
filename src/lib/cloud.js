@@ -219,5 +219,5 @@ export async function renderGoogleButton(el, { lang = 'it', onDone, onError } = 
     },
   });
   el.innerHTML = '';
-  google.accounts.id.renderButton(el, { theme: 'filled_black', size: 'large', shape: 'pill', text: 'continue_with', locale: lang, width: Math.min(360, el.clientWidth || 320) });
+  google.accounts.id.renderButton(el, { theme: 'outline', size: 'large', shape: 'pill', text: 'continue_with', locale: lang, width: Math.min(360, el.clientWidth || 320) });
 }

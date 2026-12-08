@@ -63,7 +63,7 @@ export function parseEffect(sentence) {
     const colors = m[4].trim().split(/,? and |, | /).map((c) => COLOR[c.toLowerCase()]).filter((c) => c && c !== 'C');
     return [{ op: 'token', n: num(m[1]), p: Number(m[2]), t: Number(m[3]), colors, subtypes: m[5].trim(), kws }];
   }
-  if ((m = s.match(/^scry (\d+)$/i))) return [{ op: 'scry', n: num(m[1]) }];
+  if ((m = s.match(/^(scry|surveil) (\d+)$/i))) return [{ op: m[1].toLowerCase(), n: num(m[2]) }];
   if ((m = s.match(/^target player mills (\d+|two|three) cards$/i))) return [{ op: 'mill', n: num(m[1]), target: T('target player') }];
   if ((m = s.match(/^each player draws (a|one|two|three|\d+) cards?$/i))) return [{ op: 'drawEach', n: num(m[1]) }];
   return null;
@@ -100,7 +100,7 @@ export function compileCard(card) {
   const face = card.faces ? card.faces[0] : card;
   const front = (face.tl || card.tl || '').split(' // ')[0];
   const isSpell = /\b(Instant|Sorcery)\b/.test(front);
-  const out = { keywords: new Set(), mana: [], spell: null, etb: null, entersTapped: false, manual: [], level: 'full', xSpell: /\{X\}/.test(face.mc || card.mc || '') };
+  const out = { keywords: new Set(), mana: [], spell: null, etb: null, entersTapped: false, manual: [], level: 'full', uncounterable: false, noMaxHand: false, shock: 0, tappedUnless: null, xSpell: /\{X\}/.test(face.mc || card.mc || '') };
   const text = normalize(face.ot ?? card.ot, face.n || card.n);
   const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
 
@@ -119,6 +119,17 @@ export function compileCard(card) {
       if ((m = l.match(/^\{T\}: Add \{([WUBRGC])\} or \{([WUBRGC])\}$/))) { out.mana.push({ choice: [m[1], m[2]] }); continue; }
       if ((m = l.match(/^\{T\}: Add \{([WUBRGC])\}, \{([WUBRGC])\}, or \{([WUBRGC])\}$/))) { out.mana.push({ choice: [m[1], m[2], m[3]] }); continue; }
       if (/^\{T\}: Add one mana of any color$/.test(l)) { out.mana.push({ choice: ['W', 'U', 'B', 'R', 'G'] }); continue; }
+      if (/^\{T\}: Add one mana of any color in your commander's color identity$/.test(l)) { out.mana.push({ identity: true }); continue; }
+      // terre del dolore: "{T}: Add {W} or {B}. ~ deals 1 damage to you."
+      if ((m = l.match(/^\{T\}: Add \{([WUBRGC])\}(?: or \{([WUBRGC])\})?\. ~ deals (\d+) damage to you$/))) { out.mana.push(m[2] ? { choice: [m[1], m[2]], pain: Number(m[3]) } : { produce: [m[1]], pain: Number(m[3]) }); continue; }
+      if (/^~ can't be countered$/i.test(l)) { out.uncounterable = true; continue; }
+      if (/^You have no maximum hand size$/i.test(l)) { out.noMaxHand = true; continue; }
+      // shockland: "As ~ enters, you may pay 2 life. If you don't, it enters tapped."
+      if ((m = l.match(/^As ~ enters(?: the battlefield)?, you may pay (\d+) life\. If you don't, it enters(?: the battlefield)? tapped$/i))) { out.shock = Number(m[1]); continue; }
+      if ((m = l.match(/^~ enters(?: the battlefield)? tapped unless you control two or (more|fewer) other lands$/i))) { out.tappedUnless = { lands: m[1].toLowerCase() === 'more' ? 'min2' : 'max2' }; continue; }
+      if (/^~ enters(?: the battlefield)? tapped unless you control two or more basic lands$/i.test(l)) { out.tappedUnless = { basics: 2 }; continue; }
+      if (/^~ enters(?: the battlefield)? tapped unless you have two or more opponents$/i.test(l)) { out.entersTapped = true; continue; } // in una partita a due: sempre tappata
+      if ((m = l.match(/^~ enters(?: the battlefield)? tapped unless you control an? (Plains|Island|Swamp|Mountain|Forest)(?: or an? (Plains|Island|Swamp|Mountain|Forest))?$/i))) { out.tappedUnless = { types: [m[1], m[2]].filter(Boolean) }; continue; }
       if (/^~ enters tapped$/i.test(l) || /^~ enters the battlefield tapped$/i.test(l)) { out.entersTapped = true; continue; }
       if ((m = l.match(/^When ~ enters(?: the battlefield)?, (.+)$/i))) {
         const fx = parseSentences(m[1]);
@@ -135,7 +146,8 @@ export function compileCard(card) {
     out.mana = out.mana.filter((m) => !(m.choice && m.choice.every((c) => intrinsic.includes(c))) && !(m.produce && m.produce.length === 1 && intrinsic.includes(m.produce[0])));
     out.mana.unshift(intrinsic.length === 1 ? { produce: intrinsic } : { choice: intrinsic });
   }
-  if (card.layout && !['normal', 'leveler', 'saga', 'class', 'case', 'mutate', 'prototype', 'meld'].includes(card.layout) && card.faces) out.manual.push('(altra faccia)');
+  const layout = card.lay || card.layout;
+  if (layout && !['normal', 'leveler', 'saga', 'class', 'case', 'mutate', 'prototype', 'meld'].includes(layout) && card.faces) out.manual.push('(altra faccia)');
   out.level = out.manual.length === 0 ? 'full' : (out.spell || out.etb || out.keywords.size || out.mana.length || !lines.length) ? 'partial' : 'manual';
   if (!lines.length) out.level = 'full'; // creature senza testo
   cache.set(card.id, out);

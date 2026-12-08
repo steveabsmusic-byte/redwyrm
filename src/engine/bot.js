@@ -16,6 +16,12 @@ export function botAction(R, s, pid) {
         return { type: 'discard', iids: hand.slice(0, d.n) };
       }
       case 'manualResolve': return { type: 'done' };
+      case 'shock': return { type: 'shock', pay: s.players[pid].life > 10 };
+      case 'scry': {
+        const lands = s.battlefield.filter((i) => s.objects[i].controller === pid && R.is(s, i, 'Land')).length;
+        const away = d.iids.filter((i) => (R.is(s, i, 'Land') ? lands >= 6 : (R.card(s, i).mv || 0) > lands + 2));
+        return { type: 'scry', away };
+      }
       default: return null;
     }
   }

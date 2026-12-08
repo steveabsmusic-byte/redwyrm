@@ -36,7 +36,7 @@ export async function enter(name) {
 // ----------------------------------------------------------------- mazzi pubblici
 const PAGE = 24;
 export async function listPublic({ order = 'top', format = '', q = '', mine = null, page = 0 } = {}) {
-  let r = sb().from('public_decks').select('id,name,format,description,commander,cards,colors,score,created_at,owner,profiles(name)');
+  let r = sb().from('public_decks').select('id,name,format,description,commander,cards,colors,score,created_at,owner,profiles!public_decks_owner_fkey(name)');
   if (format) r = r.eq('format', format);
   if (q) r = r.ilike('name', `%${q.replace(/[%_]/g, '')}%`);
   if (mine) r = r.eq('owner', mine);

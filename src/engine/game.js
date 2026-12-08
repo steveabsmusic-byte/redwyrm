@@ -36,6 +36,7 @@ export class Rules {
       for (const [cid, q] of Object.entries(deck.cards)) for (let i = 0; i < q; i++) s.players[pid].library.push(this.mk(s, cid, pid, 'library'));
       for (const cid of deck.commander || []) s.players[pid].command.push(this.mk(s, cid, pid, 'command', { isCommander: true }));
       shuffle(s.players[pid].library);
+      s.players[pid].identity = [...new Set((deck.commander || []).flatMap((cid) => this.db.byId.get(cid)?.ci || []))];
       this.draw(s, pid, 7);
     });
     s.decision = { kind: 'mulligan', player: first };
@@ -127,7 +128,7 @@ export class Rules {
     const need = this.parseCost(mc);
     need.generic += need.x * x + extraGeneric;
     const pool = { ...s.players[pid].pool };
-    const srcs = this.sources(s, pid).map((i) => ({ iid: i, opts: this.info(s, i).mana.flatMap((m) => (m.produce ? [m.produce] : m.choice.map((c) => [c]))) }));
+    const srcs = this.sources(s, pid).map((i) => ({ iid: i, opts: this.manaOptions(s, i, pid) })).sort((a, b) => Math.min(...a.opts.map((o) => o.pain)) - Math.min(...b.opts.map((o) => o.pain)));
     // requisiti singoli: colori, ibridi, generico
     const reqs = [];
     for (const c of COLORS) for (let k = 0; k < need[c]; k++) reqs.push([c]);
@@ -151,10 +152,11 @@ export class Rules {
       if (pi >= 0) { const c = produced.splice(pi, 1)[0]; if (solve(k + 1)) return true; produced.splice(pi, 0, c); }
       for (const src of srcs) {
         if (used.has(src.iid)) continue;
-        for (const opt of src.opts) {
+        for (const o of src.opts) {
+          const opt = o.mana;
           const idx = r[0] === '*' ? 0 : opt.findIndex((c) => r.includes(c));
           if (idx < 0) continue;
-          used.add(src.iid); tap.push({ iid: src.iid, mana: opt });
+          used.add(src.iid); tap.push({ iid: src.iid, mana: opt, pain: o.pain });
           const rest = opt.filter((_, j) => j !== idx);
           produced.push(...rest);
           if (solve(k + 1)) return true;
@@ -166,10 +168,40 @@ export class Rules {
     };
     return solve(0) ? { tap, pool } : null;
   }
+  /** Opzioni di mana di una fonte: [{ mana:[colori], pain }], quelle senza danno per prime. */
+  manaOptions(s, iid, pid) {
+    const out = [];
+    for (const m of this.info(s, iid).mana) {
+      const pain = m.pain || 0;
+      if (m.produce) out.push({ mana: m.produce, pain });
+      else if (m.choice) for (const c of m.choice) out.push({ mana: [c], pain });
+      else if (m.identity) for (const c of s.players[pid].identity || []) out.push({ mana: [c], pain }); // 903.4f: senza comandante non produce mana
+    }
+    return out.sort((a, b) => a.pain - b.pain);
+  }
   pay(s, pid, plan) {
     const p = s.players[pid];
     p.pool = plan.pool;
-    for (const t of plan.tap) s.objects[t.iid].tapped = true;
+    for (const t of plan.tap) {
+      s.objects[t.iid].tapped = true;
+      if (t.pain) { p.life -= t.pain; this.log(s, 'pain', { pid, cid: s.objects[t.iid].cid, n: t.pain }); }
+    }
+  }
+  /** Un permanente entra: tappato o no secondo il suo testo; le shockland chiedono al controllore. */
+  enter(s, iid, controller) {
+    const o = s.objects[iid];
+    const info = this.info(s, iid);
+    let tapped = info.entersTapped;
+    const u = info.tappedUnless;
+    if (u) {
+      const lands = s.battlefield.filter((i) => i !== iid && s.objects[i].controller === controller && this.is(s, i, 'Land'));
+      if (u.lands === 'min2') tapped = lands.length < 2;
+      else if (u.lands === 'max2') tapped = lands.length > 2;
+      else if (u.basics) tapped = lands.filter((i) => /\bBasic\b/.test(this.typeLine(s, i))).length < u.basics;
+      else if (u.types) tapped = !lands.some((i) => u.types.some((ty) => new RegExp(`\\b${ty}\\b`).test(this.typeLine(s, i))));
+    }
+    o.tapped = tapped;
+    if (info.shock && !tapped) { o.tapped = true; s.decision = { kind: 'shock', player: controller, iid, n: info.shock, cid: o.cid }; }
   }
 
   // ------------------------------------------------------------- bersagli
@@ -260,7 +292,7 @@ export class Rules {
         this.move(s, a.iid, 'battlefield');
         const o = s.objects[a.iid];
         o.controller = pid;
-        o.tapped = this.info(s, a.iid).entersTapped;
+        this.enter(s, a.iid, pid);
         p.landsPlayed++;
         this.log(s, 'land', { pid, cid: o.cid });
         s.passes = 0;
@@ -270,10 +302,12 @@ export class Rules {
       case 'tapMana': {
         const o = s.objects[a.iid];
         if (!this.sources(s, pid).includes(a.iid)) return { ok: false, why: 'cant_tap' };
-        const m = this.info(s, a.iid).mana[0];
-        const add = m.produce || [a.color && m.choice.includes(a.color) ? a.color : m.choice[0]];
-        o.tapped = true;
-        for (const c of add) s.players[pid].pool[c]++;
+        const opts = this.manaOptions(s, a.iid, pid);
+        const opt = opts.find((x) => !a.color || x.mana.includes(a.color)) || opts[0];
+        if (!opt) return { ok: false, why: 'cant_tap' };
+        this.pay(s, pid, { pool: s.players[pid].pool, tap: [{ iid: a.iid, pain: opt.pain }] });
+        for (const c of opt.mana) s.players[pid].pool[c]++;
+        void o;
         return { ok: true };
       }
       case 'concede': s.players[pid].lost = true; this.checkWinner(s); return { ok: true };
@@ -332,7 +366,8 @@ export class Rules {
       if (permanent) {
         o.zone = 'temp';
         s.battlefield.push(it.iid);
-        Object.assign(o, { zone: 'battlefield', controller: it.controller, sick: true, tapped: this.info(s, it.iid).entersTapped });
+        Object.assign(o, { zone: 'battlefield', controller: it.controller, sick: true });
+        this.enter(s, it.iid, it.controller);
         this.log(s, 'resolve', { cid: o.cid });
         const etb = this.info(s, it.iid).etb;
         if (etb) this.trigger(s, it.iid, etb, it.controller);
@@ -365,7 +400,15 @@ export class Rules {
   }
   applyEffects(s, effects, targets, controller, source, x) {
     let ti = 0;
-    for (const e of effects) {
+    for (let k = 0; k < effects.length; k++) {
+      const e = effects[k];
+      if (e.op === 'scry' || e.op === 'surveil') {
+        const iids = s.players[controller].library.slice(0, e.n);
+        if (!iids.length) continue;
+        // decisione a metà risoluzione: il resto degli effetti riprende dopo la scelta
+        s.decision = { kind: 'scry', op: e.op, player: controller, iids, rest: { effects: effects.slice(k + 1), targets: targets.slice(ti), source, x } };
+        return;
+      }
       const t = e.target ? targets[ti++] : null;
       if (e.target && !this.validTarget(s, e.target, t, controller)) continue; // bersaglio non più valido: quella parte non accade
       const n = e.n === 'X' ? x : e.n;
@@ -393,6 +436,7 @@ export class Rules {
         case 'grant': s.objects[t.iid].mods.push({ kw: e.kw, eot: true }); break;
         case 'counter': {
           const it = s.stack.find((z) => z.sid === t.stack);
+          if (it && it.kind === 'spell' && this.info(s, it.iid).uncounterable) { this.log(s, 'uncounterable', { cid: s.objects[it.iid].cid }); break; }
           if (it) { s.stack.splice(s.stack.indexOf(it), 1); this.toOwnerZone(s, it.iid, 'graveyard'); this.log(s, 'countered', { cid: s.objects[it.iid].cid }); }
           break;
         }
@@ -400,7 +444,6 @@ export class Rules {
         case 'untap': s.objects[t.iid].tapped = false; break;
         case 'counters': { const iid = e.self ? source : t.iid; if (s.objects[iid]?.zone === 'battlefield') s.objects[iid].counters += n; break; }
         case 'token': for (let k = 0; k < n; k++) this.makeToken(s, controller, e); break;
-        case 'scry': break; // senza effetto visibile in questa versione: registrato nel log
         case 'mill': for (let k = 0; k < n; k++) { const iid = s.players[t.player].library[0]; if (iid) this.move(s, iid, 'graveyard'); } break;
         default: break;
       }
@@ -511,7 +554,8 @@ export class Rules {
         s.combat = null; return false;
       case 'cleanup': {
         const p = s.players[s.active];
-        if (p.hand.length > 7) { s.decision = { kind: 'discard', player: s.active, n: p.hand.length - 7 }; return false; }
+        const noMax = s.battlefield.some((i) => s.objects[i].controller === s.active && this.info(s, i).noMaxHand);
+        if (p.hand.length > 7 && !noMax) { s.decision = { kind: 'discard', player: s.active, n: p.hand.length - 7 }; return false; }
         this.cleanup(s); return true;
       }
       default: return false;
@@ -631,6 +675,28 @@ export class Rules {
         this.nextStep(s);
         return { ok: true };
       }
+      case 'shock': {
+        if (a.type !== 'shock') return { ok: false, why: 'bad' };
+        if (a.pay) { s.players[pid].life -= d.n; s.objects[d.iid].tapped = false; this.log(s, 'payLife', { pid, n: d.n, cid: d.cid }); }
+        s.decision = null;
+        this.sba(s);
+        return { ok: true };
+      }
+      case 'scry': {
+        if (a.type !== 'scry') return { ok: false, why: 'bad' };
+        const away = (a.away || []).filter((i) => d.iids.includes(i));
+        const keep = d.iids.filter((i) => !away.includes(i));
+        const lib = s.players[pid].library;
+        lib.splice(0, d.iids.length);
+        if (d.op === 'scry') { lib.unshift(...keep); for (const i of away) lib.push(i); }
+        else { lib.unshift(...keep); for (const i of away) { s.objects[i].zone = 'graveyard'; s.players[pid].graveyard.push(i); } }
+        this.log(s, d.op, { pid, n: d.iids.length, away: away.length });
+        s.decision = null;
+        const r = d.rest;
+        if (r.effects.length) this.applyEffects(s, r.effects, r.targets, pid, r.source, r.x);
+        if (!s.decision) this.sba(s);
+        return { ok: true };
+      }
       case 'manualResolve': {
         if (a.type === 'manual') return this.manual(s, pid, a, true);
         if (a.type !== 'done') return { ok: false, why: 'bad' };
@@ -669,7 +735,9 @@ export class Rules {
   view(s, pid) {
     const v = JSON.parse(JSON.stringify(s));
     const opp = other(pid);
-    for (const iid of [...v.players[opp].hand, ...v.players[opp].library, ...v.players[pid].library]) v.objects[iid] = { iid, hidden: true, owner: v.objects[iid].owner, zone: v.objects[iid].zone };
+    const seen = new Set(s.decision?.kind === 'scry' && s.decision.player === pid ? s.decision.iids : []);
+    for (const iid of [...v.players[opp].hand, ...v.players[opp].library, ...v.players[pid].library]) if (!seen.has(iid)) v.objects[iid] = { iid, hidden: true, owner: v.objects[iid].owner, zone: v.objects[iid].zone };
+    if (v.decision?.kind === 'scry' && v.decision.player !== pid) v.decision.iids = v.decision.iids.map(() => null);
     return v;
   }
 }

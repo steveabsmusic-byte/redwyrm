@@ -238,6 +238,11 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
   const onObj = (iid) => {
     const o = s.objects[iid];
     if (!o || o.hidden) return;
+    if (d?.kind === 'scry') {
+      if (!d.iids.includes(iid)) return;
+      setPick((p) => (p.includes(iid) ? p.filter((x) => x !== iid) : [...p, iid]));
+      return;
+    }
     if (d?.kind === 'mulligan' || d?.kind === 'discard') {
       if (o.zone !== 'hand' || o.owner !== me) return;
       setPick((p) => (p.includes(iid) ? p.filter((x) => x !== iid) : [...p, iid]));
@@ -374,6 +379,17 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
         prompt = t('discardN', { n: d.n });
         buttons = <button className="btn primary" disabled={pick.length !== d.n} onClick={() => act({ type: 'discard', iids: pick })}>{t('confirm')}</button>;
         break;
+      case 'shock':
+        prompt = t('shockQ', { c: nameOfCid(d.cid), n: d.n });
+        buttons = <>
+          <button className="btn" onClick={() => act({ type: 'shock', pay: false })}>{t('entersTapped')}</button>
+          <button className="btn primary" onClick={() => act({ type: 'shock', pay: true })}>{t('payN', { n: d.n })}</button>
+        </>;
+        break;
+      case 'scry':
+        prompt = t(d.op === 'scry' ? 'scryQ' : 'surveilQ', { n: d.iids.length });
+        buttons = <button className="btn primary" onClick={() => { act({ type: 'scry', away: pick }); setPick([]); }}>{t('confirm')} ({pick.length})</button>;
+        break;
       case 'manualResolve':
         prompt = `${t('manualTitle')}: ${nameOfCid(d.cid)}`;
         buttons = <button className="btn primary" onClick={() => act({ type: 'done' })}>{t('done')}</button>;
@@ -420,6 +436,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
       {P.command.length > 0 && <div className="g-command"><Row ids={P.command} small /></div>}
       <PlayerBar p={P} />
 
+      {d?.kind === 'scry' && <div className="g-hand reveal">{d.iids.map((i) => <Obj key={i} iid={i} />)}</div>}
       {d?.kind === 'manualResolve' && (
         <div className="panel g-manual-panel">
           <p className="hint">{t('manualSub')}</p>

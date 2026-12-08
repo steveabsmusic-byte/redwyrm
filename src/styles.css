@@ -60,7 +60,7 @@ main { padding: 16px; }
   border: 1px solid rgba(240, 178, 74, .28); border-radius: 22px;
   box-shadow: 0 10px 40px rgba(0, 0, 0, .55);
 }
-.tabs button { background: none; border: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: var(--muted); font-size: 11px; min-width: 0; overflow: hidden; white-space: nowrap; letter-spacing: -.01em; font-weight: 600; user-select: none; position: relative; }
+.tabs button { background: none; border: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: var(--muted); font-size: 10.5px; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; letter-spacing: -.02em; font-weight: 600; user-select: none; position: relative; }
 .tabs .ico { font-size: 22px; line-height: 1; }
 .tabs button.on { color: var(--amber); text-shadow: 0 0 14px rgba(240, 178, 74, .5); }
 .tabs button.on::before { content: ''; position: absolute; top: 6px; width: 28px; height: 3px; border-radius: 3px; background: var(--amber); box-shadow: 0 0 12px var(--amber); }
@@ -535,3 +535,5 @@ section h3, .group h3, .panel h3 { font-family: var(--title); font-weight: 700; 
 .pub-name { font-family: 'Cinzel', serif; font-weight: 700; font-size: 16px; }
 .pub-meta, .pub-cmd { font-size: 13px; color: var(--muted); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .pub-desc { margin: 2px 0; font-size: 14px; white-space: pre-wrap; }
+.g-hand.reveal { justify-content: center; padding: 8px; border-radius: 12px; background: rgba(40, 20, 60, .5); border: 1px solid rgba(180, 140, 255, .35); }
+.g-hand.reveal .g-card { width: 80px; }

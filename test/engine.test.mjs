@@ -18,7 +18,15 @@ t('Angelo di Serra: volare e cautela, tutto automatico', () => { const c = compi
 t('Elfi di Llanowar: mana verde', () => assert.deepEqual(compileCard(C('Llanowar Elves')).mana, [{ produce: ['G'] }]));
 t('Plains: mana bianco (testo di promemoria ignorato)', () => assert.deepEqual(compileCard(C('Plains')).mana, [{ produce: ['W'] }]));
 t('Drago di Shiv: volare automatico, potenziamento manuale', () => { const c = compileCard(C('Shivan Dragon')); assert.ok(c.keywords.has('flying')); assert.equal(c.level, 'partial'); });
-t('Sacred Foundry: due colori, la scelta dei punti vita resta manuale', () => { const c = compileCard(C('Sacred Foundry')); assert.deepEqual(c.mana, [{ choice: ['R', 'W'] }]); assert.equal(c.level, 'partial'); });
+t('Sacred Foundry: due colori e scelta dei 2 punti vita', () => { const c = compileCard(C('Sacred Foundry')); assert.deepEqual(c.mana, [{ choice: ['R', 'W'] }]); assert.equal(c.shock, 2); assert.equal(c.level, 'full'); });
+t('frasi di terre e statiche', () => {
+  const fake = (ot, tl = 'Land') => compileCard({ id: Math.random().toString(), n: 'Testland', tl, ot });
+  assert.deepEqual(fake('{T}: Add {C}.\n{T}: Add {W} or {B}. Testland deals 1 damage to you.').mana, [{ produce: ['C'] }, { choice: ['W', 'B'], pain: 1 }]);
+  assert.deepEqual(fake('This land enters tapped unless you control two or more other lands.\n{T}: Add {R}.').tappedUnless, { lands: 'min2' });
+  assert.deepEqual(fake('{T}: Add one mana of any color in your commander\'s color identity.', 'Artifact').mana, [{ identity: true }]);
+  assert.equal(fake('This spell can\'t be countered.\nFlying', 'Creature — Dragon').uncounterable, true);
+  assert.deepEqual(parseEffect('Surveil 2'), [{ op: 'surveil', n: 2 }]);
+});
 t('frasi tipiche', () => {
   assert.equal(parseEffect('Destroy target creature.')[0].op, 'destroy');
   assert.deepEqual(parseEffect('Create two 1/1 white Soldier creature tokens with lifelink.')[0], { op: 'token', n: 2, p: 1, t: 1, colors: ['W'], subtypes: 'Soldier', kws: ['lifelink'] });
@@ -141,6 +149,29 @@ t('bot contro bot: una partita completa finisce con un vincitore', () => {
     assert.ok(s.winner != null, 'partita finita');
     JSON.parse(JSON.stringify(s)); // lo stato resta serializzabile per il gioco in rete
   }
+});
+t('shockland: paga 2 vita o entra tappata', () => {
+  const s = game({ [id('Sacred Foundry')]: 30 }, { [id('Plains')]: 30 });
+  keepBoth(s); passBoth(s);
+  const sf = toHand(s, 0, 'Sacred Foundry');
+  R.act(s, 0, { type: 'playLand', iid: sf });
+  assert.equal(s.decision.kind, 'shock');
+  R.act(s, 0, { type: 'shock', pay: true });
+  assert.equal(s.objects[sf].tapped, false); assert.equal(s.players[0].life, 18);
+});
+t('scruta a metà risoluzione, poi il resto della magia', () => {
+  const s = game({ [id('Mountain')]: 30 }, { [id('Plains')]: 30 });
+  keepBoth(s); passBoth(s);
+  const top = s.players[0].library.slice(0, 2);
+  R.applyEffects(s, [{ op: 'scry', n: 2 }, { op: 'draw', n: 1 }], [], 0, null, 0);
+  assert.equal(s.decision.kind, 'scry');
+  const hand = s.players[0].hand.length;
+  assert.ok(R.view(s, 0).objects[top[0]].cid, 'chi scruta vede le carte');
+  assert.ok(R.view(s, 1).objects[top[0]].hidden, 'l’avversario no');
+  R.act(s, 0, { type: 'scry', away: [top[0]] });
+  assert.equal(s.players[0].hand.length, hand + 1);
+  assert.equal(s.players[0].hand.at(-1), top[1], 'pesca la carta tenuta in cima');
+  assert.equal(s.players[0].library.at(-1), top[0], 'l’altra va in fondo');
 });
 t('vista per giocatore: mano avversaria nascosta', () => {
   const s = game({ [id('Mountain')]: 20 }, { [id('Plains')]: 20 });

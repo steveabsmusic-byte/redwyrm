@@ -179,7 +179,7 @@ export default function App() {
         {TABS.map(([id, ico]) => (
           <button key={id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>
             <span className="ico">{ico}</span>
-            <span>{t(id)}</span>
+            <span>{t(id === 'community' ? 'communityTab' : id === 'assistant' ? 'assistantTab' : id)}</span>
           </button>
         ))}
       </nav>

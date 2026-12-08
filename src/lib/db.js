@@ -53,12 +53,13 @@ async function fetchJson(name, onBytes) {
 export async function loadLocal(lang) {
   const manifest = await getFile('manifest');
   if (!manifest) return null;
-  const [cards, dict, lnames, combos, names] = await Promise.all([
+  const [cards, dict, lnames, combos, names, prices] = await Promise.all([
     getFile('cards.json'), getFile('dict.json'), getFile('lnames.json'), getFile('combos.json'),
     lang !== 'en' ? getFile(`names-${lang}.json`) : null,
+    getFile('prices.json'),
   ]);
   if (!cards) return null;
-  return { manifest, cards, dict, lnames, combos: combos || [], names: names || [] };
+  return { manifest, cards, dict, lnames, combos: combos || [], names: names || [], prices: prices || null };
 }
 
 /**
@@ -72,11 +73,12 @@ export async function syncRemote(lang, onProgress, onCoreReady) {
   const sameVersion = local && local.version === remote.version && (local.format || 1) === (remote.format || 1);
   const needLang = lang !== 'en' && (await getFile(`names-${lang}.json.v`)) !== remote.version;
   const needCombos = (await getFile('combos.json.v')) !== remote.version;
-  if (sameVersion && !needLang && !needCombos) return { updated: false, manifest: local };
+  const needPrices = !!remote.files?.['prices.json'] && (await getFile('prices.json.v')) !== remote.version;
+  if (sameVersion && !needLang && !needCombos && !needPrices) return { updated: false, manifest: local };
 
   const core = sameVersion ? [] : ['cards.json', 'dict.json', 'lnames.json'];
   if (needLang) core.push(`names-${lang}.json`);
-  const all = [...core, ...(needCombos ? ['combos.json'] : [])];
+  const all = [...core, ...(needCombos ? ['combos.json'] : []), ...(needPrices ? ['prices.json'] : [])];
   const total = all.reduce((s, f) => s + (remote.files?.[f] || 0), 0) || 1;
   let done = 0;
   const get = async (f) => {
@@ -100,6 +102,9 @@ export async function syncRemote(lang, onProgress, onCoreReady) {
     await putFile('combos.json', await get('combos.json'));
     await putFile('combos.json.v', remote.version);
     if (!core.length) await putFile('manifest', remote);
+  }
+  if (needPrices) {
+    try { await putFile('prices.json', await get('prices.json')); await putFile('prices.json.v', remote.version); } catch {}
   }
   onProgress?.(1);
   // spiegazioni delle combo: in sottofondo, un pacchetto piccolo alla volta (niente picchi di memoria)

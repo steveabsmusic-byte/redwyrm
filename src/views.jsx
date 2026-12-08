@@ -1,3 +1,4 @@
+import { MARKETS, getPriceSettings, setPriceSettings } from './lib/prices.js';
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { CardTile, ManaCost, ColorDots, MAIN_FORMATS, fmtName } from './components.jsx';
 import { UI_LANGS } from './i18n.js';
@@ -255,6 +256,7 @@ export function InfoView({ t, lang, setLang, status, manifest, onUpdate, usage }
           ))}
         </div>
       </section>
+      <PriceSettings t={t} />
       <section className="panel">
         <h3>{t('dataTitle')}</h3>
         {manifest ? (
@@ -275,10 +277,36 @@ export function InfoView({ t, lang, setLang, status, manifest, onUpdate, usage }
           Redwyrm is unofficial Fan Content permitted under the Fan Content Policy. Not approved/endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. ©Wizards of the Coast LLC.
         </p>
         <p>
-          <a href="https://scryfall.com" target="_blank" rel="noopener noreferrer">Scryfall ↗</a> · <a href="https://commanderspellbook.com" target="_blank" rel="noopener noreferrer">Commander Spellbook ↗</a> · <a href="https://company.wizards.com/en/legal/fancontentpolicy" target="_blank" rel="noopener noreferrer">Fan Content Policy ↗</a>
+          <a href="https://scryfall.com" target="_blank" rel="noopener noreferrer">Scryfall ↗</a> · <a href="https://commanderspellbook.com" target="_blank" rel="noopener noreferrer">Commander Spellbook ↗</a> · <a href="https://mtgjson.com" target="_blank" rel="noopener noreferrer">MTGJSON ↗</a> · <a href="https://company.wizards.com/en/legal/fancontentpolicy" target="_blank" rel="noopener noreferrer">Fan Content Policy ↗</a>
         </p>
         <p className="free">♥ {t('freeForever')}</p>
       </section>
     </div>
+  );
+}
+
+function PriceSettings({ t }) {
+  const [set, setSet] = React.useState(getPriceSettings);
+  const save = (v) => { setSet(v); setPriceSettings(v); };
+  const toggle = (id) => {
+    const on = set.markets.includes(id) ? set.markets.filter((x) => x !== id) : [...set.markets, id];
+    if (on.length) save({ ...set, markets: on });
+  };
+  return (
+    <section className="panel">
+      <h3>🛒 {t('priceSettings')}</h3>
+      <p className="note">{t('priceSettingsSub')}</p>
+      <div className="chips">
+        {['EUR', 'USD'].map((c) => <button key={c} className={`chip ${set.cur === c ? 'on' : ''}`} onClick={() => save({ ...set, cur: c })}>{c === 'EUR' ? '€ EUR' : '$ USD'}</button>)}
+      </div>
+      <div className="chips">
+        {MARKETS.map((m) => <button key={m.id} className={`chip ${set.markets.includes(m.id) ? 'on' : ''}`} onClick={() => toggle(m.id)}>{m.name} <small>{m.region}</small></button>)}
+      </div>
+      <div className="chips">
+        <button className="chip" onClick={() => save({ ...set, markets: MARKETS.filter((m) => m.region === 'EU').map((m) => m.id) })}>{t('onlyEU')}</button>
+        <button className="chip" onClick={() => save({ ...set, markets: MARKETS.filter((m) => m.region === 'US').map((m) => m.id) })}>{t('onlyUS')}</button>
+        <button className="chip" onClick={() => save({ ...set, markets: MARKETS.map((m) => m.id) })}>{t('allMarkets')}</button>
+      </div>
+    </section>
   );
 }

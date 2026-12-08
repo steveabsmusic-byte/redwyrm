@@ -1,3 +1,4 @@
+import { cardMarketPrices, marketUrl, money, getPriceSettings } from './lib/prices.js';
 import React, { useEffect, useState } from 'react';
 
 const FORMAT_NAMES = {
@@ -100,7 +101,7 @@ export function CardTile({ card, ltext, onOpen, badges, missing, onAdd }) {
 }
 
 // ---------- scheda dettaglio ----------
-export function CardSheet({ card, ltext, lang, t, onClose, onAdvise, comboCount, addSlot }) {
+export function CardSheet({ card, ltext, lang, t, onClose, onAdvise, comboCount, addSlot, prices }) {
   const [face, setFace] = useState(0);
   const [broken, setBroken] = useState(false);
   useEffect(() => {
@@ -165,10 +166,12 @@ export function CardSheet({ card, ltext, lang, t, onClose, onAdvise, comboCount,
 
           <section>
             <h3>{t('prices')}</h3>
-            <div className="prices">
-              <span>{card.eur != null ? `${t('from')} €${card.eur.toFixed(2)}` : '€ —'}</span>
-              <span>{card.usd != null ? `${t('from')} $${card.usd.toFixed(2)}` : '$ —'}</span>
-            </div>
+            {prices?.p?.[card.id] ? <MarketPrices prices={prices} card={card} t={t} lang={lang} /> : (
+              <div className="prices">
+                <span>{card.eur != null ? `${t('from')} €${card.eur.toFixed(2)}` : '€ —'}</span>
+                <span>{card.usd != null ? `${t('from')} $${card.usd.toFixed(2)}` : '$ —'}</span>
+              </div>
+            )}
             <div className="buy">
               <a className="btn" href={cm} target="_blank" rel="noopener noreferrer">Cardmarket ↗</a>
               {card.buy?.tcg && <a className="btn" href={card.buy.tcg} target="_blank" rel="noopener noreferrer">TCGplayer ↗</a>}
@@ -187,6 +190,26 @@ export function CardSheet({ card, ltext, lang, t, onClose, onAdvise, comboCount,
           <p className="note">{card.sn} · {card.rel?.slice(0, 4)} · {card.r}</p>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Prezzi della carta su ogni mercato, dal più basso, con il link per comprarla lì. */
+export function MarketPrices({ prices, card, t, lang }) {
+  const set = getPriceSettings();
+  const list = cardMarketPrices(prices, card.id, set.cur).filter((x) => set.markets.includes(x.id));
+  if (!list.length) return <p className="note">{t('noMarketPrices')}</p>;
+  const best = list[0].value;
+  return (
+    <div className="mkt">
+      {list.map((x) => (
+        <a key={x.id} className={`mkt-row ${x.value === best ? 'best' : ''}`} href={marketUrl(x.id, card.n, lang)} target="_blank" rel="noopener noreferrer">
+          <span className="mkt-name">{x.name} <small>{x.region}</small></span>
+          <span className="mkt-price">{money(x.value, set.cur)}{x.nativeCur !== set.cur && <small> ({money(x.native, x.nativeCur)})</small>}</span>
+          <span className="mkt-go">{x.value === best ? `★ ${t('cheapest')}` : ''} ↗</span>
+        </a>
+      ))}
+      <p className="note">{t('pricesNote', { d: prices.date || '—' })}</p>
     </div>
   );
 }

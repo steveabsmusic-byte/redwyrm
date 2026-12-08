@@ -7,6 +7,7 @@
  *   names-<lang>.json nomi/tipo/testo stampati nelle altre lingue
  *   dict.json         dizionario tipi e parole chiave ricavato dalle stampe ufficiali
  *   combos.json       combo di Commander Spellbook in forma compatta
+ *   prices.json       prezzo più basso per carta su ogni mercato (MTGJSON, ed eventualmente CardTrader)
  *   manifest.json     versione e dimensioni
  *
  * Uso:
@@ -21,11 +22,13 @@ import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import StreamJson from 'stream-json';
 import StreamArrayMod from 'stream-json/streamers/StreamArray.js';
+import StreamObjectMod from 'stream-json/streamers/StreamObject.js';
 import PickMod from 'stream-json/filters/Pick.js';
 import { TEXT_SHARDS, shardOf, shardFile } from '../src/lib/shard.js';
 
 const { parser } = StreamJson;
 const { streamArray } = StreamArrayMod;
+const { streamObject } = StreamObjectMod;
 const { pick } = PickMod;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -151,6 +154,7 @@ async function buildCards() {
     const isPaper = c.games?.includes('paper');
     if (isPaper) {
       paper.add(oid);
+      if (global.__printOracle) global.__printOracle.set(c.id, oid);
       const p = minPrice.get(oid) || { eur: null, usd: null };
       const eur = num(c.prices?.eur), usd = num(c.prices?.usd);
       if (eur != null && (p.eur == null || eur < p.eur)) p.eur = eur;
@@ -316,9 +320,114 @@ async function buildCombos(cardByName) {
   return { strings, combos };
 }
 
+
+// ---------- prezzi per mercato ----------
+// MTGJSON (licenza MIT) raccoglie ogni giorno i prezzi di vendita dei principali mercati.
+// Per ogni carta (oracle_id) teniamo il prezzo più basso tra tutte le stampe, versione non foil.
+const MTGJSON = 'https://mtgjson.com/api/v5';
+const MARKETS = { cardmarket: 'cm', tcgplayer: 'tcg', cardkingdom: 'ck', manapool: 'mp', cardsphere: 'cs' };
+async function streamDataObject(source, onEntry) {
+  const stream = (await openJsonStream(source)).pipe(parser()).pipe(pick({ filter: 'data' })).pipe(streamObject());
+  for await (const { key, value } of stream) onEntry(key, value);
+}
+const latest = (byDate) => {
+  if (!byDate) return null;
+  const k = Object.keys(byDate).sort().pop();
+  return k ? byDate[k] : null;
+};
+async function buildPrices(cards) {
+  const known = new Set(cards.map((c) => c.id));
+  const out = { date: null, fx: { USD: null }, cur: { cm: 'EUR', tcg: 'USD', ck: 'USD', mp: 'USD', cs: 'USD', ct: 'EUR' }, p: {} };
+  const put = (oid, m, v) => {
+    if (!known.has(oid) || !(v > 0)) return;
+    const cents = Math.round(v * 100);
+    const row = (out.p[oid] ||= {});
+    if (row[m] == null || cents < row[m]) row[m] = cents;
+  };
+  // cambio euro/dollaro della Banca Centrale Europea
+  try {
+    if (args.fx) out.fx.USD = Number(args.fx);
+    else {
+      const xml = await (await fetch('https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml', { headers: { 'User-Agent': UA } })).text();
+      const m = xml.match(/currency='USD' rate='([\d.]+)'/);
+      if (m) out.fx.USD = Number(m[1]);
+      const d = xml.match(/time='(\d{4}-\d\d-\d\d)'/);
+      if (d) out.fxDate = d[1];
+    }
+  } catch (e) { console.warn('Cambio BCE non disponibile:', e.message); }
+  try {
+    const uuidOracle = new Map();
+    await streamDataObject(args.identifiers || `${MTGJSON}/AllIdentifiers.json.gz`, (uuid, c) => {
+      const oid = c.identifiers?.scryfallOracleId;
+      if (oid && !c.isOnlineOnly) uuidOracle.set(uuid, oid);
+    });
+    console.log('Identificativi MTGJSON:', uuidOracle.size);
+    await streamDataObject(args.mtgprices || `${MTGJSON}/AllPricesToday.json.gz`, (uuid, pr) => {
+      const oid = uuidOracle.get(uuid);
+      if (!oid || !pr.paper) return;
+      for (const [prov, m] of Object.entries(MARKETS)) {
+        const v = latest(pr.paper[prov]?.retail?.normal);
+        if (v != null) put(oid, m, v);
+        const d = pr.paper[prov]?.retail?.normal && Object.keys(pr.paper[prov].retail.normal).sort().pop();
+        if (d && (!out.date || d > out.date)) out.date = d;
+      }
+    });
+  } catch (e) { console.warn('Prezzi MTGJSON non disponibili:', e.message); }
+  if (process.env.CARDTRADER_TOKEN) {
+    try { await cardTraderPrices(put, out); } catch (e) { console.warn('CardTrader non disponibile:', e.message); }
+  }
+  console.log('Prezzi per', Object.keys(out.p).length, 'carte');
+  return out;
+}
+
+// CardTrader: solo se nel repository c'è il segreto CARDTRADER_TOKEN (token personale del profilo CardTrader).
+// Una chiamata al secondo, come chiede la loro documentazione.
+async function cardTraderPrices(put, out) {
+  const H = { Authorization: `Bearer ${process.env.CARDTRADER_TOKEN}`, 'User-Agent': UA };
+  const api = async (p) => {
+    for (let k = 0; k < 3; k++) {
+      const r = await fetch(`https://api.cardtrader.com/api/v2${p}`, { headers: H });
+      if (r.status === 429) { await new Promise((z) => setTimeout(z, 3000)); continue; }
+      if (!r.ok) throw new Error(`CardTrader ${r.status} ${p}`);
+      return r.json();
+    }
+    throw new Error(`CardTrader 429 ${p}`);
+  };
+  const wait = () => new Promise((z) => setTimeout(z, 1100));
+  const games = await api('/games');
+  const mtg = (games.array || games).find((g) => /magic/i.test(g.name))?.id ?? 1;
+  const expansions = (await api('/expansions')).filter((e) => e.game_id === mtg);
+  const printOracle = global.__printOracle || new Map();
+  let n = 0;
+  for (const exp of expansions) {
+    let bps, products;
+    try {
+      bps = await api(`/blueprints/export?expansion_id=${exp.id}`); await wait();
+      products = await api(`/marketplace/products?expansion_id=${exp.id}`); await wait();
+    } catch (e) { console.warn(e.message); continue; }
+    const bpOracle = new Map();
+    for (const b of bps) { const o = b.scryfall_id && printOracle.get(b.scryfall_id); if (o) bpOracle.set(b.id, o); }
+    for (const [bp, list] of Object.entries(products)) {
+      const oid = bpOracle.get(Number(bp));
+      if (!oid) continue;
+      for (const pr of list) {
+        const pp = pr.properties_hash || {};
+        if (pp.mtg_foil || /Played|Poor/.test(pp.condition || '') && !/Slightly/.test(pp.condition || '')) continue;
+        const cur = pr.price?.currency || pr.price_currency;
+        const cents = pr.price?.cents ?? pr.price_cents;
+        if (!cents) continue;
+        const eur = cur === 'EUR' ? cents / 100 : cur === 'USD' && out.fx.USD ? cents / 100 / out.fx.USD : null;
+        if (eur) put(oid, 'ct', eur);
+      }
+    }
+    if (++n % 50 === 0) console.log(`CardTrader: ${n}/${expansions.length} espansioni`);
+  }
+}
+
 // ---------- main ----------
 const t0 = Date.now();
 fs.mkdirSync(OUT, { recursive: true });
+if (process.env.CARDTRADER_TOKEN) global.__printOracle = new Map(); // serve solo per abbinare le stampe di CardTrader
 const { cards, dict, names } = await buildCards();
 const byName = new Map();
 for (const c of cards) {
@@ -353,6 +462,7 @@ LANGS.forEach((l, i) => {
 });
 write('lnames.json', lnames);
 write('combos.json', comboData);
+write('prices.json', await buildPrices(cards));
 shards.forEach((sh, i) => write(shardFile(i), sh));
 const version = new Date().toISOString();
 fs.writeFileSync(

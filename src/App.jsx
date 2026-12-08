@@ -103,7 +103,9 @@ export default function App() {
   const engine = useMemo(() => {
     if (!data) return null;
     const ltext = Object.fromEntries((data.names || []).map(([id, n, tl, tx]) => [id, [n, tl, tx]]));
-    return new SearchEngine({ cards: data.cards, dict: data.dict, lnames: data.lnames, ltext });
+    const e = new SearchEngine({ cards: data.cards, dict: data.dict, lnames: data.lnames, ltext });
+    e.prices = data.prices; // prezzi per mercato (se già scaricati)
+    return e;
   }, [data]);
   const assistant = useMemo(() => {
     if (!engine) return null;
@@ -185,7 +187,7 @@ export default function App() {
       </nav>
 
       {open && (
-        <CardSheet card={open} ltext={ltext} lang={lang} t={t} onClose={onClose} onAdvise={onAdvise}
+        <CardSheet card={open} ltext={ltext} lang={lang} t={t} onClose={onClose} onAdvise={onAdvise} prices={engine?.prices}
           comboCount={assistant?.comboByCard.get(open.id)?.length || 0}
           addSlot={<AddToDeck card={open} decks={decks} refresh={refreshDecks} t={t} ltext={ltext} />} />
       )}

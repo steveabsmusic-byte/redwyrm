@@ -36,8 +36,11 @@ jobs:
       - run: npm ci
       - name: Test del motore (dati campione)
         run: npm test
-      - name: Costruzione database da Scryfall e Commander Spellbook
+      - name: Costruzione database da Scryfall, Commander Spellbook e MTGJSON (prezzi)
         run: node --max-old-space-size=6144 scripts/build-data.mjs
+        env:
+          # facoltativo: token personale CardTrader (Impostazioni del profilo CardTrader → API)
+          CARDTRADER_TOKEN: ${{ secrets.CARDTRADER_TOKEN }}
       - name: Build app
         run: npm run build
       - uses: actions/upload-pages-artifact@v3

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { DeckCards } from './deckview.jsx';
+import { DeckBuy } from './deckbuy.jsx';
 import { CardTile, ManaCost, ColorDots, MAIN_FORMATS, fmtName } from './components.jsx';
 import { saveDeck, deleteDeck, newDeck, setQty, addCard, deckCount, importText, exportText, shareCode } from './lib/decks.js';
 import { validate, deckStats, rulesFor, canBeCommander, isLand } from './lib/deckstats.js';
@@ -223,82 +224,10 @@ function DeckEditor({ engine, assistant, ltext, t, lang, deck: initial, refresh,
         ) : <p className="ok-line">✓ {t('allGood')}</p>}
       </section>
 
+      <DeckBuy engine={engine} deck={deck} t={t} />
+
       {/* carte del mazzo: lista, galleria, griglia o pile */}
       <DeckCards engine={engine} deck={deck} ltext={ltext} t={t} onOpen={onOpen} onQty={(id, n) => update(setQty(deck, id, n))} />
-
-      <div className="actions">
-        <button className="btn primary" onClick={runGenerate} disabled={r.commander && !deck.commander.length}>✦ {t('generate')}</button>
-        <button className="btn" onClick={runAdvice}>✧ {t('deckAdvice')}</button>
-        <button className="btn" onClick={() => setMode('playtest')} disabled={deckCount(deck) < 8}>⚔ {t('playtest')}</button>
-      </div>
-      <p className="note">{t('generateHint')}</p>
-
-      {advice && (
-        <section className="panel">
-          <h3>{t('deckAdvice')}</h3>
-          {advice.combos.oneAway.length > 0 && (
-            <>
-              <h4>{t('comboOne')}</h4>
-              <div className="grid">
-                {advice.combos.oneAway.slice(0, 6).flatMap((e) => e.missing).map((c, i) => <CardTile key={`${c.id}${i}`} card={c} ltext={ltext} onOpen={onOpen} onAdd={() => add(c)} badges={[{ kind: 'combo', text: t('why.combo') }]} />)}
-              </div>
-            </>
-          )}
-          {['creatures', 'spells', 'permanents', 'lands', 'removal'].map((k) => advice.picks[k].length > 0 && (
-            <div key={k}>
-              <h4>{t(k)}</h4>
-              <div className="grid">
-                {advice.picks[k].slice(0, 8).map((x) => <CardTile key={x.card.id} card={x.card} ltext={ltext} onOpen={onOpen} onAdd={() => add(x.card)} badges={x.reasons.map((rr) => ({ kind: rr.kind, text: rr.kind === 'theme' ? assistant.themeLabel(rr.id, lang) : rr.kind === 'combo' ? t('why.combo') : `${t(`why.${rr.kind}`)}: ${rr.id}` }))} />)}
-              </div>
-            </div>
-          ))}
-        </section>
-      )}
-
-      {/* statistiche */}
-      <section className="panel stats">
-        <h3>{t('stats')} · {stats.total}/{stats.size}</h3>
-        <div className="curve" aria-label={t('curve')}>
-          {stats.curve.map((n, i) => (
-            <div key={i} className="bar-col">
-              <span className="bar-n">{n || ''}</span>
-              <div className="bar" style={{ height: `${(n / maxCurve) * 100}%` }} />
-              <span className="bar-l">{i === 7 ? '7+' : i}</span>
-            </div>
-          ))}
-        </div>
-        <dl className="kv">
-          <dt>{t('avgMV')}</dt><dd>{stats.avgMV.toFixed(2)}</dd>
-          <dt>{t('landsNow')}</dt><dd>{stats.lands}</dd>
-          <dt>{t('recLands')}</dt><dd className={stats.recommendedLands != null && Math.abs(stats.recommendedLands - stats.lands) > 2 ? 'warn' : ''}>{stats.recommendedLands ?? '—'}</dd>
-          <dt>{t('cheapRD')}</dt><dd>{stats.cheap}</dd>
-          <dt>{t('hand24')}</dt><dd>{pct(stats.pLands2to4)}</dd>
-          <dt>{t('noLandHand')}</dt><dd>{pct(stats.pNoLand)}</dd>
-          <dt>{t('cost')}</dt><dd>€{stats.eur.toFixed(2)} · ${stats.usd.toFixed(2)}{stats.eurMissing ? ` (${stats.eurMissing} ${t('noPrice')})` : ''}</dd>
-        </dl>
-        {issues.length ? (
-          <div className="issues"><h4>{t('problems')}</h4><ul>{issues.slice(0, 12).map((i, k) => <li key={k}>{issueText(i)}</li>)}</ul>{issues.length > 12 && <p className="note">+{issues.length - 12}</p>}</div>
-        ) : <p className="ok-line">✓ {t('allGood')}</p>}
-      </section>
-
-      {/* lista per tipo */}
-      {TYPE_ORDER.filter((k) => groups[k]).map((k) => (
-        <section key={k} className="type-group">
-          <h3>{t(`T_${k}`)} · {groups[k].reduce((s, [, n]) => s + n, 0)}</h3>
-          <ul className="card-rows">
-            {groups[k].map(([c, n]) => (
-              <li key={c.id}>
-                <button className="qty" onClick={() => update(setQty(deck, c.id, n - 1))} aria-label="−">−</button>
-                <span className="qn">{n}</span>
-                <button className="qty" onClick={() => update(setQty(deck, c.id, n + 1))} aria-label="+">＋</button>
-                <button className="row-name" onClick={() => onOpen(c)}>{ltext?.[c.id]?.[0] || c.n}</button>
-                <ManaCost cost={c.mc} />
-                {c.eur != null && <span className="row-price">€{(c.eur * n).toFixed(2)}</span>}
-              </li>
-            ))}
-          </ul>
-        </section>
-      ))}
 
       <div className="actions">
         <button className="btn" onClick={async () => flash((await copy(exportText(engine, deck))) ? t('copied') : exportText(engine, deck))}>⇪ {t('exportList')}</button>

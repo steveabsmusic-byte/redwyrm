@@ -85,3 +85,21 @@ fs.writeFileSync(path.join(dir, 'variants.json'), JSON.stringify({
   aliases: [],
 }));
 console.log('Fixture scritte in', dir);
+
+// prezzi in formato MTGJSON (identificativi + prezzi del giorno)
+const ident = { meta: {}, data: {
+  'u-bolt-1': { name: 'Lightning Bolt', identifiers: { scryfallOracleId: 'o-bolt' } },
+  'u-bolt-2': { name: 'Lightning Bolt', identifiers: { scryfallOracleId: 'o-bolt' } },
+  'u-serra': { name: 'Serra Angel', identifiers: { scryfallOracleId: 'o-serra' } },
+  'u-online': { name: 'Lightning Bolt', isOnlineOnly: true, identifiers: { scryfallOracleId: 'o-bolt' } },
+} };
+const day = (v) => ({ '2026-12-07': v * 2, '2026-12-08': v });
+const mprices = { meta: {}, data: {
+  'u-bolt-1': { paper: { cardmarket: { currency: 'EUR', retail: { normal: day(1.5), foil: day(9) } }, tcgplayer: { currency: 'USD', retail: { normal: day(2.1) } }, cardkingdom: { currency: 'USD', retail: { normal: day(2.49) }, buylist: { normal: day(1) } } } },
+  'u-bolt-2': { paper: { cardmarket: { currency: 'EUR', retail: { normal: day(0.9) } }, manapool: { currency: 'USD', retail: { normal: day(1.2) } } } },
+  'u-serra': { paper: { cardsphere: { currency: 'USD', retail: { normal: day(0.25) } } } },
+  'u-online': { paper: { cardmarket: { currency: 'EUR', retail: { normal: day(0.01) } } } },
+  'u-unknown': { paper: { cardmarket: { currency: 'EUR', retail: { normal: day(5) } } } },
+} };
+fs.writeFileSync(new URL('./fixtures/mtgjson-identifiers.json', import.meta.url), JSON.stringify(ident));
+fs.writeFileSync(new URL('./fixtures/mtgjson-prices.json', import.meta.url), JSON.stringify(mprices));

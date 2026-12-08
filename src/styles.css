@@ -653,3 +653,19 @@ section h3, .group h3, .panel h3 { font-family: var(--title); font-weight: 700; 
 .dv-card.in-pile + .dv-card.in-pile { margin-top: -118%; }
 .dv-card.in-pile:hover { transform: translateY(-6px); }
 .dv-card.in-pile .dv-qty { display: none; }
+
+/* ===================== prezzi per mercato ===================== */
+.mkt { display: grid; gap: 4px; }
+.mkt-row { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; align-items: center; padding: 9px 12px; border-radius: 12px; background: #15151f; border: 1px solid var(--line); color: var(--text); text-decoration: none; }
+a.mkt-row:hover { border-color: rgba(240, 178, 74, .55); }
+.mkt-row.best { border-color: #6bd06b; background: rgba(60, 110, 60, .22); }
+.mkt-name { font-weight: 700; }
+.mkt-name small { color: var(--muted); font-weight: 500; margin-left: 4px; }
+.mkt-price { font-weight: 800; font-variant-numeric: tabular-nums; }
+.mkt-price small { color: var(--muted); font-weight: 500; }
+.mkt-go { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.mkt-row.best .mkt-go { color: #8df08d; font-weight: 700; }
+.buy-panel { display: grid; gap: 10px; }
+.best-mix { padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(240, 178, 74, .5); background: rgba(240, 178, 74, .08); display: grid; gap: 8px; }
+.mix-split { display: flex; flex-wrap: wrap; gap: 6px; }
+.mix-list pre { white-space: pre-wrap; font-size: 13px; background: #0f0d0b; border: 1px solid var(--line); border-radius: 10px; padding: 10px; max-height: 220px; overflow: auto; margin: 0 0 8px; }

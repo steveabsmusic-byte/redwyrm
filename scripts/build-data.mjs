@@ -131,11 +131,13 @@ function better(a, b) {
 // a parità quella uscita per prima. Per mostrarla si usa una stampa normale (niente promo,
 // senza bordo, showcase, arte estesa, senza testo, Secret Lair), la più recente in alta qualità.
 const SPECIAL_SET_TYPES = new Set(['box', 'promo', 'masterpiece', 'from_the_vault', 'premium_deck', 'spellbook', 'arsenal', 'treasure_chest', 'alchemy', 'vanguard', 'planechase', 'archenemy']);
+// ristampe con timbro o cornice di altri set (The List, Mystery Booster): non sono la "versione normale"
+const STAMPED_SETS = new Set(['plst', 'plist', 'mb1', 'mb2', 'fmb1', 'ulst', 'sunf', 'pagl']);
 const plainPrint = (c) => {
   const fe = c.frame_effects || [];
   return !c.promo && !c.textless && !c.full_art && !c.variation && c.border_color !== 'borderless' && c.border_color !== 'gold' &&
     !fe.some((f) => ['showcase', 'extendedart', 'inverted', 'etched', 'shatteredglass', 'fullart'].includes(f)) &&
-    !SPECIAL_SET_TYPES.has(c.set_type) && !(c.finishes || []).every((f) => f === 'etched');
+    !SPECIAL_SET_TYPES.has(c.set_type) && !STAMPED_SETS.has(c.set) && !(c.finishes || []).every((f) => f === 'etched');
 };
 function noteArt(store, c) {
   const ill = c.illustration_id || c.card_faces?.[0]?.illustration_id;
@@ -157,6 +159,7 @@ function iconicPrint(m) {
   const arts = [...m.values()].filter((a) => a.pick);
   if (!arts.length) return null;
   arts.sort((x, y) => y.sets.size - x.sets.size || x.first.localeCompare(y.first));
+  arts[0].pick.__sets = arts[0].sets.size;
   return arts[0].pick;
 }
 
@@ -271,9 +274,11 @@ async function buildCards() {
   }
 
   const cards = [];
+  const iconLog = new Map();
   for (const [oid, c] of best) {
     if (!paper.has(oid)) continue; // solo carte che esistono fisicamente
     const icon = iconicPrint(arts.get(oid)) || c;
+    iconLog.set(c.name, `${icon.set_name} (${(icon.released_at || '').slice(0, 4)}) arte di ${icon.artist || icon.card_faces?.[0]?.artist} in ${icon.__sets || '?'} set`);
     const img = imageOf(icon);
     const iconFaces = icon.card_faces;
     const faces = c.card_faces?.map((f, i) => ({
@@ -320,8 +325,7 @@ async function buildCards() {
   }
   cards.sort((a, b) => a.n.localeCompare(b.n));
   for (const nm of ['Sol Ring', 'Lightning Bolt', 'Counterspell', 'Llanowar Elves', 'Swords to Plowshares', 'Dark Ritual', 'Brainstorm', 'Birds of Paradise', 'Command Tower', 'Giant Growth', 'Shivan Dragon', 'Island']) {
-    const k = cards.find((x) => x.n === nm);
-    if (k) console.log(`  iconica: ${nm} → ${k.sn} (${k.sy || k.rel?.slice(0, 4)}) ${k.img?.n || ''}`);
+    if (iconLog.has(nm)) console.log(`  iconica: ${nm} → ${iconLog.get(nm)}`);
   }
 
   const pickMajority = (store, min = 2) => {

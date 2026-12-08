@@ -1,6 +1,6 @@
 // Service worker: guscio dell'app sempre disponibile offline + cache delle immagini già viste.
 // Il database delle carte vive in IndexedDB (vedi src/lib/db.js), non qui.
-const SHELL = 'pw-shell-v4';
+const SHELL = 'pw-shell-v5';
 const IMAGES = 'pw-img-v1';
 const MAX_IMAGES = 1500;
 
@@ -51,7 +51,8 @@ self.addEventListener('fetch', (e) => {
 
   // pagine: prima la rete (per gli aggiornamenti), poi la cache
   if (e.request.mode === 'navigate') {
-    e.respondWith(fetch(e.request).then((res) => {
+    // cache: 'no-cache' = chiede sempre al server se la pagina è cambiata (niente codice vecchio con dati nuovi)
+    e.respondWith(fetch(new Request(e.request.url, { cache: 'no-cache', credentials: 'same-origin' })).then((res) => {
       if (res.ok && new URL(res.url).pathname === new URL(self.registration.scope).pathname) {
         const copy = res.clone();
         caches.open(SHELL).then(async (c) => c.put('./', await clean(copy)));

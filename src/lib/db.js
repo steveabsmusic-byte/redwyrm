@@ -2,6 +2,11 @@
 const DB = 'redwyrm';
 const STORE = 'files';
 const BASE = `${import.meta.env.BASE_URL}data/`;
+/** Formato dei dati che questa versione dell'app sa leggere (vedi DATA_FORMAT in scripts/build-data.mjs). */
+export const DATA_FORMAT = 2;
+
+/** Dati più nuovi dell'app: l'app va aggiornata prima di scaricarli. */
+export class AppOutdatedError extends Error {}
 
 function open() {
   return new Promise((resolve, reject) => {
@@ -61,6 +66,7 @@ export async function loadLocal(lang) {
  */
 export async function syncRemote(lang, onProgress, onCoreReady) {
   const remote = await fetchJson('manifest.json');
+  if ((remote.format || 1) > DATA_FORMAT) throw new AppOutdatedError(`dati formato ${remote.format}, app formato ${DATA_FORMAT}`);
   const local = await getFile('manifest');
   const sameVersion = local && local.version === remote.version;
   const needLang = lang !== 'en' && (await getFile(`names-${lang}.json.v`)) !== remote.version;

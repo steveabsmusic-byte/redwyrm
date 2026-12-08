@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { SearchEngine } from './lib/search.js';
 import { Assistant } from './lib/assistant.js';
-import { loadLocal, syncRemote, storageUsed } from './lib/db.js';
+import { loadLocal, syncRemote, storageUsed, AppOutdatedError } from './lib/db.js';
 import { makeT, detectLang } from './i18n.js';
 import { CardSheet } from './components.jsx';
 import { SearchView, AssistantView, InfoView } from './views.jsx';
@@ -15,6 +15,22 @@ const TABS = [
   // pergamena
   ['info', svg(<><path d="M7 4h10a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H8" /><path d="M7 4a2 2 0 0 0-2 2v1h4V6a2 2 0 0 0-2-2Z" /><path d="M8 20a2 2 0 0 1-2-2V7" /><path d="M11 9h5M11 12h5M11 15h3" /></>)],
 ];
+
+// Se qualcosa si rompe, mai una pagina vuota: un messaggio e un pulsante per ricaricare.
+export class SafeArea extends React.Component {
+  constructor(props) { super(props); this.state = { error: null }; }
+  static getDerivedStateFromError(error) { return { error }; }
+  componentDidCatch(error) { console.error(error); }
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div className="boot">
+        <p>Qualcosa è andato storto · Something went wrong</p>
+        <button className="btn primary" onClick={() => location.reload()}>↻ Ricarica · Reload</button>
+      </div>
+    );
+  }
+}
 
 export default function App() {
   const [lang, setLangState] = useState(detectLang);
@@ -41,6 +57,15 @@ export default function App() {
       if (r.updated) setData(await loadLocal(l)); // combo arrivate
       setStatus({ busy: false, progress: 1, error: null, first: false });
     } catch (e) {
+      if (e instanceof AppOutdatedError) {
+        // i dati online sono più nuovi del codice in memoria: aggiorna l'app e ricarica (una volta sola)
+        if (!sessionStorage.getItem('pw.reloaded')) {
+          sessionStorage.setItem('pw.reloaded', '1');
+          try { const reg = await navigator.serviceWorker?.getRegistration(); await reg?.update(); } catch {}
+          location.reload();
+          return;
+        }
+      }
       setStatus((s) => ({ ...s, busy: false, error: navigator.onLine ? String(e.message || e) : null }));
     }
     setUsage(await storageUsed());
@@ -65,7 +90,15 @@ export default function App() {
     const ltext = Object.fromEntries((data.names || []).map(([id, n, tl, tx]) => [id, [n, tl, tx]]));
     return new SearchEngine({ cards: data.cards, dict: data.dict, lnames: data.lnames, ltext });
   }, [data]);
-  const assistant = useMemo(() => (engine ? new Assistant(engine, data.combos) : null), [engine, data]);
+  const assistant = useMemo(() => {
+    if (!engine) return null;
+    try {
+      return new Assistant(engine, data.combos);
+    } catch (e) {
+      console.error('Combo non leggibili, il Saggio lavora senza combo:', e);
+      return new Assistant(engine, []);
+    }
+  }, [engine, data]);
   const ltext = engine?.ltext;
 
   const onOpen = useCallback((c) => setOpen(c), []);

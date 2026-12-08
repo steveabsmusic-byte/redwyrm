@@ -34,6 +34,8 @@ const args = Object.fromEntries(
   process.argv.slice(2).reduce((acc, a, i, arr) => (a.startsWith('--') ? [...acc, [a.slice(2), arr[i + 1]]] : acc), [])
 );
 
+// Aumentare quando cambia la forma dei file: l'app rifiuta dati che non sa leggere.
+const DATA_FORMAT = 2;
 const LANGS = ['it', 'es', 'fr', 'de', 'pt', 'ja'];
 const SKIP_LAYOUTS = new Set([
   'token', 'double_faced_token', 'emblem', 'art_series', 'planar', 'scheme', 'vanguard', 'augment', 'host',
@@ -342,7 +344,7 @@ write('combos.json', comboData);
 const version = new Date().toISOString();
 fs.writeFileSync(
   path.join(OUT, 'manifest.json'),
-  JSON.stringify({ version, cards: cards.length, combos: comboData.combos.length, langs: LANGS, files }, null, 1)
+  JSON.stringify({ format: DATA_FORMAT, version, cards: cards.length, combos: comboData.combos.length, langs: LANGS, files }, null, 1)
 );
 console.log(`Fatto in ${((Date.now() - t0) / 1000).toFixed(1)}s →`, OUT);
 console.log(Object.entries(files).map(([k, v]) => `  ${k}: ${(v / 1e6).toFixed(2)} MB`).join('\n'));

@@ -470,13 +470,13 @@ section h3, .group h3, .panel h3 { font-family: var(--title); font-weight: 700; 
 .btn.tiny.on { border-color: var(--amber); color: var(--amber); }
 
 /* colonna delle fasi: avversario in alto, tu in basso */
-.g-rail { position: sticky; top: 8px; display: flex; flex-direction: column; gap: 6px; max-height: calc(100vh - var(--tabs-h) - 32px); }
+.g-rail { grid-column: 2; grid-row: 1 / span 2; position: sticky; top: 8px; align-self: start; display: flex; flex-direction: column; gap: 6px; max-height: calc(100vh - var(--tabs-h) - 32px); }
 .rail-half { display: flex; flex-direction: column; gap: 2px; padding: 6px 4px; border-radius: 12px; background: rgba(16, 13, 11, .7); border: 1px solid var(--line); opacity: .5; transition: opacity .2s; }
 .rail-half.on { opacity: 1; }
 .rail-half.opp.on { border-color: rgba(255, 106, 61, .6); box-shadow: 0 0 14px rgba(255, 106, 61, .15); }
 .rail-half.me.on { border-color: rgba(240, 178, 74, .7); box-shadow: 0 0 14px rgba(240, 178, 74, .18); }
 .rail-who { font-family: 'Cinzel', serif; font-size: 11px; font-weight: 700; padding: 0 4px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rail-step { display: flex; align-items: center; gap: 6px; padding: 3px 5px; border-radius: 8px; font-size: 11px; color: var(--muted); white-space: nowrap; }
+.rail-step { display: flex; align-items: center; gap: 6px; padding: 2px 5px; min-height: 22px; border-radius: 8px; font-size: 11px; color: var(--muted); white-space: nowrap; }
 .rail-step i { font-style: normal; width: 18px; text-align: center; font-size: 13px; flex: none; }
 .rail-step span { overflow: hidden; text-overflow: ellipsis; }
 .rail-half.opp .rail-step.now { background: #ff6a3d; color: #1a0a04; font-weight: 800; }
@@ -556,7 +556,7 @@ section h3, .group h3, .panel h3 { font-family: var(--title); font-weight: 700; 
 .g-combat { font-size: 13px; padding: 6px 10px; border-radius: 10px; background: rgba(90, 24, 12, .45); border: 1px solid rgba(255, 106, 61, .4); }
 
 /* barra delle azioni e mano */
-.g-dock { grid-column: 1 / -1; position: sticky; bottom: calc(env(safe-area-inset-bottom) + var(--tabs-h) + 14px); z-index: 8; display: grid; gap: 4px; }
+.g-dock { grid-column: 1; grid-row: 2; position: sticky; bottom: calc(env(safe-area-inset-bottom) + var(--tabs-h) + 14px); z-index: 8; display: grid; gap: 4px; }
 .g-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: space-between; padding: 8px 12px; border-radius: 14px; background: rgba(16, 13, 11, .96); border: 1px solid rgba(240, 178, 74, .45); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); box-shadow: 0 -8px 30px rgba(0, 0, 0, .45); }
 .g-prompt { font-size: 15px; font-weight: 700; flex: 1 1 200px; display: grid; gap: 2px; }
 .g-hint { font-weight: 500; font-size: 12px; color: #9fd7ff; }

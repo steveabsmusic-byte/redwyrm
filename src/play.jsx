@@ -193,6 +193,8 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
   const [logOpen, setLogOpen] = useState(false);
   const press = useRef({ timer: 0, shown: false });
   const logRef = useRef(null);
+  // all'avvio mostra la tua metà del tavolo e la mano
+  useEffect(() => { const id = setTimeout(() => window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' }), 200); return () => clearTimeout(id); }, []);
 
   const card = (iid) => { const o = s.objects[iid]; return o?.token || (o?.cid ? engine.byId.get(o.cid) : null); };
   const info = (iid) => { const c = card(iid); return c ? compileCard(c) : null; };

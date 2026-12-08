@@ -1,143 +1,445 @@
 // Traduce il testo Oracle di una carta in abilità che il motore sa eseguire.
-// Principio: mai indovinare. Una frase riconosciuta diventa automatica; una frase non riconosciuta
-// resta "manuale" (il giocatore applica l'effetto con i comandi rapidi, e lo vedono tutti nel registro).
+// Principio: mai indovinare. Una frase riconosciuta diventa automatica. Di un'abilità innescata o attivata
+// di cui si riconosce solo il "quando" (o il costo) il motore gestisce il momento e chiede al giocatore
+// di applicare l'effetto ("guidata"). Il resto è "manuale": comandi rapidi, sempre nel registro.
 
-export const KEYWORDS = ['flying', 'reach', 'vigilance', 'haste', 'defender', 'first strike', 'double strike', 'deathtouch', 'lifelink', 'trample', 'menace', 'indestructible', 'flash', 'hexproof'];
+export const KEYWORDS = ['flying', 'reach', 'vigilance', 'haste', 'defender', 'first strike', 'double strike', 'deathtouch', 'lifelink', 'trample', 'menace', 'indestructible', 'flash', 'hexproof', 'prowess', 'shroud'];
 const NUM = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
 const num = (s) => (s == null ? null : /^\d+$/.test(s) ? Number(s) : s.toLowerCase() === 'x' ? 'X' : NUM[s.toLowerCase()] ?? null);
 const COLOR = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G', colorless: 'C' };
+const KW_RE = KEYWORDS.join('|');
+const BASIC_TYPES = ['Plains', 'Island', 'Swamp', 'Mountain', 'Forest'];
+const N = '(a|an|one|two|three|four|five|six|seven|eight|nine|ten|\\d+|X)';
 
-const TARGETS = {
-  'any target': { any: true },
-  'target creature': { creature: true },
-  'target player': { player: true },
-  'target opponent': { player: true, opponent: true },
-  'target creature or planeswalker': { creature: true, planeswalker: true },
-  'target creature or player': { creature: true, player: true },
-  'target planeswalker': { planeswalker: true },
-  'target artifact': { types: ['Artifact'] },
-  'target enchantment': { types: ['Enchantment'] },
-  'target artifact or enchantment': { types: ['Artifact', 'Enchantment'] },
-  'target nonland permanent': { permanent: true, nonland: true },
-  'target permanent': { permanent: true },
-  'target land': { types: ['Land'] },
-  'target creature you control': { creature: true, you: true },
-  'target creature an opponent controls': { creature: true, theirs: true },
-  'target creature you don\'t control': { creature: true, theirs: true },
-  'target attacking creature': { creature: true, attacking: true },
-  'target attacking or blocking creature': { creature: true, combat: true },
-  'target tapped creature': { creature: true, tapped: true },
-  'target spell': { spell: true },
-  'target creature spell': { spell: true, spellTypes: ['Creature'] },
-  'target noncreature spell': { spell: true, nonCreatureSpell: true },
-};
-const targetRe = Object.keys(TARGETS).sort((a, b) => b.length - a.length).map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+// ----------------------------------------------------------------- bersagli
+const TYPEW = 'creature|artifact|enchantment|planeswalker|land|permanent|player|opponent|spell|battle|instant|sorcery|card|nonland permanent';
+const ADJ = '(?:non-?[a-z]+|attacking|blocking|tapped|untapped|legendary|other|white|blue|black|red|green|colorless|multicolored|basic|token|nontoken)';
+const OWN = '(?: (?:you control|an opponent controls|you don\'t control|your opponents control|target opponent controls|from your graveyard|from a graveyard|from an opponent\'s graveyard|in your graveyard|with (?:power|mana value) \\d+ or (?:less|greater)|with flying|without flying))*';
+export const TGT = `(?:any (?:other )?target|(?:up to one )?(?:another )?target (?:${ADJ} )*(?:${TYPEW})(?:(?:,|,? or|,? and/or) (?:${ADJ} )*(?:${TYPEW}))*(?: spell| card)?${OWN})`;
+const OBJ = `(?:${TGT}|~|it|that creature|enchanted creature|equipped creature)`;
 
-/** Un effetto in forma di dato: { op, ...parametri, target? } */
-export function parseEffect(sentence) {
-  let s = sentence.trim().replace(/\.$/, '').replace(/\s+/g, ' ');
-  let m;
-  const T = (k) => ({ ...TARGETS[k.toLowerCase()], label: k });
-
-  if ((m = s.match(new RegExp(`^~ deals (\\d+|X) damage to (${targetRe})$`, 'i')))) return [{ op: 'damage', n: num(m[1]), target: T(m[2]) }];
-  if ((m = s.match(/^~ deals (\d+|X) damage to each (creature|opponent|player|creature and each player)$/i))) return [{ op: 'damageEach', n: num(m[1]), who: m[2].toLowerCase() }];
-  if ((m = s.match(/^~ deals (\d+|X) damage to each creature without flying$/i))) return [{ op: 'damageEach', n: num(m[1]), who: 'creature', noFlying: true }];
-  if ((m = s.match(new RegExp(`^(destroy|exile) (${targetRe})$`, 'i')))) return [{ op: m[1].toLowerCase(), target: T(m[2]) }];
-  if ((m = s.match(/^destroy all (creatures|artifacts|enchantments|nonland permanents)$/i))) return [{ op: 'destroyAll', what: m[1].toLowerCase() }];
-  if ((m = s.match(new RegExp(`^return (${targetRe}) to its owner's hand$`, 'i')))) return [{ op: 'bounce', target: T(m[1]) }];
-  if ((m = s.match(/^(?:you )?draw (a|one|two|three|four|five|\d+|X) cards?$/i))) return [{ op: 'draw', n: num(m[1]) }];
-  if ((m = s.match(/^target player draws (a|one|two|three|\d+) cards?$/i))) return [{ op: 'draw', n: num(m[1]), target: T('target player') }];
-  if ((m = s.match(/^you gain (\d+|X) life$/i))) return [{ op: 'gain', n: num(m[1]) }];
-  if ((m = s.match(/^(?:each opponent|target opponent|target player) loses (\d+|X) life$/i))) return [{ op: 'loseLife', n: num(m[1]), target: /each/i.test(s) ? null : T(/opponent/i.test(s) ? 'target opponent' : 'target player'), each: /each/i.test(s) }];
-  if ((m = s.match(/^you lose (\d+) life$/i))) return [{ op: 'loseLifeSelf', n: num(m[1]) }];
-  if ((m = s.match(new RegExp(`^(${targetRe}) gets ([+-]\\d+|[+-]X)\\/([+-]\\d+|[+-]X) until end of turn$`, 'i')))) return [{ op: 'pump', p: m[2], t: m[3], target: T(m[1]) }];
-  if ((m = s.match(/^creatures you control get ([+-]\d+)\/([+-]\d+) until end of turn$/i))) return [{ op: 'pumpAll', p: m[1], t: m[2] }];
-  if ((m = s.match(new RegExp(`^(${targetRe}) gains (${KEYWORDS.join('|')}) until end of turn$`, 'i')))) return [{ op: 'grant', kw: m[2].toLowerCase(), target: T(m[1]) }];
-  if ((m = s.match(new RegExp(`^(${targetRe}) gets ([+-]\\d+)\\/([+-]\\d+) and gains (${KEYWORDS.join('|')}) until end of turn$`, 'i')))) return [{ op: 'pump', p: m[2], t: m[3], kw: m[4].toLowerCase(), target: T(m[1]) }];
-  if ((m = s.match(new RegExp(`^counter (${targetRe})$`, 'i')))) return [{ op: 'counter', target: T(m[1]) }];
-  if ((m = s.match(new RegExp(`^(tap|untap) (${targetRe})$`, 'i')))) return [{ op: m[1].toLowerCase(), target: T(m[2]) }];
-  if ((m = s.match(new RegExp(`^put (a|one|two|three|\\d+) \\+1\\/\\+1 counters? on (${targetRe}|~)$`, 'i')))) return [{ op: 'counters', n: num(m[1]), target: m[2] === '~' ? null : T(m[2]), self: m[2] === '~' }];
-  if ((m = s.match(/^create (a|an|one|two|three|four|five|\d+|X) (\d+)\/(\d+) ((?:(?:white|blue|black|red|green|colorless)(?:,? and |, | )?)+) ([A-Z][\w' -]*?) (?:artifact )?creature tokens?(?: with ([a-z ,]+?))?$/i))) {
-    const kws = (m[6] || '').split(/,? and |, /).map((x) => x.trim().toLowerCase()).filter(Boolean);
-    if (kws.some((k) => !KEYWORDS.includes(k))) return null;
-    const colors = m[4].trim().split(/,? and |, | /).map((c) => COLOR[c.toLowerCase()]).filter((c) => c && c !== 'C');
-    return [{ op: 'token', n: num(m[1]), p: Number(m[2]), t: Number(m[3]), colors, subtypes: m[5].trim(), kws }];
+const CAP = (w) => w.charAt(0).toUpperCase() + w.slice(1);
+/** Frase di bersaglio → specifica controllabile dal motore. */
+export function parseTarget(phrase) {
+  const p = phrase.toLowerCase();
+  const spec = { label: phrase };
+  if (/^any (other )?target/.test(p)) { spec.any = true; if (/other/.test(p)) spec.notSelf = true; return spec; }
+  if (/^up to one /.test(p)) spec.optional = true;
+  if (/\b(another|other)\b/.test(p)) spec.notSelf = true;
+  if (/ spell$/.test(p) || /\bspell\b/.test(p)) {
+    spec.spell = true;
+    const ty = [...p.matchAll(/\b(creature|artifact|enchantment|planeswalker|instant|sorcery)\b/g)].map((m) => CAP(m[1]));
+    if (ty.length) spec.spellTypes = ty;
+    const non = [...p.matchAll(/\bnon-?(creature|artifact|land|enchantment)\b/g)].map((m) => CAP(m[1]));
+    if (non.length) { spec.nonTypes = non; delete spec.spellTypes; }
+    return spec;
   }
-  if ((m = s.match(/^(scry|surveil) (\d+)$/i))) return [{ op: m[1].toLowerCase(), n: num(m[2]) }];
-  if ((m = s.match(/^target player mills (\d+|two|three) cards$/i))) return [{ op: 'mill', n: num(m[1]), target: T('target player') }];
-  if ((m = s.match(/^each player draws (a|one|two|three|\d+) cards?$/i))) return [{ op: 'drawEach', n: num(m[1]) }];
+  if (/graveyard/.test(p)) { spec.zone = 'graveyard'; spec.gyOwner = /your graveyard/.test(p) ? 'you' : /opponent's/.test(p) ? 'opp' : 'any'; }
+  const words = p.replace(/^up to one /, '').replace(/^(another )?target /, '');
+  const types = new Set();
+  for (const m of words.matchAll(/\b(non-?)?(creature|artifact|enchantment|planeswalker|land|permanent|player|opponent|battle|instant|sorcery|card)\b/g)) {
+    if (m[1]) continue;
+    if (m[2] === 'player') spec.player = true;
+    else if (m[2] === 'opponent') { spec.player = true; spec.opponent = true; }
+    else if (m[2] === 'permanent') spec.permanent = true;
+    else if (m[2] !== 'card') types.add(CAP(m[2]));
+  }
+  if (/\bnonland permanent\b/.test(words)) spec.nonland = true;
+  if (types.size) spec.types = [...types];
+  if (spec.zone === 'graveyard' && !spec.types) spec.types = null; // "target card from a graveyard"
+  const non = [...words.matchAll(/\bnon-?(creature|artifact|land|enchantment|legendary|token|basic)\b/g)].map((m) => m[1]);
+  if (non.includes('land')) spec.nonland = true;
+  const nonT = non.filter((x) => ['creature', 'artifact', 'enchantment'].includes(x)).map(CAP);
+  if (nonT.length) spec.nonTypes = nonT;
+  if (non.includes('legendary')) spec.nonLegendary = true;
+  if (non.includes('token')) spec.nonToken = true;
+  for (const f of ['attacking', 'blocking', 'tapped', 'untapped', 'legendary', 'basic']) if (new RegExp(`\\b${f}\\b`).test(words.replace(/non-?\w+/g, ''))) spec[f] = true;
+  if (/attacking or blocking/.test(words)) { delete spec.attacking; delete spec.blocking; spec.combat = true; }
+  const colors = [...words.matchAll(/\b(white|blue|black|red|green)\b/g)].map((m) => COLOR[m[1]]);
+  if (colors.length) spec.colors = colors;
+  if (/\byou control\b/.test(words)) spec.you = true;
+  if (/(an opponent controls|you don't control|your opponents control|target opponent controls)/.test(words)) spec.theirs = true;
+  let m;
+  if ((m = words.match(/with power (\d+) or less/))) spec.maxPower = Number(m[1]);
+  if ((m = words.match(/with power (\d+) or greater/))) spec.minPower = Number(m[1]);
+  if ((m = words.match(/with mana value (\d+) or less/))) spec.maxMv = Number(m[1]);
+  if ((m = words.match(/with mana value (\d+) or greater/))) spec.minMv = Number(m[1]);
+  if (/with flying/.test(words)) spec.flying = true;
+  if (/without flying/.test(words)) spec.noFlying = true;
+  return spec;
+}
+/** Oggetto di un effetto: bersaglio, se stesso, l'oggetto dell'evento o quello a cui è attaccato. */
+function obj(phrase) {
+  const p = phrase.toLowerCase();
+  if (p === '~') return { self: true };
+  if (p === 'it' || p === 'that creature') return { ref: 'event' };
+  if (p === 'enchanted creature' || p === 'equipped creature') return { ref: 'attached' };
+  return { target: parseTarget(phrase) };
+}
+
+// ----------------------------------------------------------------- effetti
+const TOKENS = {
+  treasure: { n: 'Treasure', tl: 'Token Artifact — Treasure', ot: '{T}, Sacrifice ~: Add one mana of any color.' },
+  food: { n: 'Food', tl: 'Token Artifact — Food', ot: '{2}, {T}, Sacrifice ~: You gain 3 life.' },
+  clue: { n: 'Clue', tl: 'Token Artifact — Clue', ot: '{2}, Sacrifice ~: Draw a card.' },
+  blood: { n: 'Blood', tl: 'Token Artifact — Blood', ot: '{1}, {T}, Discard a card, Sacrifice ~: Draw a card.' },
+};
+
+/** Valore numerico con eventuale "where X is your devotion to ...". */
+function withX(s) {
+  let m;
+  const out = { s, x: null };
+  if ((m = s.match(/,? where X is your devotion to ((?:white|blue|black|red|green)(?: and (?:white|blue|black|red|green))?)$/i))) {
+    out.s = s.slice(0, m.index);
+    out.x = { devotion: m[1].toLowerCase().split(' and ').map((c) => COLOR[c]) };
+  } else if ((m = s.match(/,? where X is the number of (creatures|lands|artifacts|enchantments) you control$/i))) {
+    out.s = s.slice(0, m.index);
+    out.x = { count: CAP(m[1].replace(/s$/, '')) };
+  }
+  return out;
+}
+
+/** Una frase → lista di effetti, o null se non riconosciuta. */
+export function parseEffect(sentence) {
+  let raw = sentence.trim().replace(/\.$/, '').replace(/\s+/g, ' ');
+  let optional = false;
+  if (/^you may /i.test(raw)) { optional = true; raw = raw.replace(/^you may /i, ''); }
+  const { s, x } = withX(raw);
+  const N1 = (v) => { const n = num(v); return n === 'X' && x ? x : n; };
+  const out = parseOne(s, N1);
+  if (!out) return null;
+  if (optional) out[0].optional = true;
+  return out;
+}
+function parseOne(s, N1) {
+  let m;
+  const R = (re, flags = 'i') => s.match(new RegExp(`^${re}$`, flags));
+  const lc = s.toLowerCase();
+
+  // danni
+  if ((m = R(`(~|it|enchanted creature|equipped creature) deals (\\d+|X) damage to (${OBJ})`))) return [{ op: 'damage', n: N1(m[2]), ...obj(m[3]), from: /^(enchanted|equipped)/i.test(m[1]) ? 'attached' : 'self' }];
+  if ((m = R(`(?:~|it) deals (\\d+|X) damage to each (creature|opponent|player|other creature|creature and each player|creature and each planeswalker|creature your opponents control|creature you don't control|creature without flying|creature with flying|opponent and each creature your opponents control)`))) return [{ op: 'damageEach', n: N1(m[1]), who: m[2].toLowerCase() }];
+  if ((m = R(`(?:~|it) deals (\\d+|X) damage to (${TGT}) and (\\d+|X) damage to (${TGT})`))) return [{ op: 'damage', n: N1(m[1]), target: parseTarget(m[2]), from: 'self' }, { op: 'damage', n: N1(m[3]), target: parseTarget(m[4]), from: 'self' }];
+  if ((m = R(`(?:~|it) deals (\\d+|X) damage to (${TGT}) and you gain (\\d+|X) life`))) return [{ op: 'damage', n: N1(m[1]), target: parseTarget(m[2]), from: 'self' }, { op: 'gain', n: N1(m[3]) }];
+  // distruggi / esilia / rimbalza / riporta
+  if ((m = R(`(destroy|exile) (${OBJ})`))) return [{ op: m[1].toLowerCase(), ...obj(m[2]) }];
+  if ((m = R(`(destroy|exile) (${OBJ})\\. it can't be regenerated`))) return [{ op: m[1].toLowerCase(), ...obj(m[2]) }];
+  if ((m = R('destroy all (creatures|artifacts|enchantments|nonland permanents|lands|planeswalkers|other creatures|creatures you don\'t control|creatures your opponents control|artifacts and enchantments|artifacts, creatures, and enchantments)'))) return [{ op: 'destroyAll', what: m[1].toLowerCase() }];
+  if ((m = R('exile all (creatures|artifacts|enchantments|nonland permanents|other creatures|creatures you don\'t control|creatures your opponents control)'))) return [{ op: 'exileAll', what: m[1].toLowerCase() }];
+  if ((m = R(`return (${OBJ}) to (?:its|their) owner's hand`))) return [{ op: 'bounce', ...obj(m[1]) }];
+  if ((m = R(`return (${TGT}) to your hand`))) return [{ op: 'toHand', target: parseTarget(m[1]) }];
+  if ((m = R(`return (${TGT}) to the battlefield(?: under your control)?( tapped)?`))) return [{ op: 'reanimate', target: parseTarget(m[1]), tapped: !!m[2] }];
+  if ((m = R('return ~ to (?:its owner\'s|your) hand'))) return [{ op: 'bounce', self: true }];
+  // pescare / scartare
+  if ((m = R(`(?:you )?draw ${N} cards?`))) return [{ op: 'draw', n: N1(m[1]) }];
+  if ((m = R(`(${TGT}) draws ${N} cards?`))) return [{ op: 'draw', n: N1(m[2]), target: parseTarget(m[1]) }];
+  if ((m = R(`each player draws ${N} cards?`))) return [{ op: 'drawEach', n: N1(m[1]) }];
+  if ((m = R(`(?:you )?discard ${N} cards?`))) return [{ op: 'discard', n: N1(m[1]), who: 'you' }];
+  if ((m = R(`(${TGT}) discards ${N} cards?`))) return [{ op: 'discard', n: N1(m[2]), target: parseTarget(m[1]) }];
+  if ((m = R(`each opponent discards ${N} cards?`))) return [{ op: 'discard', n: N1(m[1]), who: 'opponents' }];
+  if ((m = R('discard your hand'))) return [{ op: 'discardHand' }];
+  // punti vita
+  if ((m = R('you gain (\\d+|X) life'))) return [{ op: 'gain', n: N1(m[1]) }];
+  if ((m = R('you gain life equal to the life lost this way'))) return [{ op: 'gain', n: { lost: true } }];
+  if ((m = R('each opponent loses (\\d+|X) life'))) return [{ op: 'loseLife', n: N1(m[1]), each: true }];
+  if ((m = R('each opponent loses (\\d+|X) life and you gain (\\d+|X) life'))) return [{ op: 'loseLife', n: N1(m[1]), each: true }, { op: 'gain', n: N1(m[2]) }];
+  if ((m = R(`(${TGT}) loses (\\d+|X) life`))) return [{ op: 'loseLife', n: N1(m[2]), target: parseTarget(m[1]) }];
+  if ((m = R('you lose (\\d+|X) life'))) return [{ op: 'loseLifeSelf', n: N1(m[1]) }];
+  if ((m = R('each player loses (\\d+|X) life'))) return [{ op: 'loseLifeAll', n: N1(m[1]) }];
+  // potenziamenti
+  if ((m = R(`(${OBJ}) gets? ([+-]\\d+|[+-]X)\\/([+-]\\d+|[+-]X) until end of turn`))) return [{ op: 'pump', p: m[2], t: m[3], ...obj(m[1]) }];
+  if ((m = R(`(${OBJ}) gets? ([+-]\\d+|[+-]X)\\/([+-]\\d+|[+-]X) and gains? (${KW_RE})(?: and (${KW_RE}))? until end of turn`))) return [{ op: 'pump', p: m[2], t: m[3], kw: m[4].toLowerCase(), kw2: m[5]?.toLowerCase(), ...obj(m[1]) }];
+  if ((m = R(`(${OBJ}) gains? (${KW_RE})(?:,? and (${KW_RE}))? until end of turn`))) return [{ op: 'grant', kw: m[2].toLowerCase(), kw2: m[3]?.toLowerCase(), ...obj(m[1]) }];
+  if ((m = R(`(${OBJ}) can't block this turn`))) return [{ op: 'grant', kw: 'cantBlock', ...obj(m[1]) }];
+  if ((m = R('creatures you control get ([+-]\\d+|[+-]X)\\/([+-]\\d+|[+-]X) until end of turn'))) return [{ op: 'pumpAll', p: m[1], t: m[2] }];
+  if ((m = R(`creatures you control get ([+-]\\d+)\\/([+-]\\d+) and gain (${KW_RE})(?: and (${KW_RE}))? until end of turn`))) return [{ op: 'pumpAll', p: m[1], t: m[2], kw: m[3].toLowerCase(), kw2: m[4]?.toLowerCase() }];
+  if ((m = R(`creatures you control gain (${KW_RE})(?: and (${KW_RE}))? until end of turn`))) return [{ op: 'pumpAll', p: '+0', t: '+0', kw: m[1].toLowerCase(), kw2: m[2]?.toLowerCase() }];
+  if ((m = R('creatures your opponents control get ([+-]\\d+)\\/([+-]\\d+) until end of turn'))) return [{ op: 'pumpAll', p: m[1], t: m[2], theirs: true }];
+  // pila
+  if ((m = R(`counter (${TGT})`))) return [{ op: 'counter', target: parseTarget(m[1]) }];
+  // tappa / stappa
+  if ((m = R(`(tap|untap) (${OBJ})`))) return [{ op: m[1].toLowerCase(), ...obj(m[2]) }];
+  if ((m = R('untap all (lands|creatures|permanents) you control'))) return [{ op: 'untapAll', what: m[1] }];
+  if ((m = R('tap all creatures your opponents control'))) return [{ op: 'tapAll' }];
+  // segnalini
+  if ((m = R(`put ${N} \\+1\\/\\+1 counters? on (${OBJ})`))) return [{ op: 'counters', n: N1(m[1]), ...obj(m[2]) }];
+  if ((m = R(`put ${N} -1\\/-1 counters? on (${OBJ})`))) return [{ op: 'counters', n: typeof N1(m[1]) === 'number' ? -N1(m[1]) : N1(m[1]), minus: true, ...obj(m[2]) }];
+  if ((m = R(`put ${N} \\+1\\/\\+1 counters? on each (other )?creature you control`))) return [{ op: 'countersAll', n: N1(m[1]), other: !!m[2] }];
+  // pedine
+  if ((m = R(`create ${N} (tapped )?(treasure|food|clue|blood) tokens?`))) return [{ op: 'tokenArt', n: N1(m[1]), kind: m[3].toLowerCase(), tapped: !!m[2] }];
+  if ((m = R('investigate'))) return [{ op: 'tokenArt', n: 1, kind: 'clue' }];
+  if ((m = R(`create ${N} (tapped )?(\\d+)\\/(\\d+) ((?:(?:white|blue|black|red|green|colorless)(?:,? and |, | )?)+) ([A-Z][\\w' -]*?) (artifact )?creature tokens?(?: with ([a-z ,]+?))?`))) {
+    const kws = (m[8] || '').split(/,? and |, /).map((k) => k.trim().toLowerCase()).filter(Boolean);
+    if (kws.some((k) => !KEYWORDS.includes(k))) return null;
+    const colors = m[5].trim().split(/,? and |, | /).map((c) => COLOR[c.toLowerCase()]).filter((c) => c && c !== 'C');
+    return [{ op: 'token', n: N1(m[1]), p: Number(m[3]), t: Number(m[4]), colors, subtypes: m[6].trim(), kws, artifact: !!m[7], tapped: !!m[2] }];
+  }
+  // biblioteca
+  if ((m = R('(scry|surveil) (\\d+)'))) return [{ op: m[1].toLowerCase(), n: N1(m[2]) }];
+  if ((m = R(`(?:you )?mill ${N} cards?`))) return [{ op: 'mill', n: N1(m[1]), who: 'you' }];
+  if ((m = R(`(${TGT}) mills ${N} cards?`))) return [{ op: 'mill', n: N1(m[2]), target: parseTarget(m[1]) }];
+  if ((m = R(`each opponent mills ${N} cards?`))) return [{ op: 'mill', n: N1(m[1]), who: 'opponents' }];
+  if ((m = R(`search your library for (a|an|up to one|up to two|up to three|two) (basic land|land|creature|artifact|enchantment|instant|sorcery|instant or sorcery|planeswalker|basic (?:Plains|Island|Swamp|Mountain|Forest)|(?:Plains|Island|Swamp|Mountain|Forest)(?: or (?:Plains|Island|Swamp|Mountain|Forest))*)? ?cards?(?: with mana value (\\d+) or less)?, (?:reveal (?:it|them|that card|those cards), )?put (?:it|them|that card|those cards) (into your hand|onto the battlefield(?: tapped)?)(?:,)? then shuffle`, 'i'))) {
+    const n = { a: 1, an: 1, 'up to one': 1, 'up to two': 2, 'up to three': 3, two: 2 }[m[1].toLowerCase()];
+    const what = (m[2] || 'card').toLowerCase();
+    const filter = what === 'card' ? {} : what === 'basic land' ? { basic: true, types: ['Land'] }
+      : what.startsWith('basic ') ? { basic: true, subtypes: [CAP(what.slice(6))] }
+        : BASIC_TYPES.some((b) => what.includes(b.toLowerCase())) ? { subtypes: BASIC_TYPES.filter((b) => what.includes(b.toLowerCase())) }
+          : { types: what.split(' or ').map(CAP) };
+    if (m[3]) filter.maxMv = Number(m[3]);
+    return [{ op: 'search', n, upTo: /up to/i.test(m[1]), filter, to: /hand/.test(m[4]) ? 'hand' : 'battlefield', tapped: /tapped/.test(m[4]) }];
+  }
+  // combattimento
+  if ((m = R(`(~|${TGT}) fights (${TGT})`))) return [{ op: 'fight', a: m[1] === '~' ? { self: true } : { target: parseTarget(m[1]) }, b: parseTarget(m[2]) }];
+  // mana come effetto (rituali)
+  if ((m = R('add ((?:\\{[WUBRGC]\\})+)'))) return [{ op: 'addMana', mana: [...m[1].matchAll(/\{(\w)\}/g)].map((z) => z[1]) }];
+  // sacrifici
+  if ((m = R(`(each opponent|each player|target player|target opponent) sacrifices ${N} (creature|artifact|enchantment|land|permanent|nonland permanent)s?`))) return [{ op: 'sacrifice', who: m[1].toLowerCase(), n: N1(m[2]), what: m[3].toLowerCase(), ...(/target/.test(m[1]) ? { target: parseTarget(m[1]) } : {}) }];
+  if ((m = R(`sacrifice ${N} (creature|artifact|enchantment|land|permanent)s?`))) return [{ op: 'sacrifice', who: 'you', n: N1(m[1]), what: m[2].toLowerCase() }];
+  if ((m = R('sacrifice ~'))) return [{ op: 'sacSelf' }];
+  void lc;
   return null;
 }
 
-/** Più frasi di fila ("~ deals 2 damage to any target. You gain 2 life."): tutte devono essere riconosciute. */
-function parseSentences(text) {
-  const parts = text.split(/\.\s+(?=[A-Z~])/).map((x) => x.trim()).filter(Boolean);
+/** Più frasi di fila: tutte devono essere riconosciute. */
+export function parseSentences(text) {
+  const parts = text.replace(/\s+/g, ' ').split(/\.\s+(?=[A-Z~•])/).map((x) => x.trim().replace(/^Then,? /i, '')).filter(Boolean);
   const out = [];
   for (const p of parts) {
-    const e = parseEffect(p);
+    let e = parseEffect(p);
+    if (!e) e = splitParse(p);
     if (!e) return null;
     out.push(...e);
   }
   return out.length ? out : null;
 }
+// "Draw a card, then discard a card." / "You gain 2 life and draw a card."
+function splitParse(p) {
+  const seps = [/, then /i, /\. Then /, / and (?=(?:you |each |target |draw |create |put |scry |surveil |return |exile |destroy |untap |tap |investigate))/i];
+  for (const sep of seps) {
+    const bits = p.replace(/\.$/, '').split(sep);
+    if (bits.length < 2) continue;
+    const res = [];
+    for (const b of bits) {
+      const e = parseEffect(b.replace(/^draw/i, 'draw'));
+      if (!e) { res.length = 0; break; }
+      res.push(...e);
+    }
+    if (res.length) return res;
+  }
+  return null;
+}
 
 function normalize(text, name) {
   let t = (text || '').replace(/\([^)]*\)/g, '').replace(/[ \t]+/g, ' ');
-  const names = [name, name.split(',')[0]].filter((n) => n && n.length > 2).sort((a, b) => b.length - a.length);
-  for (const n of names) t = t.split(n).join('~');
-  t = t.replace(/\bthis (creature|spell|enchantment|artifact|land|permanent)\b/gi, '~');
-  return t;
+  const names = [name, name.split(',')[0], name.split(' of ')[0]].filter((n) => n && n.length > 2 && n.split(' ').length <= 6).sort((a, b) => b.length - a.length);
+  for (const n of [...new Set(names)]) t = t.split(n).join('~');
+  t = t.replace(/\bthis (creature|spell|enchantment|artifact|land|permanent|token|equipment|aura|vehicle|planeswalker|card)\b/gi, '~');
+  return t.replace(/−/g, '-');
+}
+
+// ----------------------------------------------------------------- costi
+function parseCost(cost) {
+  const c = { mana: '', tap: false };
+  for (const raw of cost.split(/,\s*/)) {
+    const p = raw.trim();
+    let m;
+    if (p === '{T}') c.tap = true;
+    else if (/^(\{[^}]+\})+$/.test(p) && !/\{T\}|\{Q\}|\{E\}/.test(p)) c.mana += p;
+    else if (/^Sacrifice ~$/i.test(p)) c.sacSelf = true;
+    else if ((m = p.match(/^Pay (\d+) life$/i))) c.life = Number(m[1]);
+    else if ((m = p.match(/^Remove (a|one|two|three|\d+) \+1\/\+1 counters? from ~$/i))) c.removeCounters = num(m[1]);
+    else if ((m = p.match(/^Discard (a|one|two|\d+) cards?$/i))) c.discard = num(m[1]);
+    else if ((m = p.match(/^Sacrifice (a|an|another) (creature|artifact|land|permanent|enchantment)$/i))) c.sacrifice = { what: m[2].toLowerCase(), another: m[1].toLowerCase() === 'another' };
+    else if ((m = p.match(/^Tap an untapped creature you control$/i))) c.tapCreature = true;
+    else return null;
+  }
+  return c;
+}
+
+// ----------------------------------------------------------------- inneschi
+const TRIGGERS = [
+  [/^When(?:ever)? ~ enters(?: the battlefield)?(?: or attacks)?, (.+)$/i, (m, l) => ({ ev: /or attacks/i.test(l) ? 'etbOrAttack' : 'etb' })],
+  [/^When(?:ever)? ~ dies, (.+)$/i, () => ({ ev: 'dies' })],
+  [/^When(?:ever)? ~ attacks, (.+)$/i, () => ({ ev: 'attacks' })],
+  [/^When(?:ever)? ~ attacks or blocks, (.+)$/i, () => ({ ev: 'attacksOrBlocks' })],
+  [/^When(?:ever)? ~ blocks, (.+)$/i, () => ({ ev: 'blocks' })],
+  [/^Whenever ~ deals combat damage to a player, (.+)$/i, () => ({ ev: 'combatDamagePlayer' })],
+  [/^Whenever ~ deals combat damage to an opponent, (.+)$/i, () => ({ ev: 'combatDamagePlayer' })],
+  [/^Whenever equipped creature deals combat damage to a player, (.+)$/i, () => ({ ev: 'combatDamagePlayer', attached: true })],
+  [/^Whenever enchanted creature deals combat damage to a player, (.+)$/i, () => ({ ev: 'combatDamagePlayer', attached: true })],
+  [/^When(?:ever)? ~ leaves the battlefield, (.+)$/i, () => ({ ev: 'leaves' })],
+  [/^At the beginning of your upkeep, (.+)$/i, () => ({ ev: 'upkeep', yours: true })],
+  [/^At the beginning of each upkeep, (.+)$/i, () => ({ ev: 'upkeep' })],
+  [/^At the beginning of your end step, (.+)$/i, () => ({ ev: 'endstep', yours: true })],
+  [/^At the beginning of each end step, (.+)$/i, () => ({ ev: 'endstep' })],
+  [/^At the beginning of combat on your turn, (.+)$/i, () => ({ ev: 'beginCombat', yours: true })],
+  [/^At the beginning of your precombat main phase, (.+)$/i, () => ({ ev: 'main1', yours: true })],
+  [/^At the beginning of your draw step, (.+)$/i, () => ({ ev: 'drawStep', yours: true })],
+  [/^Whenever you gain life, (.+)$/i, () => ({ ev: 'gainLife' })],
+  [/^Whenever you draw a card, (.+)$/i, () => ({ ev: 'drawCard' })],
+  [/^Whenever (another|a|one or more other|one or more) (nontoken )?creatures? (?:you control )?enters?(?: the battlefield)?(?: under your control)?, (.+)$/i, (m, l) => ({ ev: 'creatureEnters', other: /other|another/i.test(m[1]), yours: /you control|under your control/i.test(l), nontoken: !!m[2] })],
+  [/^Landfall — Whenever a land (?:you control )?enters(?: the battlefield)?(?: under your control)?, (.+)$/i, () => ({ ev: 'landfall' })],
+  [/^Whenever a land (?:you control )?enters(?: the battlefield)?(?: under your control)?, (.+)$/i, () => ({ ev: 'landfall' })],
+  [/^Whenever (another|a) (nontoken )?creature (?:you control )?dies, (.+)$/i, (m, l) => ({ ev: 'creatureDies', other: /another/i.test(m[1]), yours: /you control/i.test(l), nontoken: !!m[2] })],
+  [/^Whenever you cast a noncreature spell, (.+)$/i, () => ({ ev: 'cast', filter: 'noncreature' })],
+  [/^Whenever you cast an instant or sorcery spell, (.+)$/i, () => ({ ev: 'cast', filter: 'instantSorcery' })],
+  [/^Whenever you cast a creature spell, (.+)$/i, () => ({ ev: 'cast', filter: 'creature' })],
+  [/^Whenever you cast a spell, (.+)$/i, () => ({ ev: 'cast', filter: 'any' })],
+  [/^Whenever you cast your first spell each turn, (.+)$/i, () => null],
+  [/^When you cast this spell, (.+)$/i, () => ({ ev: 'castSelf' })],
+  [/^When you cast ~, (.+)$/i, () => ({ ev: 'castSelf' })],
+  [/^Whenever you attack, (.+)$/i, () => ({ ev: 'youAttack' })],
+  [/^Whenever ~ becomes tapped, (.+)$/i, () => ({ ev: 'becomesTapped' })],
+  [/^Whenever ~ becomes blocked, (.+)$/i, () => ({ ev: 'becomesBlocked' })],
+  [/^Whenever an opponent casts a spell, (.+)$/i, () => ({ ev: 'oppCast' })],
+];
+
+// ----------------------------------------------------------------- statiche
+function parseStatic(l) {
+  let m;
+  const KW2 = (a, b) => [a, b].filter(Boolean).map((x) => x.toLowerCase());
+  if ((m = l.match(new RegExp(`^(Other )?creatures you control get ([+-]\\d+)\\/([+-]\\d+)(?: and have (${KW_RE})(?: and (${KW_RE}))?)?$`, 'i')))) return { kind: 'anthem', others: !!m[1], p: +m[2], t: +m[3], kws: KW2(m[4], m[5]) };
+  if ((m = l.match(new RegExp(`^(Other )?creatures you control have (${KW_RE})(?:,? and (${KW_RE}))?$`, 'i')))) return { kind: 'anthem', others: !!m[1], p: 0, t: 0, kws: KW2(m[2], m[3]) };
+  if ((m = l.match(new RegExp(`^Other ([A-Z][a-z]+) creatures you control get ([+-]\\d+)\\/([+-]\\d+)(?: and have (${KW_RE}))?$`)))) return { kind: 'anthem', others: true, subtype: m[1], p: +m[2], t: +m[3], kws: KW2(m[4]) };
+  if ((m = l.match(new RegExp(`^(White|Blue|Black|Red|Green) creatures you control get ([+-]\\d+)\\/([+-]\\d+)$`)))) return { kind: 'anthem', color: COLOR[m[1].toLowerCase()], p: +m[2], t: +m[3], kws: [] };
+  if ((m = l.match(new RegExp(`^(Enchanted|Equipped) creature gets ([+-]\\d+)\\/([+-]\\d+)(?:,? and has (${KW_RE})(?:,? and (${KW_RE}))?)?$`, 'i')))) return { kind: 'attached', p: +m[2], t: +m[3], kws: KW2(m[4], m[5]) };
+  if ((m = l.match(new RegExp(`^(Enchanted|Equipped) creature has (${KW_RE})(?:,? and (${KW_RE}))?$`, 'i')))) return { kind: 'attached', p: 0, t: 0, kws: KW2(m[2], m[3]) };
+  if ((m = l.match(/^(Enchanted|Equipped) creature can't attack or block$/i))) return { kind: 'attached', p: 0, t: 0, kws: ['cantAttack', 'cantBlock'] };
+  if ((m = l.match(/^(Enchanted|Equipped) creature can't block$/i))) return { kind: 'attached', p: 0, t: 0, kws: ['cantBlock'] };
+  if ((m = l.match(/^Enchanted creature doesn't untap during its controller's untap step$/i))) return { kind: 'attached', p: 0, t: 0, kws: ['noUntap'] };
+  if ((m = l.match(/^As long as your devotion to ((?:white|blue|black|red|green)(?: and (?:white|blue|black|red|green))?) is less than (\w+), ~ isn't a creature$/i))) return { kind: 'devotionGod', colors: m[1].toLowerCase().split(' and ').map((c) => COLOR[c]), n: num(m[2]) };
+  if (/^You may play an additional land on each of your turns$/i.test(l)) return { kind: 'extraLand' };
+  if (/^~ can't block$/i.test(l)) return { kind: 'selfKw', kw: 'cantBlock' };
+  if (/^~ can't be blocked$/i.test(l)) return { kind: 'selfKw', kw: 'unblockable' };
+  if (/^~ can't attack or block$/i.test(l)) return { kind: 'selfKw', kw: 'cantAttack', kw2: 'cantBlock' };
+  if (/^~ can block only creatures with flying$/i.test(l)) return { kind: 'selfKw', kw: 'blockFlyersOnly' };
+  if (/^~ attacks each combat if able$/i.test(l)) return { kind: 'selfKw', kw: 'mustAttack' };
+  if (/^~ doesn't untap during your untap step$/i.test(l)) return { kind: 'selfKw', kw: 'noUntap' };
+  return null;
 }
 
 const cache = new Map();
 /**
- * Compila una carta. Ritorna:
- *  keywords, mana (abilità di mana), spell (effetti di istantaneo/stregoneria), etb (all'entrata),
- *  entersTapped, manual (frasi non automatizzate), level: 'full' | 'partial' | 'manual'
+ * Compila una carta. Campi principali:
+ *  keywords, mana (abilità di mana senza costo), abilities (attivate), triggers (innescate), statics,
+ *  spell (effetti di istantaneo/stregoneria), modes (magie modali), aura (bersaglio delle Aure),
+ *  manual (frasi ignote), guided (frasi di cui si conosce il momento ma non l'effetto), level.
  */
 export function compileCard(card) {
   if (cache.has(card.id)) return cache.get(card.id);
   const face = card.faces ? card.faces[0] : card;
   const front = (face.tl || card.tl || '').split(' // ')[0];
   const isSpell = /\b(Instant|Sorcery)\b/.test(front);
-  const out = { keywords: new Set(), mana: [], spell: null, etb: null, entersTapped: false, manual: [], level: 'full', uncounterable: false, noMaxHand: false, shock: 0, tappedUnless: null, xSpell: /\{X\}/.test(face.mc || card.mc || '') };
+  const isPw = /\bPlaneswalker\b/.test(front);
+  const out = {
+    keywords: new Set(), mana: [], abilities: [], triggers: [], statics: [], spell: null, modes: null, aura: null,
+    etb: null, entersTapped: false, entersCounters: 0, manual: [], guided: [], level: 'full',
+    uncounterable: false, noMaxHand: false, shock: 0, tappedUnless: null, xSpell: /\{X\}/.test(face.mc || card.mc || ''),
+    devotionRefs: [],
+  };
   const text = normalize(face.ot ?? card.ot, face.n || card.n);
-  const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+  for (const m of text.matchAll(/devotion to ((?:white|blue|black|red|green)(?: and (?:white|blue|black|red|green))?)/gi)) out.devotionRefs.push(m[1].toLowerCase().split(' and ').map((c) => COLOR[c]));
+  let lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+
+  // magie modali: "Choose one —" + "• ..."
+  const modalIdx = lines.findIndex((l) => /^Choose one —$/i.test(l));
+  if (modalIdx >= 0) {
+    const bullets = lines.slice(modalIdx + 1).filter((l) => l.startsWith('•')).map((l) => l.replace(/^•\s*/, ''));
+    const parsed = bullets.map((b) => parseSentences(b));
+    if (isSpell && bullets.length && parsed.every(Boolean)) out.modes = parsed;
+    else out.manual.push(...lines.slice(modalIdx));
+    lines = lines.slice(0, modalIdx);
+  }
+
+  const handleLine = (line) => {
+    const l = line.replace(/\.$/, '');
+    let m;
+    // parole chiave: "Flying, vigilance"
+    const parts = l.split(/,\s*|;\s*/).map((x) => x.toLowerCase());
+    if (parts.every((p) => KEYWORDS.includes(p))) { parts.forEach((p) => out.keywords.add(p)); return; }
+    // abilità di mana senza costo oltre a {T}
+    if ((m = l.match(/^\{T\}: Add ((?:\{[WUBRGC]\})+)$/))) { out.mana.push({ produce: [...m[1].matchAll(/\{(\w)\}/g)].map((x) => x[1]) }); return; }
+    if ((m = l.match(/^\{T\}: Add \{([WUBRGC])\} or \{([WUBRGC])\}$/))) { out.mana.push({ choice: [m[1], m[2]] }); return; }
+    if ((m = l.match(/^\{T\}: Add \{([WUBRGC])\}, \{([WUBRGC])\}, or \{([WUBRGC])\}$/))) { out.mana.push({ choice: [m[1], m[2], m[3]] }); return; }
+    if (/^\{T\}: Add one mana of any color$/.test(l)) { out.mana.push({ choice: ['W', 'U', 'B', 'R', 'G'] }); return; }
+    if (/^\{T\}: Add one mana of any color in your commander's color identity$/.test(l)) { out.mana.push({ identity: true }); return; }
+    if ((m = l.match(/^\{T\}: Add \{([WUBRGC])\}(?: or \{([WUBRGC])\})?\. ~ deals (\d+) damage to you$/))) { out.mana.push(m[2] ? { choice: [m[1], m[2]], pain: Number(m[3]) } : { produce: [m[1]], pain: Number(m[3]) }); return; }
+    // entrata
+    if (/^~ can't be countered$/i.test(l)) { out.uncounterable = true; return; }
+    if (/^You have no maximum hand size$/i.test(l)) { out.noMaxHand = true; return; }
+    if ((m = l.match(/^As ~ enters(?: the battlefield)?, you may pay (\d+) life\. If you don't, it enters(?: the battlefield)? tapped$/i))) { out.shock = Number(m[1]); return; }
+    if (/^~ enters(?: the battlefield)? tapped$/i.test(l)) { out.entersTapped = true; return; }
+    if ((m = l.match(/^~ enters(?: the battlefield)? tapped unless you control two or (more|fewer) other lands$/i))) { out.tappedUnless = { lands: m[1].toLowerCase() === 'more' ? 'min2' : 'max2' }; return; }
+    if (/^~ enters(?: the battlefield)? tapped unless you control two or more basic lands$/i.test(l)) { out.tappedUnless = { basics: 2 }; return; }
+    if (/^~ enters(?: the battlefield)? tapped unless you have two or more opponents$/i.test(l)) { out.entersTapped = true; return; }
+    if ((m = l.match(/^~ enters(?: the battlefield)? tapped unless you control an? (Plains|Island|Swamp|Mountain|Forest)(?: or an? (Plains|Island|Swamp|Mountain|Forest))?$/i))) { out.tappedUnless = { types: [m[1], m[2]].filter(Boolean) }; return; }
+    if ((m = l.match(/^~ enters(?: the battlefield)? with (a|one|two|three|four|five|six|\d+|X) \+1\/\+1 counters? on it$/i))) { out.entersCounters = num(m[1]); return; }
+    // Aure ed Equipaggiamenti
+    if ((m = l.match(/^Enchant (creature you control|creature an opponent controls|creature|permanent|artifact|land|enchantment|nonland permanent|artifact or creature|creature or planeswalker)$/i))) { out.aura = parseTarget(`target ${m[1]}`); return; }
+    if ((m = l.match(/^Equip (\{[^—]+\})$/))) { out.abilities.push({ cost: { mana: m[1], tap: false }, effects: [{ op: 'attach', target: parseTarget('target creature you control') }], sorcery: true, equip: true, text: line }); return; }
+    // statiche
+    const st = parseStatic(l);
+    if (st) { if (st.kind === 'selfKw') { out.keywords.add(st.kw); if (st.kw2) out.keywords.add(st.kw2); } else out.statics.push(st); return; }
+    // inneschi
+    for (const [re, mk] of TRIGGERS) {
+      const tm = line.match(re);
+      if (!tm) continue;
+      const base = mk(tm, line);
+      if (!base) break;
+      const effText = tm[tm.length - 1];
+      const effects = parseSentences(effText);
+      out.triggers.push({ ...base, effects, text: line });
+      if (base.ev === 'etb' && effects) out.etb = effects;
+      if (!effects) out.guided.push(line);
+      return;
+    }
+    // abilità di fedeltà dei planeswalker
+    if (isPw && (m = line.match(/^([+-]?\d+|[+-]X|0): (.+)$/))) {
+      const effects = parseSentences(m[2]);
+      out.abilities.push({ cost: { loyalty: m[1] === '0' ? 0 : m[1].includes('X') ? (m[1].startsWith('-') ? '-X' : '+X') : Number(m[1]), mana: '', tap: false }, effects, sorcery: true, loyalty: true, text: line });
+      if (!effects) out.guided.push(line);
+      return;
+    }
+    // abilità attivate "COSTO: EFFETTO"
+    if ((m = line.match(/^([^:"“]+?): (.+)$/))) {
+      const cost = parseCost(m[1]);
+      if (cost) {
+        let eff = m[2].replace(/\.$/, '');
+        const sorcery = /Activate only as a sorcery\.?$/i.test(eff);
+        const once = /Activate only once each turn\.?$/i.test(eff);
+        eff = eff.replace(/\.? ?Activate only (as a sorcery|once each turn)\.?$/i, '').replace(/\.$/, '');
+        let mm;
+        if ((mm = eff.match(/^Add ((?:\{[WUBRGC]\})+)$/))) { out.abilities.push({ cost, mana: { produce: [...mm[1].matchAll(/\{(\w)\}/g)].map((x) => x[1]) }, text: line }); return; }
+        if ((mm = eff.match(/^Add one mana of any color$/))) { out.abilities.push({ cost, mana: { choice: ['W', 'U', 'B', 'R', 'G'] }, text: line }); return; }
+        if ((mm = eff.match(/^Add \{([WUBRGC])\} or \{([WUBRGC])\}$/))) { out.abilities.push({ cost, mana: { choice: [mm[1], mm[2]] }, text: line }); return; }
+        if ((mm = eff.match(/^Add \{([WUBRG])\}\{([WUBRG])\}, \{([WUBRG])\}\{([WUBRG])\}, or \{([WUBRG])\}\{([WUBRG])\}$/))) { out.abilities.push({ cost, mana: { pairs: [[mm[1], mm[2]], [mm[3], mm[4]], [mm[5], mm[6]]] }, text: line }); return; }
+        const effects = parseSentences(eff);
+        out.abilities.push({ cost, effects, sorcery, once, text: line });
+        if (!effects) out.guided.push(line);
+        return;
+      }
+    }
+    out.manual.push(line);
+  };
 
   if (isSpell) {
-    const fx = parseSentences(lines.join(' '));
-    if (fx) out.spell = fx; else out.manual.push(...lines);
-  } else {
+    const rest = [];
     for (const line of lines) {
       const l = line.replace(/\.$/, '');
-      // riga di sole parole chiave: "Flying, vigilance"
-      const parts = l.split(/,\s*/).map((x) => x.toLowerCase());
-      if (parts.every((p) => KEYWORDS.includes(p))) { parts.forEach((p) => out.keywords.add(p)); continue; }
-      // terre base e abilità di mana
-      let m;
-      if ((m = l.match(/^\{T\}: Add ((?:\{[WUBRGC]\})+)$/))) { out.mana.push({ produce: [...m[1].matchAll(/\{(\w)\}/g)].map((x) => x[1]) }); continue; }
-      if ((m = l.match(/^\{T\}: Add \{([WUBRGC])\} or \{([WUBRGC])\}$/))) { out.mana.push({ choice: [m[1], m[2]] }); continue; }
-      if ((m = l.match(/^\{T\}: Add \{([WUBRGC])\}, \{([WUBRGC])\}, or \{([WUBRGC])\}$/))) { out.mana.push({ choice: [m[1], m[2], m[3]] }); continue; }
-      if (/^\{T\}: Add one mana of any color$/.test(l)) { out.mana.push({ choice: ['W', 'U', 'B', 'R', 'G'] }); continue; }
-      if (/^\{T\}: Add one mana of any color in your commander's color identity$/.test(l)) { out.mana.push({ identity: true }); continue; }
-      // terre del dolore: "{T}: Add {W} or {B}. ~ deals 1 damage to you."
-      if ((m = l.match(/^\{T\}: Add \{([WUBRGC])\}(?: or \{([WUBRGC])\})?\. ~ deals (\d+) damage to you$/))) { out.mana.push(m[2] ? { choice: [m[1], m[2]], pain: Number(m[3]) } : { produce: [m[1]], pain: Number(m[3]) }); continue; }
-      if (/^~ can't be countered$/i.test(l)) { out.uncounterable = true; continue; }
-      if (/^You have no maximum hand size$/i.test(l)) { out.noMaxHand = true; continue; }
-      // shockland: "As ~ enters, you may pay 2 life. If you don't, it enters tapped."
-      if ((m = l.match(/^As ~ enters(?: the battlefield)?, you may pay (\d+) life\. If you don't, it enters(?: the battlefield)? tapped$/i))) { out.shock = Number(m[1]); continue; }
-      if ((m = l.match(/^~ enters(?: the battlefield)? tapped unless you control two or (more|fewer) other lands$/i))) { out.tappedUnless = { lands: m[1].toLowerCase() === 'more' ? 'min2' : 'max2' }; continue; }
-      if (/^~ enters(?: the battlefield)? tapped unless you control two or more basic lands$/i.test(l)) { out.tappedUnless = { basics: 2 }; continue; }
-      if (/^~ enters(?: the battlefield)? tapped unless you have two or more opponents$/i.test(l)) { out.entersTapped = true; continue; } // in una partita a due: sempre tappata
-      if ((m = l.match(/^~ enters(?: the battlefield)? tapped unless you control an? (Plains|Island|Swamp|Mountain|Forest)(?: or an? (Plains|Island|Swamp|Mountain|Forest))?$/i))) { out.tappedUnless = { types: [m[1], m[2]].filter(Boolean) }; continue; }
-      if (/^~ enters tapped$/i.test(l) || /^~ enters the battlefield tapped$/i.test(l)) { out.entersTapped = true; continue; }
-      if ((m = l.match(/^When ~ enters(?: the battlefield)?, (.+)$/i))) {
-        const fx = parseSentences(m[1]);
-        if (fx) { out.etb = fx; continue; }
-      }
-      out.manual.push(line);
+      if (/^~ can't be countered$/i.test(l)) out.uncounterable = true;
+      else if (/^(This spell|~) can't be countered\.?$/i.test(line)) out.uncounterable = true;
+      else if (/^Flash$/i.test(l)) out.keywords.add('flash');
+      else rest.push(line);
     }
+    if (rest.length) {
+      const fx = parseSentences(rest.join(' '));
+      if (fx) out.spell = fx; else out.manual.push(...rest);
+    }
+  } else {
+    for (const line of lines) handleLine(line);
   }
+
   // 305.6: i tipi di terra base danno l'abilità di mana intrinseca (anche se il testo è solo promemoria)
   const basics = { Plains: 'W', Island: 'U', Swamp: 'B', Mountain: 'R', Forest: 'G' };
   const sub = front.split('—')[1] || '';
@@ -147,9 +449,12 @@ export function compileCard(card) {
     out.mana.unshift(intrinsic.length === 1 ? { produce: intrinsic } : { choice: intrinsic });
   }
   const layout = card.lay || card.layout;
-  if (layout && !['normal', 'leveler', 'saga', 'class', 'case', 'mutate', 'prototype', 'meld'].includes(layout) && card.faces) out.manual.push('(altra faccia)');
-  out.level = out.manual.length === 0 ? 'full' : (out.spell || out.etb || out.keywords.size || out.mana.length || !lines.length) ? 'partial' : 'manual';
-  if (!lines.length) out.level = 'full'; // creature senza testo
+  if (layout && !['normal', 'leveler', 'saga', 'class', 'case', 'mutate', 'prototype', 'meld', 'token'].includes(layout) && card.faces) out.manual.push('(altra faccia)');
+  const anyAuto = out.spell || out.modes || out.keywords.size || out.mana.length || out.abilities.length || out.triggers.length || out.statics.length || out.aura || out.entersTapped || out.tappedUnless || out.shock;
+  out.level = !out.manual.length && !out.guided.length ? 'full' : anyAuto ? 'partial' : 'manual';
   cache.set(card.id, out);
   return out;
 }
+
+/** Carta virtuale di una pedina (per compilarne le abilità come una carta qualsiasi). */
+export function tokenCard(kind) { const t = TOKENS[kind]; return t ? { id: `token:${kind}`, ...t, mc: '', c: [] } : null; }

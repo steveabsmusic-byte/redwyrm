@@ -12,12 +12,12 @@ const C = (n) => eng.cards.find((c) => c.n === n);
 const id = (n) => C(n).id;
 
 // ---------- lettura testo
-t('Fulmine: 3 danni a qualsiasi bersaglio', () => assert.deepEqual(compileCard(C('Lightning Bolt')).spell, [{ op: 'damage', n: 3, target: { any: true, label: 'any target' } }]));
+t('Fulmine: 3 danni a qualsiasi bersaglio', () => assert.deepEqual(compileCard(C('Lightning Bolt')).spell, [{ op: 'damage', n: 3, target: { any: true, label: 'any target' }, from: 'self' }]));
 t('Contromagia', () => assert.equal(compileCard(C('Counterspell')).spell[0].op, 'counter'));
 t('Angelo di Serra: volare e cautela, tutto automatico', () => { const c = compileCard(C('Serra Angel')); assert.ok(c.keywords.has('flying') && c.keywords.has('vigilance')); assert.equal(c.level, 'full'); });
 t('Elfi di Llanowar: mana verde', () => assert.deepEqual(compileCard(C('Llanowar Elves')).mana, [{ produce: ['G'] }]));
 t('Plains: mana bianco (testo di promemoria ignorato)', () => assert.deepEqual(compileCard(C('Plains')).mana, [{ produce: ['W'] }]));
-t('Drago di Shiv: volare automatico, potenziamento manuale', () => { const c = compileCard(C('Shivan Dragon')); assert.ok(c.keywords.has('flying')); assert.equal(c.level, 'partial'); });
+t('Drago di Shiv: volare e potenziamento {R} automatici', () => { const c = compileCard(C('Shivan Dragon')); assert.ok(c.keywords.has('flying')); assert.equal(c.abilities[0].cost.mana, '{R}'); assert.equal(c.abilities[0].effects[0].op, 'pump'); assert.equal(c.level, 'full'); });
 t('Sacred Foundry: due colori e scelta dei 2 punti vita', () => { const c = compileCard(C('Sacred Foundry')); assert.deepEqual(c.mana, [{ choice: ['R', 'W'] }]); assert.equal(c.shock, 2); assert.equal(c.level, 'full'); });
 t('frasi di terre e statiche', () => {
   const fake = (ot, tl = 'Land') => compileCard({ id: Math.random().toString(), n: 'Testland', tl, ot });
@@ -29,7 +29,7 @@ t('frasi di terre e statiche', () => {
 });
 t('frasi tipiche', () => {
   assert.equal(parseEffect('Destroy target creature.')[0].op, 'destroy');
-  assert.deepEqual(parseEffect('Create two 1/1 white Soldier creature tokens with lifelink.')[0], { op: 'token', n: 2, p: 1, t: 1, colors: ['W'], subtypes: 'Soldier', kws: ['lifelink'] });
+  assert.deepEqual(parseEffect('Create two 1/1 white Soldier creature tokens with lifelink.')[0], { op: 'token', n: 2, p: 1, t: 1, colors: ['W'], subtypes: 'Soldier', kws: ['lifelink'], artifact: false, tapped: false });
   assert.equal(parseEffect('Target creature gets +3/+3 until end of turn.')[0].op, 'pump');
   assert.equal(parseEffect('Draw two cards.')[0].n, 2);
   assert.equal(parseEffect('Do something strange.'), null);
@@ -105,9 +105,8 @@ t('malattia da evocazione e combattimento: volare non bloccabile da chi non vola
   assert.ok(R.act(s, 0, { type: 'declareAttackers', attackers: [angel] }).ok);
   assert.equal(s.objects[angel].tapped, false, 'cautela');
   passBoth(s);
-  assert.equal(s.decision.kind, 'declareBlockers');
-  assert.equal(R.act(s, 1, { type: 'declareBlockers', blocks: { [bear]: angel } }).why, 'bad_block');
-  assert.ok(R.act(s, 1, { type: 'declareBlockers', blocks: {} }).ok);
+  assert.equal(s.decision, null, 'nessun blocco possibile contro il volo: niente richiesta');
+  assert.equal(R.canBlock(s, bear, angel), false);
   passBoth(s); // -> danno
   assert.equal(s.players[1].life, 16);
 });
@@ -172,6 +171,66 @@ t('scruta a metà risoluzione, poi il resto della magia', () => {
   assert.equal(s.players[0].hand.length, hand + 1);
   assert.equal(s.players[0].hand.at(-1), top[1], 'pesca la carta tenuta in cima');
   assert.equal(s.players[0].library.at(-1), top[0], 'l’altra va in fondo');
+});
+t('Eliod: devozione, innesco sul guadagno di vita, abilità attivata', () => {
+  const c = compileCard(C('Heliod, Sun-Crowned'));
+  assert.deepEqual(c.statics[0], { kind: 'devotionGod', colors: ['W'], n: 5 });
+  assert.equal(c.triggers[0].ev, 'gainLife');
+  assert.deepEqual(c.triggers[0].effects[0].target.types, ['Creature', 'Enchantment']);
+  assert.equal(c.abilities[0].effects[0].kw, 'lifelink');
+  assert.ok(c.abilities[0].effects[0].target.notSelf);
+  assert.equal(c.level, 'full');
+  const s = game({ [id('Plains')]: 30, [id('Heliod, Sun-Crowned')]: 2, [id('Serra Angel')]: 2 }, { [id('Mountain')]: 30 });
+  keepBoth(s); passBoth(s);
+  const h = toBattlefield(s, 0, 'Heliod, Sun-Crowned');
+  assert.equal(R.devotion(s, 0, ['W']), 1);
+  assert.equal(R.is(s, h, 'Creature'), false, 'devozione 1 < 5: non è una creatura');
+  toBattlefield(s, 0, 'Serra Angel');
+  assert.equal(R.devotion(s, 0, ['W']), 3);
+  toBattlefield(s, 0, 'Serra Angel');
+  assert.equal(R.devotion(s, 0, ['W']), 5);
+  assert.equal(R.is(s, h, 'Creature'), true, 'devozione 5: diventa una creatura');
+});
+t('combo Eliod + Balista ambulante: legame vitale, danno, segnalino', () => {
+  const s = game({ [id('Plains')]: 30, [id('Heliod, Sun-Crowned')]: 1, [id('Walking Ballista')]: 1 }, { [id('Mountain')]: 30 });
+  keepBoth(s); passBoth(s);
+  const h = toBattlefield(s, 0, 'Heliod, Sun-Crowned');
+  for (let i = 0; i < 4; i++) toBattlefield(s, 0, 'Plains');
+  const wb = toBattlefield(s, 0, 'Walking Ballista');
+  s.objects[wb].counters = 2;
+  const bal = compileCard(C('Walking Ballista'));
+  const lifelink = 0, shoot = bal.abilities.findIndex((a) => a.cost.removeCounters);
+  assert.ok(R.act(s, 0, { type: 'activate', iid: h, idx: lifelink, targets: [{ iid: wb }] }).ok);
+  passBoth(s);
+  assert.ok(R.kw(s, wb, 'lifelink'));
+  const life0 = s.players[0].life, opp0 = s.players[1].life;
+  assert.ok(R.act(s, 0, { type: 'activate', iid: wb, idx: shoot, targets: [{ player: 1 }] }).ok);
+  assert.equal(s.objects[wb].counters, 1);
+  passBoth(s); // si risolve: 1 danno, +1 vita, innesco di Eliod
+  assert.equal(s.players[1].life, opp0 - 1); assert.equal(s.players[0].life, life0 + 1);
+  assert.equal(s.decision.kind, 'chooseTargets', 'Eliod chiede il bersaglio del segnalino');
+  assert.ok(R.act(s, 0, { type: 'chooseTargets', targets: [{ iid: wb }] }).ok);
+  passBoth(s);
+  assert.equal(s.objects[wb].counters, 2, 'il segnalino torna: il ciclo può ripetersi');
+});
+t('effetti statici: anthem, auree, equipaggiamenti, magie modali, ricerca', () => {
+  const fake = (n, ot, tl) => compileCard({ id: 'f-' + n, n, tl, ot });
+  assert.deepEqual(fake('Anthem', 'Creatures you control get +1/+1.', 'Enchantment').statics[0], { kind: 'anthem', others: false, p: 1, t: 1, kws: [] });
+  assert.equal(fake('Lord', 'Other Elf creatures you control get +1/+1.', 'Creature — Elf').statics[0].subtype, 'Elf');
+  const aura = fake('Aura', 'Enchant creature\nEnchanted creature gets +2/+2 and has flying.', 'Enchantment — Aura');
+  assert.ok(aura.aura.types.includes('Creature')); assert.equal(aura.statics[0].kind, 'attached');
+  const eq = fake('Sword', 'Equipped creature gets +2/+0.\nEquip {2}', 'Artifact — Equipment');
+  assert.ok(eq.abilities[0].equip); assert.equal(eq.level, 'full');
+  const charm = fake('Charm', 'Choose one —\n• Destroy target artifact.\n• Draw two cards.', 'Instant');
+  assert.equal(charm.modes.length, 2);
+  const ramp = fake('Ramp', 'Search your library for a basic land card, put it onto the battlefield tapped, then shuffle.', 'Sorcery');
+  assert.deepEqual(ramp.spell[0], { op: 'search', n: 1, upTo: false, filter: { basic: true, types: ['Land'] }, to: 'battlefield', tapped: true });
+  const loot = fake('Loot', 'Draw two cards, then discard a card.', 'Sorcery');
+  assert.deepEqual(loot.spell.map((e) => e.op), ['draw', 'discard']);
+  const pw = compileCard({ id: 'f-pw', n: 'Test Walker', tl: 'Legendary Planeswalker — Test', ot: '+1: You gain 2 life.\n−3: Destroy target creature.', l: '4' });
+  assert.deepEqual(pw.abilities.map((a) => a.cost.loyalty), [1, -3]);
+  const merchant = fake('Gray Merchant of Asphodel', 'When Gray Merchant of Asphodel enters, each opponent loses X life, where X is your devotion to black. You gain life equal to the life lost this way.', 'Creature — Zombie');
+  assert.deepEqual(merchant.etb, [{ op: 'loseLife', n: { devotion: ['B'] }, each: true }, { op: 'gain', n: { lost: true } }]);
 });
 t('vista per giocatore: mano avversaria nascosta', () => {
   const s = game({ [id('Mountain')]: 20 }, { [id('Plains')]: 20 });

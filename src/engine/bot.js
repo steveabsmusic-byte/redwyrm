@@ -1,5 +1,6 @@
 // Bot: sceglie un'azione legale per il giocatore pid. Euristiche semplici e leggibili.
 const other = (pid) => (pid === 0 ? 1 : 0);
+const HARM = ['destroy', 'exile', 'damage', 'bounce', 'tap', 'counter', 'loseLife', 'discard', 'mill', 'sacrifice'];
 
 export function botAction(R, s, pid) {
   const d = s.decision;
@@ -10,17 +11,31 @@ export function botAction(R, s, pid) {
       case 'mulligan': return mulliganChoice(R, s, pid);
       case 'declareAttackers': return { type: 'declareAttackers', attackers: chooseAttackers(R, s, pid) };
       case 'declareBlockers': return { type: 'declareBlockers', blocks: chooseBlocks(R, s, pid) };
-      case 'chooseTargets': return { type: 'chooseTargets', targets: d.specs.map((sp, i) => pickTarget(R, s, pid, sp, d.item.effects.filter((e) => e.target)[i])) };
-      case 'discard': {
-        const hand = [...s.players[pid].hand].sort((a, b) => (R.card(s, b).mv || 0) - (R.card(s, a).mv || 0));
-        return { type: 'discard', iids: hand.slice(0, d.n) };
+      case 'chooseTargets': {
+        const fx = targetEffects(d.item.effects);
+        return { type: 'chooseTargets', targets: d.specs.map((sp, i) => pickTarget(R, s, pid, sp, fx[i], d.item.source) ?? null) };
+      }
+      case 'discard': case 'discardEffect': {
+        const hand = [...s.players[pid].hand].sort((a, b) => keepScore(R, s, pid, a) - keepScore(R, s, pid, b));
+        return { type: d.kind, iids: hand.slice(0, d.n) };
+      }
+      case 'sacrifice': {
+        const opts = R.sacrificeOptions(s, pid, { what: d.what }).sort((a, b) => value(R, s, a) - value(R, s, b));
+        return { type: 'sacrifice', iids: opts.slice(0, d.n) };
       }
       case 'manualResolve': return { type: 'done' };
       case 'shock': return { type: 'shock', pay: s.players[pid].life > 10 };
+      case 'may': return { type: 'may', yes: true };
+      case 'legend': return { type: 'legend', keep: d.options[d.options.length - 1] };
       case 'scry': {
         const lands = s.battlefield.filter((i) => s.objects[i].controller === pid && R.is(s, i, 'Land')).length;
-        const away = d.iids.filter((i) => (R.is(s, i, 'Land') ? lands >= 6 : (R.card(s, i).mv || 0) > lands + 2));
-        return { type: 'scry', away };
+        return { type: 'scry', away: d.iids.filter((i) => (R.is(s, i, 'Land') ? lands >= 6 : (R.card(s, i).mv || 0) > lands + 2)) };
+      }
+      case 'search': {
+        const want = neededColor(R, s, pid);
+        const score = (o) => { const c = R.db.byId.get(o.cid); return (c?.ci || []).includes(want) ? 10 + (c?.mv || 0) : (c?.mv || 0); };
+        const opts = [...d.options].sort((a, b) => score(b) - score(a));
+        return { type: 'search', iids: opts.slice(0, d.n).map((o) => o.iid) };
       }
       default: return null;
     }
@@ -33,9 +48,8 @@ export function botAction(R, s, pid) {
     const top = s.stack[s.stack.length - 1];
     const topMv = top.kind === 'spell' ? R.card(s, top.iid).mv || 0 : 0;
     for (const a of legal.filter((x) => x.type === 'cast')) {
-      const info = R.info(s, a.iid);
-      const eff = (info.spell || []).find((e) => e.op === 'counter');
-      if (eff && topMv >= 3 && R.validTarget(s, eff.target, { stack: top.sid }, pid)) return { type: 'cast', iid: a.iid, targets: [{ stack: top.sid }] };
+      const eff = (R.spellEffects(s, a.iid, 0) || []).find((e) => e.op === 'counter');
+      if (eff && topMv >= 3 && R.validTarget(s, eff.target, { stack: top.sid }, pid, a.iid)) return { type: 'cast', iid: a.iid, targets: [{ stack: top.sid }], mode: R.info(s, a.iid).modes ? 0 : undefined };
     }
     return { type: 'pass' };
   }
@@ -43,53 +57,92 @@ export function botAction(R, s, pid) {
   if (R.canSorcery(s, pid)) {
     const land = legal.find((a) => a.type === 'playLand');
     if (land) return land;
-    // magie: prima la rimozione, poi le creature più grandi che si possono pagare
+    // magie: prima la rimozione, poi i permanenti più costosi che si possono pagare
     const casts = legal.filter((a) => a.type === 'cast').map((a) => {
-      const info = R.info(s, a.iid);
       const c = R.card(s, a.iid);
-      const removal = (info.spell || []).some((e) => ['destroy', 'exile', 'damage', 'bounce'].includes(e.op));
-      return { a, info, c, score: (removal ? 100 : 0) + (c.mv || 0) * 10 + (R.is(s, a.iid, 'Creature') ? 5 : 0) };
+      const fx = R.spellEffects(s, a.iid, 0) || [];
+      const removal = fx.some((e) => ['destroy', 'exile', 'damage', 'bounce'].includes(e.op));
+      return { a, score: (removal ? 100 : 0) + (c.mv || 0) * 10 + (R.is(s, a.iid, 'Creature') ? 5 : 0) };
     }).sort((x, y) => y.score - x.score);
-    for (const { a, info } of casts) {
-      const fx = (info.spell || []).filter((e) => e.target);
-      const targets = fx.map((e) => pickTarget(R, s, pid, e.target, e));
-      if (targets.some((t) => !t)) continue;
-      if ((info.spell || []).some((e) => e.op === 'counter')) continue; // le contromagie si tengono per le risposte
-      // non sprecare un'istantanea di danno/rimozione se non c'è un bersaglio sensato
-      if (fx.some((e) => ['destroy', 'exile', 'bounce', 'damage'].includes(e.op)) && targets.some((t) => t.iid && s.objects[t.iid].controller === pid)) continue;
-      return { type: 'cast', iid: a.iid, targets, x: maxX(R, s, pid, a.iid) };
+    for (const { a } of casts) {
+      const info = R.info(s, a.iid);
+      const modes = info.modes ? info.modes.map((_, i) => i) : [undefined];
+      for (const mode of modes) {
+        const effects = R.spellEffects(s, a.iid, mode) || [];
+        if (effects.some((e) => e.op === 'counter')) continue; // le contromagie si tengono per le risposte
+        const specs = R.targetSpecs(effects);
+        const fx = targetEffects(effects);
+        const targets = specs.map((sp, i) => pickTarget(R, s, pid, sp, fx[i], a.iid));
+        if (targets.some((t, i) => t === undefined || (t === null && !specs[i].optional))) continue;
+        if (fx.some((e, i) => HARM.includes(e.op) && targets[i] && mine(s, pid, targets[i]))) continue;
+        return { type: 'cast', iid: a.iid, targets, x: maxX(R, s, pid, a.iid), mode };
+      }
+    }
+    // abilità: fedeltà dei planeswalker ed equipaggiamenti
+    for (const a of legal.filter((x) => x.type === 'activate')) {
+      const ab = R.info(s, a.iid).abilities[a.idx];
+      if (!ab.effects || ab.cost.discard || ab.cost.sacrifice || ab.cost.tapCreature || ab.cost.sacSelf) continue;
+      if (ab.loyalty && !(typeof ab.cost.loyalty === 'number' && ab.cost.loyalty >= 0)) continue;
+      if (ab.equip && s.objects[a.iid].attachedTo) continue;
+      if (!ab.loyalty && !ab.equip) continue;
+      const specs = R.targetSpecs(ab.effects);
+      const fx = targetEffects(ab.effects);
+      const targets = specs.map((sp, i) => pickTarget(R, s, pid, sp, fx[i], a.iid));
+      if (targets.some((t, i) => t === undefined || (t === null && !specs[i].optional))) continue;
+      return { type: 'activate', iid: a.iid, idx: a.idx, targets };
     }
   }
   return { type: 'pass' };
 }
 
+const mine = (s, pid, t) => (t.player != null ? t.player === pid : t.iid != null ? s.objects[t.iid]?.controller === pid : s.stack.find((x) => x.sid === t.stack)?.controller === pid);
+function targetEffects(effects) {
+  const out = [];
+  for (const e of effects || []) {
+    if (e.op === 'fight') { if (e.a.target) out.push({ op: 'pump' }); out.push({ op: 'destroy' }); continue; }
+    if (e.target) out.push(e);
+  }
+  return out;
+}
 function maxX(R, s, pid, iid) {
   if (!R.info(s, iid).xSpell) return 0;
   let x = 0;
   while (x < 20 && R.planPayment(s, pid, R.card(s, iid).mc, x + 1)) x++;
   return x;
 }
+function value(R, s, iid) {
+  const o = s.objects[iid];
+  const c = R.card(s, iid);
+  return (R.is(s, iid, 'Creature') ? R.power(s, iid) + R.toughness(s, iid) : 0) + (c?.mv || 0) + (o?.token ? -1 : 0) + (R.is(s, iid, 'Land') ? -2 : 0);
+}
+function keepScore(R, s, pid, iid) {
+  const lands = s.battlefield.filter((i) => s.objects[i].controller === pid && R.is(s, i, 'Land')).length;
+  if (R.is(s, iid, 'Land')) return lands < 5 ? 50 : 1;
+  return 20 - Math.abs((R.card(s, iid).mv || 0) - lands);
+}
+function neededColor(R, s, pid) {
+  const pips = { W: 0, U: 0, B: 0, R: 0, G: 0 };
+  for (const iid of s.players[pid].hand) for (const m of (R.card(s, iid)?.mc || '').matchAll(/\{([WUBRG])\}/g)) pips[m[1]]++;
+  return Object.entries(pips).sort((a, b) => b[1] - a[1])[0][0];
+}
 
-function value(R, s, iid) { return R.power(s, iid) + R.toughness(s, iid) + (R.card(s, iid).mv || 0); }
-
-function pickTarget(R, s, pid, spec, effect) {
-  const all = R.allTargets(s, spec, pid);
-  if (!all.length) return null;
+function pickTarget(R, s, pid, spec, effect, source) {
+  const all = R.allTargets(s, spec, pid, source);
+  if (!all.length) return spec.optional ? null : undefined;
   const op = effect?.op;
-  const mine = (t) => (t.player != null ? t.player === pid : t.iid != null ? s.objects[t.iid].controller === pid : s.stack.find((x) => x.sid === t.stack)?.controller === pid);
-  const helpful = ['pump', 'grant', 'counters', 'untap', 'draw'].includes(op);
-  const pool = all.filter((t) => (helpful ? mine(t) : !mine(t)));
-  const list = pool.length ? pool : all;
+  const helpful = ['pump', 'grant', 'counters', 'untap', 'draw', 'attach', 'gain', 'toHand', 'reanimate'].includes(op) && !(op === 'pump' && String(effect.p).startsWith('-')) && !(op === 'counters' && effect.minus);
+  const pool = all.filter((t) => (helpful ? mine(s, pid, t) : !mine(s, pid, t)));
+  if (!pool.length) return spec.optional ? null : undefined;
   if (op === 'damage') {
-    const n = effect.n === 'X' ? 1 : effect.n;
+    const n = typeof effect.n === 'number' ? effect.n : 1;
     const opp = s.players[other(pid)];
-    if (list.some((t) => t.player === opp.pid) && opp.life <= n) return { player: opp.pid };
-    const killable = list.filter((t) => t.iid && R.toughness(s, t.iid) - s.objects[t.iid].damage <= n).sort((a, b) => value(R, s, b.iid) - value(R, s, a.iid));
+    if (pool.some((t) => t.player === opp.pid) && opp.life <= n) return { player: opp.pid };
+    const killable = pool.filter((t) => t.iid && R.is(s, t.iid, 'Creature') && R.toughness(s, t.iid) - s.objects[t.iid].damage <= n).sort((a, b) => value(R, s, b.iid) - value(R, s, a.iid));
     if (killable.length) return killable[0];
-    return list.find((t) => t.player === opp.pid) || list[0];
+    return pool.find((t) => t.player === opp.pid) || pool[0];
   }
-  const creatures = list.filter((t) => t.iid).sort((a, b) => value(R, s, b.iid) - value(R, s, a.iid));
-  return creatures[0] || list.find((t) => t.player != null) || list[0];
+  const objs = pool.filter((t) => t.iid).sort((a, b) => value(R, s, b.iid) - value(R, s, a.iid));
+  return objs[0] || pool.find((t) => t.player != null) || pool[0];
 }
 
 function mulliganChoice(R, s, pid) {
@@ -99,8 +152,8 @@ function mulliganChoice(R, s, pid) {
     const n = R.toBottomCount(s, pid);
     const sorted = [...p.hand].sort((a, b) => {
       const la = R.is(s, a, 'Land'), lb = R.is(s, b, 'Land');
-      if (lands > 3 && la !== lb) return la ? -1 : 1; // troppe terre: via le terre
-      if (lands <= 3 && la !== lb) return la ? 1 : -1; // poche terre: via le magie care
+      if (lands > 3 && la !== lb) return la ? -1 : 1;
+      if (lands <= 3 && la !== lb) return la ? 1 : -1;
       return (R.card(s, b).mv || 0) - (R.card(s, a).mv || 0);
     });
     return { type: 'keep', bottom: sorted.slice(0, n) };
@@ -110,15 +163,14 @@ function mulliganChoice(R, s, pid) {
 
 function chooseAttackers(R, s, pid) {
   const opp = other(pid);
-  const mine = R.creatures(s, pid).filter((i) => R.canAttack(s, i));
+  const mineC = R.creatures(s, pid).filter((i) => R.canAttack(s, i));
   const blockers = R.creatures(s, opp).filter((i) => !s.objects[i].tapped);
-  const totalPower = mine.reduce((a, i) => a + R.power(s, i), 0);
-  if (totalPower >= s.players[opp].life && totalPower - Math.max(0, ...blockers.map((b) => 0)) > 0 && blockers.length === 0) return mine;
-  return mine.filter((a) => {
+  if (!blockers.length) return mineC.filter((i) => R.power(s, i) > 0 || R.kw(s, i, 'mustAttack'));
+  return mineC.filter((a) => {
+    if (R.kw(s, a, 'mustAttack')) return true;
     if (R.power(s, a) <= 0) return false;
     const can = blockers.filter((b) => R.canBlock(s, b, a));
     if (!can.length) return true;
-    // attacca se nessun bloccante può ucciderlo senza morire a sua volta
     return !can.some((b) => R.power(s, b) >= R.toughness(s, a) && (R.power(s, a) < R.toughness(s, b) || R.kw(s, b, 'indestructible')));
   });
 }
@@ -132,11 +184,9 @@ function chooseBlocks(R, s, pid) {
   for (const a of atts) {
     if (R.kw(s, a, 'menace')) continue;
     const can = free.filter((b) => !blocks[b] && R.canBlock(s, b, a));
-    // blocco buono: sopravvive, oppure scambio alla pari o migliore
     const good = can.filter((b) => R.toughness(s, b) > R.power(s, a) || (R.power(s, b) >= R.toughness(s, a) && value(R, s, b) <= value(R, s, a)))
       .sort((x, y) => value(R, s, x) - value(R, s, y));
     let pick = good[0];
-    // blocco di emergenza se il danno in arrivo è letale
     if (!pick && incoming >= life && can.length) pick = can.sort((x, y) => value(R, s, x) - value(R, s, y))[0];
     if (pick) { blocks[pick] = a; if (!R.kw(s, a, 'trample')) incoming -= R.power(s, a); }
   }

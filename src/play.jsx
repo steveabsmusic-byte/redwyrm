@@ -8,6 +8,7 @@ import { deckCount } from './lib/decks.js';
 import { openRoom, roomCode, currentProfile } from './lib/cloud.js';
 
 const PHASES = STEPS.filter((s) => s !== 'cleanup');
+const ICON = { untap: '↻', upkeep: '⌛', draw: '⇣', main1: 'Ⅰ', combat_begin: '⚑', attackers: '⚔', blockers: '⛨', damage_first: '⚡', damage: '✸', combat_end: '⚐', main2: 'Ⅱ', end: '☾' };
 
 // ================================================================= lobby
 export function PlayView({ engine, decks, ltext, t, onOpen }) {
@@ -171,224 +172,381 @@ function Match({ R, engine, ltext, t, onOpen, game, onExit }) {
 }
 
 // ================================================================= tavolo
+const COLOR_SYM = { W: '⚪', U: '🔵', B: '⚫', R: '🔴', G: '🟢', C: '◇' };
+
 function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
   const opp = me === 0 ? 1 : 0;
   const P = s.players[me], O = s.players[opp];
   const d = s.decision && s.decision.player === me ? s.decision : null;
   const waitingOpp = (s.decision && s.decision.player !== me) || (!s.decision && s.priority !== me);
-  const [sel, setSel] = useState(null);
-  const [cast, setCast] = useState(null); // { iid, specs, targets, x, maxX }
-  const [atk, setAtk] = useState([]);
+  const [sel, setSel] = useState(null); // permanente di cui mostro le abilità
+  const [pend, setPend] = useState(null); // azione in costruzione: lancio o attivazione
+  const [atk, setAtk] = useState({}); // attaccante -> bersaglio
+  const [atkFocus, setAtkFocus] = useState(null);
   const [blk, setBlk] = useState({});
   const [pending, setPending] = useState(null);
   const [pick, setPick] = useState([]);
-  const [auto, setAuto] = useState(0); // passa fino a fine turno (numero di turno)
+  const [auto, setAuto] = useState(0);
   const [msg, setMsg] = useState('');
-  const [zoom, setZoom] = useState(null); // { iid, right } anteprima grande
+  const [zoom, setZoom] = useState(null);
+  const [gy, setGy] = useState(null); // cimitero aperto
+  const [logOpen, setLogOpen] = useState(false);
   const press = useRef({ timer: 0, shown: false });
   const logRef = useRef(null);
 
   const card = (iid) => { const o = s.objects[iid]; return o?.token || (o?.cid ? engine.byId.get(o.cid) : null); };
+  const info = (iid) => { const c = card(iid); return c ? compileCard(c) : null; };
   const nameOfCid = (cid, fallback) => (cid ? ltext?.[cid]?.[0] || engine.byId.get(cid)?.n : fallback) || '?';
   const nameOf = (iid) => { const o = s.objects[iid]; return o?.token ? o.token.n : nameOfCid(o?.cid); };
-  const level = (iid) => { const o = s.objects[iid]; return o?.token ? 'full' : compileCard(engine.byId.get(o.cid)).level; };
 
-  useEffect(() => { setAtk([]); setBlk({}); setPending(null); setPick([]); setMsg(''); }, [s.decision?.kind, s.turn]);
-  useEffect(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight; }, [s.log.length]);
+  useEffect(() => { setAtk({}); setAtkFocus(null); setBlk({}); setPending(null); setPick([]); setMsg(''); }, [s.decision?.kind, s.decision?.player, s.turn]);
+  useEffect(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight; }, [s.log.length, logOpen]);
+
+  const legal = d || waitingOpp ? [] : R.legal(s, me);
+  const canLand = legal.some((a) => a.type === 'playLand');
+  const nCast = legal.filter((a) => a.type === 'cast').length;
+  const nAct = legal.filter((a) => a.type === 'activate').length;
 
   // passaggio automatico: quando non posso fare nulla (mai nelle mie fasi principali) o se ho chiesto "fino a fine turno"
-  const legal = d || waitingOpp ? [] : R.legal(s, me);
   useEffect(() => {
-    if (d || waitingOpp || s.winner != null || cast) return undefined;
+    if (d || waitingOpp || s.winner != null || pend) return undefined;
     const myMain = s.active === me && (s.step === 'main1' || s.step === 'main2') && !s.stack.length;
-    const oppSpell = s.stack.length && s.stack[s.stack.length - 1].controller !== me;
-    const go = (auto === s.turn && !oppSpell) || (!myMain && legal.length === 1);
+    const oppItem = s.stack.length && s.stack[s.stack.length - 1].controller !== me;
+    const go = (auto === s.turn && s.active === me && !oppItem) || (!myMain && legal.length === 1);
     if (!go) return undefined;
-    const id = setTimeout(() => act({ type: 'pass' }), 350);
+    const id = setTimeout(() => act({ type: 'pass' }), 380);
     return () => clearTimeout(id);
   });
 
-  const valid = (spec, tg) => R.validTarget(s, spec, tg, me);
-  const curSpecs = cast ? cast.specs : d?.kind === 'chooseTargets' ? d.specs : null;
-  const curTargets = cast ? cast.targets : d?.kind === 'chooseTargets' ? pick : [];
-  const nextSpec = curSpecs && curSpecs[curTargets.length];
-  const addTarget = (tg) => {
-    if (!nextSpec || !valid(nextSpec, tg)) return false;
-    const list = [...curTargets, tg];
-    if (cast) {
-      if (list.length === cast.specs.length) finishCast({ ...cast, targets: list });
-      else setCast({ ...cast, targets: list });
-    } else if (list.length === d.specs.length) act({ type: 'chooseTargets', targets: list });
-    else setPick(list);
-    return true;
+  // ------------------------------------------------------------- azioni guidate (lancio / attivazione)
+  const specsOf = (p) => {
+    if (p.kind === 'cast') return R.targetSpecs(R.spellEffects(s, p.iid, p.mode)) ;
+    const ab = info(p.iid).abilities[p.idx];
+    return R.targetSpecs(ab.effects);
   };
-  const finishCast = (c) => {
-    if (c.maxX != null && c.x == null) { setCast(c); return; }
-    const r = act({ type: 'cast', iid: c.iid, targets: c.targets, x: c.x || 0 });
-    setCast(null);
+  const advance = (p) => {
+    if (p.modes && p.mode == null) return setPend({ ...p, step: 'mode' });
+    if (p.needX && p.x == null) return setPend({ ...p, step: 'x' });
+    if (p.colors && p.color == null && p.pair == null) return setPend({ ...p, step: 'color' });
+    if (p.discardN && (p.discard || []).length < p.discardN) return setPend({ ...p, step: 'discard', discard: p.discard || [] });
+    if (p.sacWhat && !p.sacrifice) return setPend({ ...p, step: 'sacrifice' });
+    if (p.tapCre && !p.tapCreature) return setPend({ ...p, step: 'tapCreature' });
+    const specs = specsOf(p);
+    if ((p.targets || []).length < specs.length) return setPend({ ...p, specs, targets: p.targets || [], step: 'targets' });
+    setPend(null);
+    const r = p.kind === 'cast'
+      ? act({ type: 'cast', iid: p.iid, targets: p.targets || [], x: p.x || 0, mode: p.mode })
+      : act({ type: 'activate', iid: p.iid, idx: p.idx, targets: p.targets || [], x: p.x || 0, color: p.color, pair: p.pair, discard: p.discard, sacrifice: p.sacrifice, tapCreature: p.tapCreature });
     if (r && !r.ok) setMsg(r.why);
+    return undefined;
   };
   const startCast = (iid) => {
-    const info = compileCard(engine.byId.get(s.objects[iid].cid));
-    const specs = (info.spell || []).filter((e) => e.target).map((e) => e.target);
+    const inf = info(iid);
     let maxX = null;
-    if (info.xSpell) { maxX = 0; while (maxX < 30 && R.planPayment(s, me, card(iid).mc, maxX + 1, s.objects[iid].zone === 'command' ? 2 * (P.cmdCasts[s.objects[iid].cid] || 0) : 0)) maxX++; }
-    const c = { iid, specs, targets: [], maxX, x: maxX == null ? 0 : null };
-    if (!specs.length && maxX == null) finishCast(c); else setCast(c);
+    if (inf.xSpell) { maxX = 0; while (maxX < 30 && R.planPayment(s, me, card(iid).mc, maxX + 1, R.castCost(s, me, iid))) maxX++; }
+    setSel(null);
+    advance({ kind: 'cast', iid, modes: inf.modes, needX: inf.xSpell, maxX });
+  };
+  const startActivate = (iid, idx) => {
+    const ab = info(iid).abilities[idx];
+    const c = ab.cost;
+    setSel(null);
+    advance({
+      kind: 'activate', iid, idx,
+      colors: ab.mana?.choice ? ab.mana.choice : ab.mana?.pairs ? ab.mana.pairs.map((p) => p.join('')) : null,
+      needX: c.loyalty === '-X' || c.loyalty === '+X', maxX: c.loyalty === '-X' ? s.objects[iid].loyalty : 20,
+      discardN: c.discard || 0, sacWhat: c.sacrifice || null, tapCre: !!c.tapCreature,
+    });
+  };
+  const nextSpec = pend?.step === 'targets' ? pend.specs[pend.targets.length]
+    : d?.kind === 'chooseTargets' ? d.specs[pick.length] : null;
+  const srcOfTargeting = pend ? pend.iid : d?.kind === 'chooseTargets' ? d.item.source : null;
+  const valid = (spec, tg) => R.validTarget(s, spec, tg, me, srcOfTargeting);
+  const addTarget = (tg) => {
+    if (!nextSpec || !(tg === null ? nextSpec.optional : valid(nextSpec, tg))) return false;
+    if (pend) { advance({ ...pend, targets: [...pend.targets, tg] }); return true; }
+    const list = [...pick, tg];
+    if (list.length === d.specs.length) { act({ type: 'chooseTargets', targets: list }); setPick([]); } else setPick(list);
+    return true;
   };
 
-  // anteprima: al passaggio del mouse; sul telefono tenendo premuto
+  // ------------------------------------------------------------- anteprima (mouse / pressione lunga)
   const hoverOn = (e, iid) => { if (e.pointerType === 'mouse') setZoom({ iid, right: e.clientX < window.innerWidth / 2 }); };
   const hoverOff = (e) => { if (e.pointerType === 'mouse') setZoom(null); };
   const touchDown = (e, iid) => {
     if (e.pointerType === 'mouse') return;
     clearTimeout(press.current.timer);
     press.current.shown = false;
-    press.current.timer = setTimeout(() => { press.current.shown = true; setZoom({ iid, right: true, touch: true }); }, 380);
+    press.current.timer = setTimeout(() => { press.current.shown = true; setZoom({ iid, right: true }); }, 380);
   };
   const touchUp = () => { clearTimeout(press.current.timer); if (press.current.shown) setTimeout(() => setZoom(null), 0); };
 
+  // ------------------------------------------------------------- click su un oggetto
   const onObj = (iid) => {
-    if (press.current.shown) { press.current.shown = false; return; } // era un'anteprima, non un tocco
+    if (press.current.shown) { press.current.shown = false; return; }
     const o = s.objects[iid];
     if (!o || o.hidden) return;
-    if (d?.kind === 'scry') {
-      if (!d.iids.includes(iid)) return;
-      setPick((p) => (p.includes(iid) ? p.filter((x) => x !== iid) : [...p, iid]));
+    setMsg('');
+    // passi di costo dell'azione in corso
+    if (pend?.step === 'discard') {
+      if (o.zone === 'hand' && o.owner === me) {
+        const list = pend.discard.includes(iid) ? pend.discard.filter((x) => x !== iid) : [...pend.discard, iid];
+        if (list.length === pend.discardN) advance({ ...pend, discard: list }); else setPend({ ...pend, discard: list });
+      }
       return;
     }
-    if (d?.kind === 'mulligan' || d?.kind === 'discard') {
-      if (o.zone !== 'hand' || o.owner !== me) return;
-      setPick((p) => (p.includes(iid) ? p.filter((x) => x !== iid) : [...p, iid]));
-      return;
-    }
+    if (pend?.step === 'sacrifice') { if (R.sacrificeOptions(s, me, pend.sacWhat, pend.iid).includes(iid)) advance({ ...pend, sacrifice: iid }); return; }
+    if (pend?.step === 'tapCreature') { if (o.controller === me && iid !== pend.iid && !o.tapped && R.is(s, iid, 'Creature')) advance({ ...pend, tapCreature: iid }); return; }
     if (nextSpec) { if (!addTarget({ iid })) setMsg('✕'); return; }
-    if (d?.kind === 'declareAttackers') {
-      if (o.controller === me && R.canAttack(s, iid)) setAtk((a) => (a.includes(iid) ? a.filter((x) => x !== iid) : [...a, iid]));
-      return;
+    // decisioni con scelta di carte
+    if (d) {
+      if (['mulligan', 'discard', 'discardEffect'].includes(d.kind)) {
+        if (o.zone === 'hand' && o.owner === me) setPick((p) => (p.includes(iid) ? p.filter((x) => x !== iid) : [...p, iid]));
+        return;
+      }
+      if (d.kind === 'scry') { if (d.iids.includes(iid)) setPick((p) => (p.includes(iid) ? p.filter((x) => x !== iid) : [...p, iid])); return; }
+      if (d.kind === 'search') {
+        if (d.options.some((x) => x.iid === iid)) setPick((p) => (p.includes(iid) ? p.filter((x) => x !== iid) : p.length < d.n ? [...p, iid] : p));
+        return;
+      }
+      if (d.kind === 'sacrifice') {
+        if (R.sacrificeOptions(s, me, { what: d.what }).includes(iid)) setPick((p) => (p.includes(iid) ? p.filter((x) => x !== iid) : p.length < d.n ? [...p, iid] : p));
+        return;
+      }
+      if (d.kind === 'legend') { if (d.options.includes(iid)) act({ type: 'legend', keep: iid }); return; }
+      if (d.kind === 'declareAttackers') {
+        if (o.controller === me && R.canAttack(s, iid)) {
+          if (atk[iid] && atkFocus !== iid && oppWalkers.length) { setAtkFocus(iid); return; }
+          const n = { ...atk };
+          if (n[iid]) { delete n[iid]; setAtkFocus(null); } else { n[iid] = { player: opp }; setAtkFocus(iid); }
+          setAtk(n);
+        } else if (atkFocus && oppWalkers.includes(iid)) setAtk({ ...atk, [atkFocus]: { iid } });
+        return;
+      }
+      if (d.kind === 'declareBlockers') {
+        if (o.controller === me && R.is(s, iid, 'Creature') && !o.tapped) {
+          if (blk[iid]) { const b = { ...blk }; delete b[iid]; setBlk(b); setPending(null); } else setPending(iid);
+        } else if (o.attacking && pending && R.canBlock(s, pending, iid)) { setBlk({ ...blk, [pending]: iid }); setPending(null); }
+        return;
+      }
     }
-    if (d?.kind === 'declareBlockers') {
-      if (o.controller === me && R.is(s, iid, 'Creature') && !o.tapped) {
-        if (blk[iid]) { const b = { ...blk }; delete b[iid]; setBlk(b); setPending(null); } else setPending(iid);
-      } else if (o.attacking && pending && R.canBlock(s, pending, iid)) { setBlk({ ...blk, [pending]: iid }); setPending(null); }
-      return;
-    }
-    if (o.zone === 'hand' && o.owner === me) {
+    // azioni normali
+    if ((o.zone === 'hand' || o.zone === 'command') && o.owner === me) {
       if (legal.some((a) => a.type === 'playLand' && a.iid === iid)) { act({ type: 'playLand', iid }); return; }
       if (legal.some((a) => a.type === 'cast' && a.iid === iid)) { startCast(iid); return; }
-      onOpen(engine.byId.get(o.cid));
+      setZoom({ iid, right: true, pinned: true });
       return;
     }
-    if (o.zone === 'command' && o.owner === me && legal.some((a) => a.type === 'cast' && a.iid === iid)) { startCast(iid); return; }
-    setSel(sel === iid ? null : iid);
+    if (o.zone === 'battlefield' && o.controller === me) { setSel(sel === iid ? null : iid); return; }
+    setZoom({ iid, right: true, pinned: true });
   };
   const onPlayer = (pid) => { if (nextSpec) addTarget({ player: pid }); };
   const onStack = (sid) => { if (nextSpec) addTarget({ stack: sid }); };
+  const manual = (op, extra = {}) => act({ type: 'manual', op, ...extra });
 
-  const manual = (op, extra = {}) => { act({ type: 'manual', op, ...extra }); };
-  const selObj = sel && s.objects[sel]?.zone === 'battlefield' ? s.objects[sel] : null;
+  // ------------------------------------------------------------- dati derivati
+  const oppWalkers = s.battlefield.filter((i) => s.objects[i].controller === opp && R.is(s, i, 'Planeswalker'));
+  const attackers = s.combat?.attackers || Object.keys(atk);
+  const atkNum = (iid) => attackers.indexOf(iid) + 1;
+  const devColors = useMemo(() => {
+    const set = new Map();
+    for (const iid of [...s.battlefield, ...P.hand]) {
+      const o = s.objects[iid];
+      if (!o || o.hidden || o.token) continue;
+      for (const cols of info(iid)?.devotionRefs || []) set.set(cols.join(''), cols);
+    }
+    return [...set.values()];
+  }, [s]); // eslint-disable-line
 
   // ------------------------------------------------------------- pezzi grafici
-  const Obj = ({ iid, small }) => {
+  const Obj = ({ iid, small, big }) => {
     const o = s.objects[iid];
     if (!o) return null;
-    if (o.hidden) return <div className="g-card back" />;
+    if (o.hidden) return <div className={`g-card back ${small ? 'small' : ''}`} />;
     const c = card(iid);
-    const creature = R.is(s, iid, 'Creature');
-    const pw = creature ? R.power(s, iid) : null, th = creature ? R.toughness(s, iid) : null;
-    const pickable = (nextSpec && valid(nextSpec, { iid })) || (d?.kind === 'declareAttackers' && o.controller === me && R.canAttack(s, iid))
-      || (d?.kind === 'declareBlockers' && ((o.controller === me && creature && !o.tapped) || (o.attacking && pending && R.canBlock(s, pending, iid))));
-    const playableHand = o.zone !== 'battlefield' && legal.some((a) => (a.type === 'cast' || a.type === 'playLand') && a.iid === iid);
-    const cls = ['g-card', small && 'small', o.tapped && 'tapped', o.attacking && 'attacking', (atk.includes(iid) || blk[iid] || pick.includes(iid)) && 'chosen', pending === iid && 'pending', pickable && 'pickable', playableHand && 'playable', sel === iid && 'sel', o.zone === 'battlefield' && o.sick && creature && 'sick'].filter(Boolean).join(' ');
+    const inf = info(iid);
+    const onField = o.zone === 'battlefield';
+    const creature = onField ? R.is(s, iid, 'Creature') : /Creature/.test(c?.tl || '');
+    const pw = creature && onField ? R.power(s, iid) : null, th = creature && onField ? R.toughness(s, iid) : null;
+    const basePT = (Number.parseInt(c?.p, 10) || 0) + (Number.parseInt(c?.t, 10) || 0);
+    const god = onField && inf?.statics.find((st) => st.kind === 'devotionGod');
+    const pickable = (nextSpec && valid(nextSpec, { iid }))
+      || (d?.kind === 'declareAttackers' && ((o.controller === me && R.canAttack(s, iid)) || (atkFocus && oppWalkers.includes(iid))))
+      || (d?.kind === 'declareBlockers' && ((o.controller === me && creature && !o.tapped) || (o.attacking && pending && R.canBlock(s, pending, iid))))
+      || (d?.kind === 'sacrifice' && R.sacrificeOptions(s, me, { what: d.what }).includes(iid))
+      || (d?.kind === 'legend' && d.options.includes(iid))
+      || (pend?.step === 'sacrifice' && R.sacrificeOptions(s, me, pend.sacWhat, pend.iid).includes(iid))
+      || (pend?.step === 'tapCreature' && o.controller === me && iid !== pend.iid && !o.tapped && creature && onField);
+    const playable = !onField && legal.some((a) => (a.type === 'cast' || a.type === 'playLand') && a.iid === iid);
+    const usable = onField && o.controller === me && legal.some((a) => a.type === 'activate' && a.iid === iid);
+    const chosen = atk[iid] || blk[iid] || pick.includes(iid) || pend?.discard?.includes(iid);
+    const cls = ['g-card', small && 'small', big && 'big', o.tapped && 'tapped', (o.attacking || atk[iid]) && 'attacking', chosen && 'chosen', (pending === iid || atkFocus === iid) && 'pending',
+      pickable && 'pickable', playable && 'playable', usable && 'usable', sel === iid && 'sel', onField && o.sick && creature && !R.kw(s, iid, 'haste') && 'sick', god && !creature && 'dormant'].filter(Boolean).join(' ');
     const img = o.token ? null : c?.img?.s || c?.img?.n;
+    const n = atkNum(iid);
+    const blocking = o.blocking || blk[iid];
     return (
       <button className={cls} onClick={() => onObj(iid)}
         onPointerEnter={(e) => hoverOn(e, iid)} onPointerLeave={(e) => { hoverOff(e); touchUp(); }}
         onPointerDown={(e) => touchDown(e, iid)} onPointerUp={touchUp} onPointerCancel={touchUp}
-        onContextMenu={(e) => e.preventDefault()}>
-        {img ? <img src={img} alt={nameOf(iid)} loading="lazy" draggable="false" /> : <span className="g-name">{nameOf(iid)}</span>}
-        {o.zone === 'battlefield' && level(iid) !== 'full' && <span className="g-manual" title={t('manualBadge')}>✎</span>}
+        onContextMenu={(e) => e.preventDefault()} aria-label={nameOf(iid)}>
+        {img ? <img src={img} alt="" loading="lazy" draggable="false" /> : <span className="g-name">{nameOf(iid)}{c?.p != null && <b> {c.p}/{c.t}</b>}</span>}
+        {onField && (inf?.manual.length || inf?.guided.length) ? <span className="g-manual" title={t('manualBadge')}>✎</span> : null}
         {o.counters ? <span className="g-counters">{o.counters > 0 ? `+${o.counters}` : o.counters}</span> : null}
-        {creature && o.zone === 'battlefield' && <span className={`g-pt ${o.damage ? 'hurt' : ''}`}>{pw}/{th - o.damage}</span>}
-        {blk[iid] && <span className="g-tag">⛨</span>}
-        {o.blocking && <span className="g-tag">⛨</span>}
+        {onField && R.is(s, iid, 'Planeswalker') && <span className="g-loyalty">{o.loyalty || 0}</span>}
+        {creature && onField && <span className={`g-pt ${o.damage ? 'hurt' : pw + th > basePT ? 'buff' : pw + th < basePT ? 'debuff' : ''}`}>{pw}/{th - o.damage}</span>}
+        {god && !creature && <span className="g-god" title={t('notCreature', { n: R.devotion(s, o.controller, god.colors), m: god.n })}>✦{R.devotion(s, o.controller, god.colors)}/{god.n}</span>}
+        {n > 0 && (o.attacking || atk[iid]) && <span className="g-num atk">⚔{n}{(s.combat?.targets?.[iid] || atk[iid])?.iid ? '⟡' : ''}</span>}
+        {blocking && <span className="g-num blk">⛨{atkNum(blocking)}</span>}
+        {onField && o.sick && creature && !R.kw(s, iid, 'haste') && <span className="g-sick">💤</span>}
       </button>
     );
   };
-  const Row = ({ ids, small }) => <div className="g-row">{ids.map((i) => <Obj key={i} iid={i} small={small} />)}</div>;
-  const field = (pid) => {
-    const mineF = s.battlefield.filter((i) => s.objects[i].controller === pid);
-    const lands = mineF.filter((i) => R.is(s, i, 'Land') && !R.is(s, i, 'Creature'));
-    return { lands, rest: mineF.filter((i) => !lands.includes(i)) };
-  };
-  const PlayerBar = ({ p }) => {
-    const target = nextSpec && valid(nextSpec, { player: p.pid });
-    const turnOf = s.active === p.pid;
+  /** Campo di un giocatore in tre file: creature (con Aure ed Equipaggiamenti attaccati), altri permanenti, terre. */
+  const Field = ({ pid }) => {
+    const mine = s.battlefield.filter((i) => s.objects[i].controller === pid);
+    const attached = new Set(mine.filter((i) => s.objects[i].attachedTo && s.objects[s.objects[i].attachedTo]?.zone === 'battlefield'));
+    for (const i of s.battlefield) if (s.objects[i].attachedTo && s.objects[i].controller !== pid && s.objects[s.objects[i].attachedTo]?.controller === pid) attached.add(i);
+    const free = mine.filter((i) => !attached.has(i) || s.objects[s.objects[i].attachedTo]?.controller !== pid);
+    const lands = free.filter((i) => R.is(s, i, 'Land') && !R.is(s, i, 'Creature'));
+    const cre = free.filter((i) => R.is(s, i, 'Creature'));
+    const others = free.filter((i) => !lands.includes(i) && !cre.includes(i) && !(attached.has(i) && s.objects[s.objects[i].attachedTo]?.controller === pid));
+    const atts = (i) => s.battlefield.filter((a) => s.objects[a].attachedTo === i);
+    const Cluster = ({ i }) => <div className="g-cluster"><Obj iid={i} />{atts(i).map((a) => <span key={a} className="g-attached"><Obj iid={a} small /></span>)}</div>;
+    const rows = [
+      ['cre', cre.map((i) => <Cluster key={i} i={i} />)],
+      ['oth', others.map((i) => <Cluster key={i} i={i} />)],
+      ['land', lands.map((i) => <Obj key={i} iid={i} small />)],
+    ];
+    const ordered = pid === me ? rows : [...rows].reverse();
     return (
-      <div className={`g-player ${turnOf ? 'active' : ''} ${target ? 'pickable' : ''}`} onClick={() => onPlayer(p.pid)}>
-        <span className="g-pname">{p.name}</span>
-        <span className="g-life" title={t('life')}>♥ {p.life}</span>
-        <span title={t('hand')}>✋ {p.hand.length}</span>
-        <span title={t('library')}>📚 {p.library.length}</span>
-        <span title={t('graveyard')}>⚰ {p.graveyard.length}</span>
-        {p.exile.length > 0 && <span title={t('exile')}>⌀ {p.exile.length}</span>}
-        {Object.entries(p.cmdDamage).filter(([, v]) => v > 0).map(([cid, v]) => <span key={cid} title={nameOfCid(cid)}>⚔{v}/21</span>)}
-        {Object.values(p.pool).some(Boolean) && <span className="g-pool">{Object.entries(p.pool).filter(([, v]) => v).map(([c, v]) => `${c}×${v}`).join(' ')}</span>}
+      <div className={`g-field ${pid === me ? 'mine' : 'opp'}`}>
+        {ordered.map(([k, items]) => <div key={k} className={`g-row ${k}`}>{items.length ? items : <span className="g-empty" />}</div>)}
       </div>
     );
   };
+  const PlayerBar = ({ p }) => {
+    const target = nextSpec && valid(nextSpec, { player: p.pid });
+    return (
+      <div className={`g-player ${s.active === p.pid ? 'active' : ''} ${target ? 'pickable' : ''} ${p.pid === me ? 'mine' : 'opp'}`} onClick={() => onPlayer(p.pid)}>
+        <span className="g-pname">{p.name}</span>
+        <span className="g-life" title={t('life')}>♥ {p.life}</span>
+        <span className="g-stat" title={t('hand')}>✋{p.hand.length}</span>
+        <span className="g-stat" title={t('library')}>📚{p.library.length}</span>
+        <button className="g-stat link" title={t('graveyard')} onClick={(e) => { e.stopPropagation(); setGy(gy === p.pid ? null : p.pid); }}>⚰{p.graveyard.length}</button>
+        {p.exile.length > 0 && <span className="g-stat" title={t('exile')}>⌀{p.exile.length}</span>}
+        {p.pid === me && <span className="g-stat mana" title={t('mana')}>◈ {R.manaAvailable(s, me)}</span>}
+        {devColors.map((cols) => <span key={cols.join('')} className="g-stat dev" title={t('devotion')}>{t('devotion')} {cols.map((c) => COLOR_SYM[c]).join('')} {R.devotion(s, p.pid, cols)}</span>)}
+        {Object.entries(p.cmdDamage).filter(([, v]) => v > 0).map(([cid, v]) => <span key={cid} className="g-stat" title={nameOfCid(cid)}>⚔{v}/21</span>)}
+        {Object.values(p.pool).some(Boolean) && <span className="g-stat pool">{Object.entries(p.pool).filter(([, v]) => v).map(([c, v]) => `${COLOR_SYM[c]}×${v}`).join(' ')}</span>}
+      </div>
+    );
+  };
+  const Rail = () => {
+    const half = (pid, who) => (
+      <div className={`rail-half ${who} ${s.active === pid ? 'on' : ''}`}>
+        <div className="rail-who">{s.players[pid].name}</div>
+        {PHASES.map((st) => (
+          <div key={st} className={`rail-step ${s.active === pid && s.step === st ? 'now' : ''}`} title={t(`st_${st}`)}>
+            <i>{ICON[st]}</i><span>{t(`st_${st}`)}</span>
+          </div>
+        ))}
+      </div>
+    );
+    return (
+      <aside className="g-rail">
+        {half(opp, 'opp')}
+        <div className="rail-turn">{t('turnN', { n: s.turn })}</div>
+        {half(me, 'me')}
+      </aside>
+    );
+  };
+  const Zoom = ({ iid, right, pinned }) => {
+    const o = s.objects[iid];
+    if (!o || o.hidden) return null;
+    const c = card(iid);
+    const inf = info(iid);
+    const img = o.token ? null : c?.faces?.[0]?.img || c?.img?.n;
+    const loc = o.cid ? ltext?.[o.cid] : null;
+    const creature = o.zone === 'battlefield' && R.is(s, iid, 'Creature');
+    const god = o.zone === 'battlefield' && inf?.statics.find((st) => st.kind === 'devotionGod');
+    return (
+      <div className={`g-zoom ${right ? 'right' : 'left'} ${pinned ? 'pinned' : ''}`} onClick={() => setZoom(null)}>
+        {img ? <img src={img} alt="" /> : <div className="g-zoom-text"><b>{nameOf(iid)}</b><div className="muted">{c?.tl}</div><p className="oracle">{c?.ot}</p></div>}
+        {loc?.[2] && <p className="oracle g-zoom-local"><b>{loc[0]}</b>{'\n'}{loc[2]}</p>}
+        {o.zone === 'battlefield' && (
+          <div className="g-zoom-state">
+            {creature && <span>⚔ {R.power(s, iid)}/{R.toughness(s, iid)}</span>}
+            {o.damage > 0 && <span>✹ {o.damage}</span>}
+            {o.counters !== 0 && <span>{o.counters > 0 ? '+' : ''}{o.counters}/{o.counters > 0 ? '+' : ''}{o.counters}</span>}
+            {R.is(s, iid, 'Planeswalker') && <span>⟡ {o.loyalty || 0}</span>}
+            {god && <span>✦ {t('devotion')} {R.devotion(s, o.controller, god.colors)}/{god.n}{creature ? '' : ` · ${t('notCreatureShort')}`}</span>}
+            {o.tapped && <span>↷</span>}
+            {o.sick && creature && <span>💤</span>}
+          </div>
+        )}
+        {(inf?.manual.length > 0 || inf?.guided.length > 0) && <p className="oracle small">✎ {t('manualBadge')}: {[...inf.guided, ...inf.manual].join(' · ')}</p>}
+        {pinned && <span className="hint">✕</span>}
+      </div>
+    );
+  };
+  const Strip = ({ ids, title, onClose }) => (
+    <div className="g-strip">
+      <div className="row between"><b>{title}</b>{onClose && <button className="chip" onClick={onClose}>✕</button>}</div>
+      <div className="g-hand reveal">{ids.length ? ids.map((i) => <Obj key={i} iid={i} big />) : <span className="hint">—</span>}</div>
+    </div>
+  );
   const fmtLog = (e) => {
     const p = e.pid != null ? s.players[e.pid]?.name : '';
     const key = `lg_${e.type}`;
-    const data = { p, c: nameOfCid(e.cid, e.cid), n: e.type === 'turn' ? e.turn : e.n, op: t(`m_${e.op}`) === `m_${e.op}` ? e.op : t(`m_${e.op}`) };
+    const data = { p, c: e.name || nameOfCid(e.cid, '?'), to: nameOfCid(e.to, '?'), n: e.type === 'turn' ? e.turn : e.n, op: t(`m_${e.op}`) === `m_${e.op}` ? e.op : t(`m_${e.op}`) };
     if (e.type === 'start') data.p = s.players[e.first]?.name;
     const v = t(key, data);
     return v === key ? null : v;
   };
 
-  const Zoom = ({ iid, right }) => {
-    const o = s.objects[iid];
-    const c = card(iid);
-    const img = o.token ? null : c?.faces?.[0]?.img || c?.img?.n;
-    const loc = o.cid ? ltext?.[o.cid] : null;
-    const manualLines = o.token ? [] : compileCard(engine.byId.get(o.cid)).manual;
-    const creature = R.is(s, iid, 'Creature');
-    return (
-      <div className={`g-zoom ${right ? 'right' : 'left'}`} aria-hidden="true">
-        {img ? <img src={img} alt="" /> : (
-          <div className="g-zoom-text"><b>{nameOf(iid)}</b><div className="muted">{c?.tl}</div><p className="oracle">{c?.ot}</p></div>
-        )}
-        {loc?.[2] && <p className="oracle g-zoom-local"><b>{loc[0]}</b>{'\n'}{loc[2]}</p>}
-        {(o.zone === 'battlefield' && (o.counters || o.damage || o.mods.length || creature)) ? (
-          <div className="g-zoom-state">
-            {creature && <span>⚔ {R.power(s, iid)}/{R.toughness(s, iid)}</span>}
-            {o.damage > 0 && <span>✹ {o.damage}</span>}
-            {o.counters !== 0 && <span>{o.counters > 0 ? '+' : ''}{o.counters}/{o.counters > 0 ? '+' : ''}{o.counters}</span>}
-            {o.tapped && <span>↷</span>}
-          </div>
-        ) : null}
-        {o.zone === 'battlefield' && manualLines.length > 0 && <p className="oracle small">✎ {t('manualBadge')}: {manualLines.join(' · ')}</p>}
-      </div>
-    );
-  };
-  const oppF = field(opp), myF = field(me);
+  // ------------------------------------------------------------- barra delle azioni
   const top = s.stack[s.stack.length - 1];
+  const topName = top ? (top.kind === 'spell' ? nameOf(top.iid) : top.tokenName || nameOfCid(top.cid)) : '';
   const won = s.winner != null;
-
-  // ------------------------------------------------------------- barra comandi
-  let prompt = null, buttons = null;
+  const canAtk = R.creatures(s, me).some((i) => R.canAttack(s, i));
+  const passLabel = () => {
+    if (s.stack.length) return `${t('resolve')}: ${topName}`;
+    if (s.active !== me) return t('pass');
+    if (s.step === 'main1') return canAtk ? `⚔ ${t('goCombat')}` : `${t('pass')} → ${t('st_main2')}`;
+    if (s.step === 'main2' || s.step === 'end') return `⏭ ${t('endTurn')}`;
+    const nx = PHASES[PHASES.indexOf(s.step) + 1];
+    return nx ? `${t('pass')} → ${t(`st_${nx}`)}` : t('pass');
+  };
+  let prompt = null, hint = null, buttons = null;
   if (won) {
     prompt = s.winner === me ? `🏆 ${t('youWin')}` : `☠ ${t('youLose')}`;
     buttons = <>{onRematch && <button className="btn primary" onClick={onRematch}>{t('rematch')}</button>}<button className="btn" onClick={onExit}>{t('back')}</button></>;
-  } else if (cast) {
-    const c = card(cast.iid);
-    if (nextSpec) prompt = t('chooseTarget', { what: nameOf(cast.iid) });
-    else if (cast.maxX != null && cast.x == null) {
-      prompt = `${nameOf(cast.iid)} · ${t('valueX')}`;
-      buttons = <div className="x-pick">{Array.from({ length: cast.maxX + 1 }, (_, x) => <button key={x} className="chip" onClick={() => finishCast({ ...cast, x })}>{x}</button>)}</div>;
+  } else if (pend) {
+    const nm = nameOf(pend.iid);
+    if (pend.step === 'mode') {
+      const lines = (ltext?.[s.objects[pend.iid].cid]?.[2] || '').split('\n').filter((l) => /^•/.test(l.trim()));
+      const en = (card(pend.iid)?.ot || '').split('\n').filter((l) => /^•/.test(l.trim()));
+      prompt = `${nm} · ${t('chooseMode')}`;
+      buttons = <div className="g-choices">{pend.modes.map((_, i) => {
+        const ok = R.targetSpecs(pend.modes[i]).every((sp) => sp.optional || R.allTargets(s, sp, me, pend.iid).length);
+        return <button key={i} className="btn" disabled={!ok} onClick={() => advance({ ...pend, mode: i })}>{(lines.length === pend.modes.length ? lines : en)[i]?.replace(/^•\s*/, '') || `#${i + 1}`}</button>;
+      })}</div>;
+    } else if (pend.step === 'x') {
+      prompt = `${nm} · ${t('valueX')}`;
+      buttons = <div className="x-pick">{Array.from({ length: (pend.maxX ?? 0) + 1 }, (_, x) => <button key={x} className="chip" onClick={() => advance({ ...pend, x })}>{x}</button>)}</div>;
+    } else if (pend.step === 'color') {
+      prompt = `${nm} · ${t('chooseColor')}`;
+      buttons = <div className="x-pick">{pend.colors.map((c, i) => <button key={c} className="chip big" onClick={() => advance(c.length === 2 ? { ...pend, pair: i } : { ...pend, color: c })}>{[...c].map((z) => COLOR_SYM[z]).join('')}</button>)}</div>;
+    } else if (pend.step === 'discard') prompt = `${nm} · ${t('costDiscard')} (${pend.discard.length}/${pend.discardN})`;
+    else if (pend.step === 'sacrifice') prompt = `${nm} · ${t('costSacrifice')}`;
+    else if (pend.step === 'tapCreature') prompt = `${nm} · ${t('costTap')}`;
+    else if (pend.step === 'targets') {
+      prompt = t('chooseTarget', { what: nm });
+      hint = nextSpec?.label;
+      if (nextSpec?.optional) buttons = <button className="btn" onClick={() => addTarget(null)}>{t('noTarget')}</button>;
     }
-    buttons = <>{buttons}<button className="btn" onClick={() => setCast(null)}>{t('cancel')}</button></>;
-    void c;
+    buttons = <>{buttons}<button className="btn ghost" onClick={() => setPend(null)}>{t('cancel')}</button></>;
   } else if (d) {
     switch (d.kind) {
       case 'mulligan': {
@@ -403,23 +561,31 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
       case 'declareAttackers': {
         const can = R.creatures(s, me).filter((i) => R.canAttack(s, i));
         prompt = t('chooseAttackers');
+        if (oppWalkers.length && atkFocus) hint = t('attackPwHint');
+        const n = Object.keys(atk).length;
         buttons = <>
           <button className="btn" onClick={() => act({ type: 'declareAttackers', attackers: [] })}>{t('noAttack')}</button>
-          {atk.length ? <button className="btn primary" onClick={() => act({ type: 'declareAttackers', attackers: atk })}>{t('attackN', { n: atk.length })}</button>
-            : <button className="btn primary" onClick={() => setAtk(can)}>{t('attackAll')}</button>}
+          {n ? <button className="btn primary" onClick={() => { const r = act({ type: 'declareAttackers', attackers: Object.keys(atk), targets: atk }); if (r && !r.ok) setMsg(r.why); }}>{t('attackN', { n })}</button>
+            : <button className="btn primary" onClick={() => setAtk(Object.fromEntries(can.map((i) => [i, { player: opp }])))}>{t('attackAll')}</button>}
         </>;
         break;
       }
       case 'declareBlockers':
         prompt = t('chooseBlockers');
-        buttons = <button className="btn primary" onClick={() => { const r = act({ type: 'declareBlockers', blocks: blk }); if (r && !r.ok) setMsg(r.why === 'menace' ? 'Minaccia / Menace: 2+' : r.why); }}>{t('blockDone', { n: Object.keys(blk).length })}</button>;
+        buttons = <button className="btn primary" onClick={() => { const r = act({ type: 'declareBlockers', blocks: blk }); if (r && !r.ok) setMsg(r.why === 'menace' ? t('menaceNeed') : r.why); }}>{t('blockDone', { n: Object.keys(blk).length })}</button>;
         break;
       case 'chooseTargets':
-        prompt = t('chooseTarget', { what: nameOfCid(d.item.cid) });
+        prompt = t('chooseTarget', { what: d.item.tokenName || nameOfCid(d.item.cid) });
+        hint = nextSpec?.label;
+        if (nextSpec?.optional) buttons = <button className="btn" onClick={() => addTarget(null)}>{t('noTarget')}</button>;
         break;
-      case 'discard':
+      case 'discard': case 'discardEffect':
         prompt = t('discardN', { n: d.n });
-        buttons = <button className="btn primary" disabled={pick.length !== d.n} onClick={() => act({ type: 'discard', iids: pick })}>{t('confirm')}</button>;
+        buttons = <button className="btn primary" disabled={pick.length !== d.n} onClick={() => { act({ type: d.kind, iids: pick }); setPick([]); }}>{t('confirm')}</button>;
+        break;
+      case 'sacrifice':
+        prompt = t('sacrificeN', { n: d.n });
+        buttons = <button className="btn primary" disabled={pick.length !== d.n} onClick={() => { act({ type: 'sacrifice', iids: pick }); setPick([]); }}>{t('confirm')}</button>;
         break;
       case 'shock':
         prompt = t('shockQ', { c: nameOfCid(d.cid), n: d.n });
@@ -432,88 +598,149 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
         prompt = t(d.op === 'scry' ? 'scryQ' : 'surveilQ', { n: d.iids.length });
         buttons = <button className="btn primary" onClick={() => { act({ type: 'scry', away: pick }); setPick([]); }}>{t('confirm')} ({pick.length})</button>;
         break;
+      case 'search':
+        prompt = t('searchQ', { n: d.n });
+        buttons = <button className="btn primary" disabled={!d.upTo && pick.length < Math.min(d.n, d.options.length)} onClick={() => { act({ type: 'search', iids: pick }); setPick([]); }}>{t('confirm')} ({pick.length})</button>;
+        break;
+      case 'may':
+        prompt = `${nameOfCid(d.cid)}: ${t('mayQ')}`;
+        hint = d.text;
+        buttons = <><button className="btn" onClick={() => act({ type: 'may', yes: false })}>{t('no')}</button><button className="btn primary" onClick={() => act({ type: 'may', yes: true })}>{t('yes')}</button></>;
+        break;
+      case 'legend':
+        prompt = t('legendQ');
+        break;
       case 'manualResolve':
-        prompt = `${t('manualTitle')}: ${nameOfCid(d.cid)}`;
+        prompt = `✎ ${t('manualTitle')}: ${nameOfCid(d.cid)}`;
         buttons = <button className="btn primary" onClick={() => act({ type: 'done' })}>{t('done')}</button>;
         break;
       default: break;
     }
   } else if (!waitingOpp) {
-    prompt = s.stack.length ? `${t('stack')}: ${top.kind === 'spell' ? nameOf(top.iid) : nameOfCid(top.cid)}` : `${t(s.active === me ? 'yourTurn' : 'oppTurn')} · ${t(`st_${s.step}`)}`;
+    prompt = s.stack.length ? `${t('stack')}: ${topName}` : `${t(s.active === me ? 'yourTurn' : 'oppTurn')} · ${t(`st_${s.step}`)}`;
+    const can = [canLand && t('canLand'), nCast && t('nPlayable', { n: nCast }), nAct && t('nAbilities', { n: nAct })].filter(Boolean);
+    hint = can.length ? can.join(' · ') : null;
     buttons = <>
-      {!s.stack.length && s.active === me && <button className="btn ghost" onClick={() => { setAuto(s.turn); act({ type: 'pass' }); }}>{t('toEnd')}</button>}
-      <button className="btn primary" onClick={() => act({ type: 'pass' })}>{s.stack.length ? t('resolve') : t('pass')}</button>
+      {!s.stack.length && s.active === me && s.step !== 'main2' && s.step !== 'end' && <button className="btn ghost" onClick={() => { setAuto(s.turn); act({ type: 'pass' }); }}>⏭ {t('endTurn')}</button>}
+      <button className="btn primary" onClick={() => act({ type: 'pass' })}>{passLabel()}</button>
     </>;
   } else prompt = t('waiting');
 
+  const selObj = sel && s.objects[sel]?.zone === 'battlefield' && s.objects[sel].controller === me ? s.objects[sel] : null;
+  const selInfo = selObj ? info(sel) : null;
+  const gyTargets = nextSpec?.zone === 'graveyard' ? s.players.flatMap((p) => p.graveyard).filter((i) => valid(nextSpec, { iid: i })) : null;
+
   return (
     <div className="game">
-      <div className="g-top">
-        <button className="btn ghost tiny" onClick={onExit}>←</button>
-        <span className="g-turn">{t('turnN', { n: s.turn })}</span>
-        <div className="g-phases">{PHASES.map((st) => <span key={st} className={st === s.step ? 'on' : ''}>{t(`st_${st}`)}</span>)}</div>
-        {!won && <button className="btn ghost tiny" onClick={() => act({ type: 'concede' })} title={t('concede')}>⚐</button>}
-      </div>
+      <div className="g-board">
+        <div className="g-top">
+          <button className="btn ghost tiny" onClick={onExit}>←</button>
+          <span className="g-turn">{t('turnN', { n: s.turn })} · {t(`st_${s.step}`) === `st_${s.step}` ? '' : t(`st_${s.step}`)}</span>
+          <button className={`btn ghost tiny ${logOpen ? 'on' : ''}`} onClick={() => setLogOpen(!logOpen)}>📜 {t('log')}</button>
+          {!won && <button className="btn ghost tiny" onClick={() => act({ type: 'concede' })} title={t('concede')}>⚐</button>}
+        </div>
 
-      <PlayerBar p={O} />
-      <div className="g-hand opp">{O.hand.map((i) => <div key={i} className="g-card back mini" />)}</div>
-      {O.command.length > 0 && <Row ids={O.command} small />}
-      <div className="g-field opp"><Row ids={oppF.lands} small /><Row ids={oppF.rest} /></div>
+        <PlayerBar p={O} />
+        <div className="g-hand opp">{O.hand.map((i) => <div key={i} className="g-card back mini" />)}{O.command.length > 0 && <div className="g-command">{O.command.map((i) => <Obj key={i} iid={i} small />)}</div>}</div>
+        <Field pid={opp} />
 
-      <div className="g-mid">
-        {s.stack.length > 0 && (
-          <div className="g-stack">
-            <b>{t('stack')}</b>
-            {[...s.stack].reverse().map((it) => (
-              <button key={it.sid} className={`g-stack-item ${nextSpec && valid(nextSpec, { stack: it.sid }) ? 'pickable' : ''} ${it.controller === me ? 'mine' : ''}`} onClick={() => onStack(it.sid)}>
-                {it.kind === 'spell' ? <>{nameOf(it.iid)} <ManaCost cost={card(it.iid)?.mc} /></> : <>⟲ {nameOfCid(it.cid)}</>}
-              </button>
-            ))}
+        <div className="g-mid">
+          {s.stack.length > 0 && (
+            <div className="g-stack">
+              <b>{t('stack')} ↓</b>
+              {[...s.stack].reverse().map((it) => (
+                <button key={it.sid} className={`g-stack-item ${nextSpec && valid(nextSpec, { stack: it.sid }) ? 'pickable' : ''} ${it.controller === me ? 'mine' : 'theirs'}`} onClick={() => onStack(it.sid)}>
+                  {it.kind === 'spell' ? <>{nameOf(it.iid)} <ManaCost cost={card(it.iid)?.mc} /></> : <>⟲ {it.tokenName || nameOfCid(it.cid)}</>}
+                  <small>{s.players[it.controller].name}</small>
+                </button>
+              ))}
+            </div>
+          )}
+          {s.combat && s.combat.attackers.length > 0 && !s.stack.length && (
+            <div className="g-combat">⚔ {s.combat.attackers.map((a, i) => `${i + 1}. ${nameOf(a)}${s.combat.blocks[a]?.length ? ` ⛨ ${s.combat.blocks[a].map(nameOf).join(', ')}` : ''}`).join(' · ')}</div>
+          )}
+        </div>
+
+        <Field pid={me} />
+        <PlayerBar p={P} />
+        {P.command.length > 0 && <div className="g-command mine">{P.command.map((i) => <Obj key={i} iid={i} small />)}</div>}
+
+        {gy != null && <Strip ids={[...s.players[gy].graveyard].reverse()} title={`⚰ ${t('graveyard')} · ${s.players[gy].name}`} onClose={() => setGy(null)} />}
+        {gyTargets && <Strip ids={gyTargets} title={t('chooseTarget', { what: pend ? nameOf(pend.iid) : '' })} />}
+        {d?.kind === 'scry' && <Strip ids={d.iids} title={t(d.op === 'scry' ? 'scryQ' : 'surveilQ', { n: d.iids.length })} />}
+        {d?.kind === 'search' && <Strip ids={d.options.map((o) => o.iid)} title={t('searchQ', { n: d.n })} />}
+
+        {d?.kind === 'manualResolve' && (
+          <div className="panel g-manual-panel">
+            <p className="hint">{t('manualSub')}</p>
+            <p className="oracle">{(d.text || []).join('\n')}</p>
+            <div className="row wrap">
+              <button className="chip" onClick={() => manual('draw', { n: 1 })}>{t('m_draw')}</button>
+              <button className="chip" onClick={() => manual('life', { n: 1, target: { player: me } })}>♥ +1</button>
+              <button className="chip" onClick={() => manual('life', { n: -1, target: { player: me } })}>♥ −1</button>
+              <button className="chip" onClick={() => manual('life', { n: -1, target: { player: opp } })}>♥ {O.name} −1</button>
+              <button className="chip" onClick={() => manual('token', { p: 1, t: 1 })}>{t('m_token')}</button>
+            </div>
+            <p className="hint">{t('manualTapHint')}</p>
           </div>
         )}
-        <div className="g-log" ref={logRef}>{s.log.slice(-40).map((e, i) => { const v = fmtLog(e); return v ? <div key={i} className={`lg ${e.type}`}>{v}</div> : null; })}</div>
       </div>
 
-      <div className="g-field mine"><Row ids={myF.rest} /><Row ids={myF.lands} small /></div>
-      {P.command.length > 0 && <div className="g-command"><Row ids={P.command} small /></div>}
-      <PlayerBar p={P} />
+      <Rail />
 
-      {d?.kind === 'scry' && <div className="g-hand reveal">{d.iids.map((i) => <Obj key={i} iid={i} />)}</div>}
-      {d?.kind === 'manualResolve' && (
-        <div className="panel g-manual-panel">
-          <p className="hint">{t('manualSub')}</p>
-          <p className="oracle">{(d.text || []).join('\n')}</p>
-          <div className="row wrap">
-            <button className="chip" onClick={() => manual('draw', { n: 1 })}>{t('m_draw')}</button>
-            <button className="chip" onClick={() => manual('life', { n: 1, target: { player: me } })}>♥ +1</button>
-            <button className="chip" onClick={() => manual('life', { n: -1, target: { player: me } })}>♥ −1</button>
-            <button className="chip" onClick={() => manual('life', { n: -1, target: { player: opp } })}>♥ {O.name} −1</button>
+      {logOpen && (
+        <div className="g-log-drawer" ref={logRef}>
+          {s.log.slice(-120).map((e, i) => { const v = fmtLog(e); return v ? <div key={i} className={`lg ${e.type}`}>{v}</div> : null; })}
+        </div>
+      )}
+
+      {selObj && !pend && (
+        <div className="g-sheet" onClick={(e) => e.target === e.currentTarget && setSel(null)}>
+          <div className="panel g-tools">
+            <div className="row between"><b>{nameOf(sel)}</b><span className="row"><button className="chip" onClick={() => setZoom({ iid: sel, right: true, pinned: true })}>ⓘ</button><button className="chip" onClick={() => setSel(null)}>✕</button></span></div>
+            {selInfo.abilities.length > 0 && <div className="g-abilities">
+              <small className="muted">{t('abilities')}</small>
+              {selInfo.abilities.map((ab, idx) => {
+                const ok = R.canActivate(s, me, sel, idx);
+                return (
+                  <button key={idx} className={`g-ability ${ok ? '' : 'off'} ${ab.effects || ab.mana ? '' : 'guided'}`} disabled={!ok} onClick={() => startActivate(sel, idx)}>
+                    <span className="g-ab-cost">{ab.loyalty ? <b className="loy">{ab.cost.loyalty > 0 ? `+${ab.cost.loyalty}` : ab.cost.loyalty}</b> : <ManaCost cost={ab.cost.mana} />}{ab.cost.tap && <span className="tapsym">↷</span>}</span>
+                    <span className="g-ab-text">{ab.text.replace(/^[^:]+:\s*/, '')}</span>
+                    {!(ab.effects || ab.mana) && <span className="g-manual inline">✎</span>}
+                  </button>
+                );
+              })}
+            </div>}
+            {(selInfo.manual.length > 0) && <p className="oracle small">✎ {selInfo.manual.join(' · ')}</p>}
+            <details className="g-manual-tools">
+              <summary>{t('manualTools')}</summary>
+              <div className="row wrap">
+                <button className="chip" onClick={() => manual('ability', { target: { iid: sel }, tap: !selObj.tapped && /\{T\}/.test(card(sel)?.ot || '') })}>{t('m_ability')}</button>
+                <button className="chip" onClick={() => manual('tap', { target: { iid: sel } })}>{t('m_tap')}</button>
+                <button className="chip" onClick={() => manual('counter+', { target: { iid: sel } })}>+1/+1</button>
+                <button className="chip" onClick={() => manual('counter-', { target: { iid: sel } })}>−1/−1</button>
+                {R.is(s, sel, 'Planeswalker') && <><button className="chip" onClick={() => manual('loyalty+', { target: { iid: sel } })}>⟡+1</button><button className="chip" onClick={() => manual('loyalty-', { target: { iid: sel } })}>⟡−1</button></>}
+                <button className="chip" onClick={() => { manual('destroy', { target: { iid: sel } }); setSel(null); }}>{t('m_destroy')}</button>
+                <button className="chip" onClick={() => { manual('exile', { target: { iid: sel } }); setSel(null); }}>{t('m_exile')}</button>
+                <button className="chip" onClick={() => { manual('bounce', { target: { iid: sel } }); setSel(null); }}>{t('m_bounce')}</button>
+              </div>
+            </details>
           </div>
         </div>
       )}
 
-      {selObj && !cast && (
-        <div className="panel g-tools">
-          <div className="row between"><b>{nameOf(sel)}</b><button className="chip" onClick={() => onOpen(engine.byId.get(selObj.cid))} disabled={!selObj.cid}>ⓘ</button></div>
-          {level(sel) !== 'full' && <p className="oracle small">{compileCard(engine.byId.get(selObj.cid)).manual.join('\n')}</p>}
-          <div className="row wrap">
-            {selObj.controller === me && <button className="chip" onClick={() => manual('ability', { target: { iid: sel }, tap: !selObj.tapped && /\{T\}/.test(card(sel)?.ot || '') })}>{t('m_ability')}</button>}
-            {selObj.controller === me && <button className="chip" onClick={() => manual('tap', { target: { iid: sel } })}>{t('m_tap')}</button>}
-            <button className="chip" onClick={() => manual('counter+', { target: { iid: sel } })}>+1/+1</button>
-            <button className="chip" onClick={() => manual('counter-', { target: { iid: sel } })}>−1/−1</button>
-            <button className="chip" onClick={() => { manual('destroy', { target: { iid: sel } }); setSel(null); }}>{t('m_destroy')}</button>
-            <button className="chip" onClick={() => { manual('exile', { target: { iid: sel } }); setSel(null); }}>{t('m_exile')}</button>
-            <button className="chip" onClick={() => { manual('bounce', { target: { iid: sel } }); setSel(null); }}>{t('m_bounce')}</button>
-          </div>
-        </div>
-      )}
+      {zoom && <Zoom iid={zoom.iid} right={zoom.right} pinned={zoom.pinned} />}
 
-      {zoom && s.objects[zoom.iid] && !s.objects[zoom.iid].hidden && <Zoom iid={zoom.iid} right={zoom.right} />}
-      <div className="g-bar">
-        <div className="g-prompt">{prompt}{msg && <span className="err"> · {msg}</span>}</div>
-        <div className="g-buttons">{buttons}</div>
+      <div className="g-dock">
+        <div className="g-bar">
+          <div className="g-prompt">
+            <div>{prompt}{msg && <span className="err"> · {msg}</span>}</div>
+            {hint && <small className="g-hint">{hint}</small>}
+          </div>
+          <div className="g-buttons">{buttons}</div>
+        </div>
+        <div className="g-hand mine">{P.hand.map((i) => <Obj key={i} iid={i} />)}</div>
       </div>
-      <div className="g-hand mine">{P.hand.map((i) => <Obj key={i} iid={i} />)}</div>
     </div>
   );
 }

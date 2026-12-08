@@ -1,7 +1,7 @@
 // Service worker: guscio dell'app sempre disponibile offline + cache delle immagini già viste.
 // Il database delle carte vive in IndexedDB (vedi src/lib/db.js), non qui.
-const SHELL = 'pw-shell-v5';
-const IMAGES = 'pw-img-v1';
+const SHELL = 'pw-shell-v6';
+const IMAGES = 'pw-img-v2';
 const MAX_IMAGES = 1500;
 
 // Una risposta reindirizzata non può servire una navigazione: la ricostruiamo pulita.
@@ -35,15 +35,25 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET') return;
 
-  // immagini delle carte: prima la cache, poi la rete
+  // immagini delle carte: prima la cache, poi la rete.
+  // Un errore della cache (es. spazio pieno su iPhone) non deve mai impedire di vedere l'immagine.
   if (url.hostname === 'cards.scryfall.io') {
-    e.respondWith(caches.open(IMAGES).then(async (c) => {
-      const hit = await c.match(e.request, { ignoreVary: true });
-      if (hit) return hit;
-      const res = await fetch(e.request);
-      if (res.ok || res.type === 'opaque') { await c.put(e.request, res.clone()); trim(c); }
-      return res;
-    }));
+    e.respondWith((async () => {
+      try {
+        const c = await caches.open(IMAGES);
+        const hit = await c.match(e.request.url, { ignoreVary: true });
+        if (hit) return hit;
+        // richiesta CORS: risposta leggibile e di dimensione reale (le risposte "opache" su Safari pesano ~7 MB l'una nella quota)
+        const res = await fetch(e.request.url, { mode: 'cors', credentials: 'omit' });
+        if (res.ok) {
+          const copy = res.clone();
+          e.waitUntil(c.put(e.request.url, copy).then(() => trim(c)).catch(() => {}));
+        }
+        return res;
+      } catch {
+        return fetch(e.request);
+      }
+    })());
     return;
   }
   if (url.origin !== self.location.origin) return;

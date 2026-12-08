@@ -1,0 +1,75 @@
+// Genera dati campione nella stessa forma dei bulk Scryfall / Commander Spellbook.
+// SOLO PER TEST: non vengono pubblicati, la build reale usa i dati ufficiali.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
+fs.mkdirSync(dir, { recursive: true });
+
+const leg = (fmts) => Object.fromEntries(['standard', 'modern', 'legacy', 'vintage', 'commander', 'pauper'].map((f) => [f, fmts.includes(f) ? 'legal' : 'not_legal']));
+const img = (slug) => ({ small: `https://cards.scryfall.io/small/front/${slug}.jpg`, normal: `https://cards.scryfall.io/normal/front/${slug}.jpg`, art_crop: `https://cards.scryfall.io/art_crop/front/${slug}.jpg` });
+let k = 0;
+const base = (o) => ({
+  object: 'card', id: `print-${++k}`, lang: 'en', layout: 'normal', set: 'tst', set_name: 'Test Set', set_type: 'core',
+  games: ['paper', 'mtgo'], promo: false, highres_image: true, released_at: '2020-01-01', rarity: 'common',
+  prices: { eur: '0.10', usd: '0.12' }, keywords: [], colors: [], color_identity: [], legalities: leg(['modern', 'legacy', 'vintage', 'commander']),
+  image_uris: img(`x${k}`), purchase_uris: { cardmarket: 'https://www.cardmarket.com/x', tcgplayer: 'https://www.tcgplayer.com/x' },
+  scryfall_uri: 'https://scryfall.com/card/tst/1', ...o,
+});
+const tr = (card, lang, printed_name, printed_type_line, printed_text) =>
+  base({ ...card, id: `print-${++k}`, lang, printed_name, printed_type_line, printed_text });
+
+const E = {
+  bolt: base({ oracle_id: 'o-bolt', name: 'Lightning Bolt', mana_cost: '{R}', cmc: 1, type_line: 'Instant', oracle_text: 'Lightning Bolt deals 3 damage to any target.', colors: ['R'], color_identity: ['R'], edhrec_rank: 40, rarity: 'common' }),
+  shivan: base({ oracle_id: 'o-shivan', name: 'Shivan Dragon', mana_cost: '{4}{R}{R}', cmc: 6, type_line: 'Creature — Dragon', oracle_text: 'Flying\n{R}: Shivan Dragon gets +1/+0 until end of turn.', power: '5', toughness: '5', colors: ['R'], color_identity: ['R'], keywords: ['Flying'], edhrec_rank: 9000, rarity: 'rare' }),
+  utvara: base({ oracle_id: 'o-utvara', name: 'Utvara Hellkite', mana_cost: '{6}{R}{R}', cmc: 8, type_line: 'Creature — Dragon', oracle_text: 'Flying\nWhenever a Dragon you control attacks, create a 6/6 red Dragon creature token with flying.', power: '6', toughness: '6', colors: ['R'], color_identity: ['R'], keywords: ['Flying'], edhrec_rank: 1500, rarity: 'mythic' }),
+  lathliss: base({ oracle_id: 'o-lath', name: 'Lathliss, Dragon Queen', mana_cost: '{4}{R}{R}', cmc: 6, type_line: 'Legendary Creature — Dragon', oracle_text: 'Flying\nWhenever another nontoken Dragon you control enters, create a 5/5 red Dragon creature token with flying.\n{1}{R}: Dragons you control get +1/+0 until end of turn.', power: '6', toughness: '6', colors: ['R'], color_identity: ['R'], keywords: ['Flying'], edhrec_rank: 2500, rarity: 'rare' }),
+  bears: base({ oracle_id: 'o-bears', name: 'Grizzly Bears', mana_cost: '{1}{G}', cmc: 2, type_line: 'Creature — Bear', oracle_text: '', power: '2', toughness: '2', colors: ['G'], color_identity: ['G'], edhrec_rank: 20000 }),
+  serra: base({ oracle_id: 'o-serra', name: 'Serra Angel', mana_cost: '{3}{W}{W}', cmc: 5, type_line: 'Creature — Angel', oracle_text: 'Flying, vigilance', power: '4', toughness: '4', colors: ['W'], color_identity: ['W'], keywords: ['Flying', 'Vigilance'], edhrec_rank: 12000, rarity: 'uncommon' }),
+  scales: base({ oracle_id: 'o-scales', name: 'Hardened Scales', mana_cost: '{G}', cmc: 1, type_line: 'Enchantment', oracle_text: 'If one or more +1/+1 counters would be put on a creature you control, that many plus one +1/+1 counters are put on it instead.', colors: ['G'], color_identity: ['G'], edhrec_rank: 800, rarity: 'rare' }),
+  ballista: base({ oracle_id: 'o-ballista', name: 'Walking Ballista', mana_cost: '{X}{X}', cmc: 0, type_line: 'Artifact Creature — Construct', oracle_text: 'Walking Ballista enters with X +1/+1 counters on it.\n{4}: Put a +1/+1 counter on Walking Ballista.\nRemove a +1/+1 counter from Walking Ballista: It deals 1 damage to any target.', power: '0', toughness: '0', edhrec_rank: 300, rarity: 'rare' }),
+  heliod: base({ oracle_id: 'o-heliod', name: 'Heliod, Sun-Crowned', mana_cost: '{2}{W}', cmc: 3, type_line: 'Legendary Enchantment Creature — God', oracle_text: "Indestructible\nAs long as your devotion to white is less than five, Heliod isn't a creature.\nWhenever you gain life, put a +1/+1 counter on target creature or enchantment you control.\n{1}{W}: Another target creature gains lifelink until end of turn.", power: '5', toughness: '5', colors: ['W'], color_identity: ['W'], keywords: ['Indestructible'], edhrec_rank: 1200, rarity: 'mythic' }),
+  counterspell: base({ oracle_id: 'o-cspell', name: 'Counterspell', mana_cost: '{U}{U}', cmc: 2, type_line: 'Instant', oracle_text: 'Counter target spell.', colors: ['U'], color_identity: ['U'], edhrec_rank: 60 }),
+  elves: base({ oracle_id: 'o-elves', name: 'Llanowar Elves', mana_cost: '{G}', cmc: 1, type_line: 'Creature — Elf Druid', oracle_text: '{T}: Add {G}.', power: '1', toughness: '1', colors: ['G'], color_identity: ['G'], edhrec_rank: 150, produced_mana: ['G'] }),
+};
+const extra = [
+  // ristampa promo più recente: non deve sostituire la stampa normale come immagine principale
+  base({ ...E.bolt, id: 'print-bolt-promo', promo: true, released_at: '2023-01-01', prices: { eur: '0.05', usd: null } }),
+  // carta solo digitale: deve essere esclusa
+  base({ oracle_id: 'o-digital', name: 'Arena Only Dragon', mana_cost: '{3}{R}', cmc: 4, type_line: 'Creature — Dragon', oracle_text: 'Flying\nWhen this creature enters, seek a Dragon card.', games: ['arena'], colors: ['R'], color_identity: ['R'], keywords: ['Flying'] }),
+  // pedina: deve essere esclusa
+  base({ oracle_id: 'o-token', name: 'Dragon', layout: 'token', set_type: 'token', type_line: 'Token Creature — Dragon', oracle_text: 'Flying', colors: ['R'] }),
+  // traduzioni (testi indicativi, solo per test)
+  tr(E.bolt, 'it', 'Fulmine', 'Istantaneo', 'Il Fulmine infligge 3 danni a un qualsiasi bersaglio.'),
+  tr(E.counterspell, 'it', 'Contromagia', 'Istantaneo', 'Neutralizza una magia bersaglio.'),
+  tr(E.shivan, 'it', 'Drago di Shiv', 'Creatura — Drago', 'Volare\n{R}: Il Drago di Shiv prende +1/+0 fino alla fine del turno.'),
+  tr(E.utvara, 'it', 'Infernodrago di Utvara', 'Creatura — Drago', 'Volare\nOgni volta che un Drago che controlli attacca, crea una pedina creatura Drago 6/6 rossa con volare.'),
+  tr(E.bears, 'it', 'Orsi Grizzly', 'Creatura — Orso', ''),
+  tr(E.serra, 'it', 'Angelo di Serra', 'Creatura — Angelo', 'Volare, cautela'),
+  tr(E.elves, 'it', 'Elfi di Llanowar', 'Creatura — Elfo Druido', '{T}: Aggiungi {G}.'),
+  tr(E.shivan, 'es', 'Dragón de Shivan', 'Criatura — Dragón', 'Vuela.\n{R}: El Dragón de Shivan obtiene +1/+0 hasta el final del turno.'),
+  tr(E.utvara, 'es', 'Infernodraco de Utvara', 'Criatura — Dragón', 'Vuela.\nSiempre que un Dragón que controlas ataque, crea una ficha de criatura Dragón roja 6/6 con la habilidad de volar.'),
+  tr(E.shivan, 'fr', 'Dragon shivân', 'Créature : dragon', 'Vol\n{R} : Le Dragon shivân gagne +1/+0 jusqu’à la fin du tour.'),
+  tr(E.utvara, 'fr', 'Enfer-drake d’Utvara', 'Créature : dragon', 'Vol\nÀ chaque fois qu’un dragon que vous contrôlez attaque, créez un jeton de créature 6/6 rouge Dragon avec le vol.'),
+  tr(E.shivan, 'ja', 'シヴ山のドラゴン', 'クリーチャー — ドラゴン', '飛行\n{R}：シヴ山のドラゴンはターン終了時まで+1/+0の修整を受ける。'),
+  tr(E.utvara, 'ja', 'ウトヴァラのヘルカイト', 'クリーチャー — ドラゴン', '飛行\nあなたがコントロールするドラゴン1体が攻撃するたび、飛行を持つ赤の6/6のドラゴン・クリーチャー・トークンを1体生成する。'),
+];
+fs.writeFileSync(path.join(dir, 'all_cards.json'), JSON.stringify([...Object.values(E), ...extra]));
+
+const card = (name) => ({ card: { name }, quantity: 1 });
+fs.writeFileSync(path.join(dir, 'variants.json'), JSON.stringify({
+  timestamp: '2026-12-01', version: 'test',
+  variants: [{
+    id: '1-2', status: 'OK', uses: [card('Heliod, Sun-Crowned'), card('Walking Ballista')], requires: [],
+    produces: [{ feature: { name: 'Infinite lifegain' } }, { feature: { name: 'Infinite damage' } }, { feature: { name: 'Infinite +1/+1 counters' } }],
+    easyPrerequisites: 'All permanents on the battlefield.', notablePrerequisites: 'Walking Ballista has at least one +1/+1 counter on it.',
+    description: 'Activate Heliod to give Walking Ballista lifelink.\nRemove a counter from Walking Ballista to deal 1 damage, gaining 1 life.\nHeliod triggers, putting a +1/+1 counter on Walking Ballista.\nRepeat.',
+    manaNeeded: '{1}{W}', identity: 'W', popularity: 9000, bracketTag: 'C',
+    legalities: { commander: true, legacy: true, vintage: true, modern: true },
+  }, {
+    id: '3-4', status: 'OK', uses: [card('Some Card Not In Database'), card('Walking Ballista')], requires: [], produces: [],
+    description: 'Deve essere scartata', identity: 'C', popularity: 1, legalities: {},
+  }],
+  aliases: [],
+}));
+console.log('Fixture scritte in', dir);

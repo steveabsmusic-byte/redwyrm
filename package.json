@@ -1,0 +1,23 @@
+{
+  "name": "planeswalk",
+  "version": "0.1.0",
+  "description": "Planeswalk: database Magic offline, ricerca multilingue, assistente combo e sinergie. Gratis.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "data": "node scripts/build-data.mjs",
+    "test": "node test/make-fixtures.mjs && node scripts/build-data.mjs --cards test/fixtures/all_cards.json --combos test/fixtures/variants.json && node test/search.test.mjs && node test/assistant.test.mjs"
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.7.0",
+    "stream-json": "^1.9.1",
+    "vite": "^5.4.21"
+  },
+  "type": "module",
+  "private": true
+}

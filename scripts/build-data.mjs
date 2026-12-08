@@ -1,0 +1,320 @@
+#!/usr/bin/env node
+/**
+ * Planeswalk — costruzione del database offline.
+ *
+ * Scarica i bulk ufficiali e produce file compatti in public/data/:
+ *   cards.json        una voce per carta (oracle_id), solo carte esistenti su carta
+ *   names-<lang>.json nomi/tipo/testo stampati nelle altre lingue
+ *   dict.json         dizionario tipi e parole chiave ricavato dalle stampe ufficiali
+ *   combos.json       combo di Commander Spellbook in forma compatta
+ *   manifest.json     versione e dimensioni
+ *
+ * Uso:
+ *   node scripts/build-data.mjs                         (scarica da Scryfall e Commander Spellbook)
+ *   node scripts/build-data.mjs --cards f.json --combos v.json   (file locali, per i test)
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { Readable } from 'node:stream';
+import { fileURLToPath } from 'node:url';
+import StreamJson from 'stream-json';
+import StreamArrayMod from 'stream-json/streamers/StreamArray.js';
+import PickMod from 'stream-json/filters/Pick.js';
+
+const { parser } = StreamJson;
+const { streamArray } = StreamArrayMod;
+const { pick } = PickMod;
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const OUT = path.resolve(__dirname, '..', 'public', 'data');
+const UA = 'Planeswalk/0.1 (free fan app; https://github.com/)';
+const args = Object.fromEntries(
+  process.argv.slice(2).reduce((acc, a, i, arr) => (a.startsWith('--') ? [...acc, [a.slice(2), arr[i + 1]]] : acc), [])
+);
+
+const LANGS = ['it', 'es', 'fr', 'de', 'pt', 'ja'];
+const SKIP_LAYOUTS = new Set([
+  'token', 'double_faced_token', 'emblem', 'art_series', 'planar', 'scheme', 'vanguard', 'augment', 'host',
+]);
+const SKIP_SET_TYPES = new Set(['token', 'memorabilia', 'minigame']);
+const FORMATS = [
+  'standard', 'pioneer', 'modern', 'legacy', 'vintage', 'commander', 'pauper', 'brawl', 'standardbrawl',
+  'historic', 'timeless', 'oathbreaker', 'predh', 'paupercommander', 'premodern', 'penny', 'duel', 'oldschool', 'future', 'gladiator', 'alchemy',
+];
+
+// ---------- input helpers ----------
+async function openJsonStream(source) {
+  if (fs.existsSync(source)) {
+    let s = fs.createReadStream(source);
+    if (source.endsWith('.gz')) s = s.pipe(zlib.createGunzip());
+    return s;
+  }
+  const res = await fetch(source, { headers: { 'User-Agent': UA, Accept: '*/*' } });
+  if (!res.ok) throw new Error(`HTTP ${res.status} su ${source}`);
+  const body = Readable.fromWeb(res.body);
+  // Se il file è .gz e il server non lo ha già decompresso, lo decomprimiamo noi.
+  const first = await new Promise((resolve, reject) => {
+    body.once('readable', () => {
+      const chunk = body.read(2);
+      if (chunk) body.unshift(chunk);
+      resolve(chunk);
+    });
+    body.once('error', reject);
+  });
+  if (first && first[0] === 0x1f && first[1] === 0x8b) return body.pipe(zlib.createGunzip());
+  return body;
+}
+
+async function scryfallBulkUri(type) {
+  const res = await fetch('https://api.scryfall.com/bulk-data', { headers: { 'User-Agent': UA, Accept: 'application/json' } });
+  if (!res.ok) throw new Error(`Scryfall bulk-data HTTP ${res.status}`);
+  const json = await res.json();
+  const item = json.data.find((d) => d.type === type);
+  if (!item) throw new Error(`bulk ${type} non trovato`);
+  return item.download_uri;
+}
+
+// ---------- helpers ----------
+const legalBits = (leg = {}) => FORMATS.filter((f) => leg[f] === 'legal' || leg[f] === 'restricted');
+const faceText = (c) =>
+  c.card_faces && !c.oracle_text ? c.card_faces.map((f) => f.oracle_text || '').join('\n//\n') : c.oracle_text || '';
+const facePrinted = (c, key) =>
+  c.card_faces && !c[key] ? c.card_faces.map((f) => f[key] || '').join(key === 'printed_text' ? '\n//\n' : ' // ') : c[key] || '';
+const imageOf = (c) => c.image_uris || c.card_faces?.[0]?.image_uris || null;
+const oracleIdOf = (c) => c.oracle_id || c.card_faces?.[0]?.oracle_id;
+const num = (v) => (v == null || v === '' ? null : Number(v));
+const splitType = (tl) => {
+  const parts = tl.split(/\s+[—–-]\s+|\s*[:：]\s+/);
+  return { left: (parts[0] || '').trim(), right: (parts[1] || '').trim() };
+};
+const stripReminder = (s) => s.replace(/[（(][^)）]*[)）]/g, '').trim();
+
+function better(a, b) {
+  // Preferisce la stampa più adatta a rappresentare la carta: cartacea, non promo, immagine buona, più recente.
+  const score = (c) =>
+    (c.games?.includes('paper') ? 8 : 0) + (!c.promo ? 4 : 0) + (c.highres_image ? 2 : 0) + (!c.variation ? 1 : 0);
+  const sa = score(a), sb = score(b);
+  if (sa !== sb) return sa > sb;
+  return (a.released_at || '') > (b.released_at || '');
+}
+
+// ---------- 1. carte ----------
+async function buildCards() {
+  const source = args.cards || (await scryfallBulkUri('all_cards'));
+  console.log('Carte da:', source);
+  const stream = (await openJsonStream(source)).pipe(parser()).pipe(streamArray());
+
+  const best = new Map(); // oracle_id -> card (en)
+  const paper = new Set(); // oracle_id esistenti su carta
+  const minPrice = new Map(); // oracle_id -> {eur, usd}
+  const printed = Object.fromEntries(LANGS.map((l) => [l, new Map()])); // lang -> oracle_id -> [name,type,text]
+  const typeVotes = Object.fromEntries(LANGS.map((l) => [l, new Map()])); // lang -> local -> Map(en->n)
+  const kwVotes = Object.fromEntries(LANGS.map((l) => [l, new Map()]));
+  let n = 0;
+
+  const vote = (store, local, en) => {
+    local = local.toLowerCase().trim();
+    if (!local || local.length > 40) return;
+    let m = store.get(local);
+    if (!m) store.set(local, (m = new Map()));
+    m.set(en, (m.get(en) || 0) + 1);
+  };
+
+  for await (const { value: c } of stream) {
+    n++;
+    if (n % 100000 === 0) console.log(`  ${n} stampe lette`);
+    const oid = oracleIdOf(c);
+    if (!oid || SKIP_LAYOUTS.has(c.layout) || SKIP_SET_TYPES.has(c.set_type)) continue;
+    if (c.type_line && /^(Token|Card|Emblem)\b/.test(c.type_line)) continue;
+    const isPaper = c.games?.includes('paper');
+    if (isPaper) {
+      paper.add(oid);
+      const p = minPrice.get(oid) || { eur: null, usd: null };
+      const eur = num(c.prices?.eur), usd = num(c.prices?.usd);
+      if (eur != null && (p.eur == null || eur < p.eur)) p.eur = eur;
+      if (usd != null && (p.usd == null || usd < p.usd)) p.usd = usd;
+      minPrice.set(oid, p);
+    }
+
+    if (c.lang === 'en') {
+      const prev = best.get(oid);
+      if (!prev || better(c, prev)) best.set(oid, c);
+      continue;
+    }
+    if (!LANGS.includes(c.lang) || !isPaper) continue;
+
+    const pName = facePrinted(c, 'printed_name');
+    const pType = facePrinted(c, 'printed_type_line');
+    const pText = facePrinted(c, 'printed_text');
+    if (pName) {
+      const cur = printed[c.lang].get(oid);
+      // tiene la stampa più recente (traduzione più aggiornata)
+      if (!cur || (c.released_at || '') > cur[3]) printed[c.lang].set(oid, [pName, pType, pText, c.released_at || '']);
+    }
+
+    // Dizionario tipi: solo stampe a faccia singola, per un allineamento certo.
+    if (!c.card_faces && c.type_line && c.printed_type_line) {
+      const en = splitType(c.type_line), loc = splitType(c.printed_type_line);
+      if (en.left && !en.left.includes(' ') && loc.left) vote(typeVotes[c.lang], loc.left, en.left);
+      const enSub = en.right.split(' ').filter(Boolean);
+      if (enSub.length === 1 && loc.right && !loc.right.includes(' ')) vote(typeVotes[c.lang], loc.right, enSub[0]);
+    }
+    // Dizionario parole chiave: prima riga del testo = una sola parola chiave.
+    if (!c.card_faces && c.oracle_text && c.printed_text && c.keywords?.length) {
+      const enFirst = c.oracle_text.split('\n')[0].replace(/\s*\(.*\)$/, '').trim();
+      const kw = c.keywords.find((k) => k.toLowerCase() === enFirst.toLowerCase());
+      if (kw) {
+        const locFirst = stripReminder(c.printed_text.split('\n')[0]).replace(/[.。]$/, '');
+        if (locFirst && !/[,，、]/.test(locFirst)) vote(kwVotes[c.lang], locFirst, kw);
+      }
+    }
+  }
+  console.log(`Stampe lette: ${n}. Carte uniche (en): ${best.size}. Esistenti su carta: ${paper.size}`);
+
+  const cards = [];
+  for (const [oid, c] of best) {
+    if (!paper.has(oid)) continue; // solo carte che esistono fisicamente
+    const img = imageOf(c);
+    const faces = c.card_faces?.map((f) => ({
+      n: f.name, mc: f.mana_cost || '', tl: f.type_line || '', ot: f.oracle_text || '',
+      p: f.power ?? null, t: f.toughness ?? null, l: f.loyalty ?? null,
+      img: f.image_uris?.normal || null,
+    }));
+    const price = minPrice.get(oid) || {};
+    cards.push({
+      id: oid,
+      n: c.name,
+      mc: c.mana_cost ?? faces?.map((f) => f.mc).filter(Boolean).join(' // ') ?? '',
+      mv: c.cmc ?? 0,
+      tl: c.type_line || faces?.map((f) => f.tl).join(' // ') || '',
+      ot: faceText(c),
+      c: c.colors ?? c.card_faces?.[0]?.colors ?? [],
+      ci: c.color_identity || [],
+      kw: c.keywords || [],
+      p: c.power ?? faces?.[0]?.p ?? null,
+      t: c.toughness ?? faces?.[0]?.t ?? null,
+      l: c.loyalty ?? faces?.[0]?.l ?? null,
+      r: c.rarity,
+      s: c.set,
+      sn: c.set_name,
+      rel: c.released_at,
+      lay: c.layout,
+      leg: legalBits(c.legalities),
+      gc: c.game_changer || false,
+      er: c.edhrec_rank ?? null,
+      fun: c.set_type === 'funny' || undefined,
+      img: img ? { s: img.small, n: img.normal, a: img.art_crop } : null,
+      faces: faces && faces.length > 1 ? faces : undefined,
+      eur: price.eur ?? null,
+      usd: price.usd ?? null,
+      buy: {
+        cm: c.purchase_uris?.cardmarket || null,
+        tcg: c.purchase_uris?.tcgplayer || null,
+      },
+      sf: c.scryfall_uri,
+      pm: c.produced_mana,
+    });
+  }
+  cards.sort((a, b) => a.n.localeCompare(b.n));
+
+  const pickMajority = (store, min = 2) => {
+    const out = {};
+    for (const [local, m] of store) {
+      const sorted = [...m.entries()].sort((a, b) => b[1] - a[1]);
+      const [en, count] = sorted[0];
+      const total = sorted.reduce((s, [, k]) => s + k, 0);
+      if (count >= min && count / total >= 0.8) out[local] = en;
+    }
+    return out;
+  };
+  const dict = { types: {}, keywords: {} };
+  for (const l of LANGS) {
+    dict.types[l] = pickMajority(typeVotes[l]);
+    dict.keywords[l] = pickMajority(kwVotes[l]);
+  }
+  const names = {};
+  const valid = new Set(cards.map((c) => c.id));
+  for (const l of LANGS) {
+    names[l] = [];
+    for (const [oid, [nm, tl, tx]] of printed[l]) if (valid.has(oid)) names[l].push([oid, nm, tl, tx]);
+  }
+  return { cards, dict, names };
+}
+
+// ---------- 2. combo ----------
+async function buildCombos(cardByName) {
+  const source = args.combos || 'https://backend.commanderspellbook.com/variants.json.gz';
+  console.log('Combo da:', source);
+  let stream;
+  try {
+    stream = (await openJsonStream(source)).pipe(parser()).pipe(pick({ filter: 'variants' })).pipe(streamArray());
+  } catch (e) {
+    console.warn('Combo non disponibili:', e.message);
+    return [];
+  }
+  const combos = [];
+  for await (const { value: v } of stream) {
+    if (v.status && !['OK', 'E'].includes(v.status)) continue;
+    const ids = [];
+    let missing = false;
+    for (const u of v.uses || []) {
+      const card = cardByName.get(u.card?.name);
+      if (!card) { missing = true; break; }
+      ids.push(card.id);
+    }
+    if (missing || ids.length === 0) continue;
+    const leg = v.legalities || {};
+    combos.push({
+      id: v.id,
+      c: ids,
+      req: (v.requires || []).map((r) => r.template?.name).filter(Boolean),
+      prod: (v.produces || []).map((p) => p.feature?.name).filter(Boolean),
+      pre: [v.easyPrerequisites, v.notablePrerequisites].filter(Boolean).join('\n'),
+      d: v.description || '',
+      mana: v.manaNeeded || '',
+      ci: v.identity || '',
+      pop: v.popularity ?? 0,
+      br: v.bracketTag || '',
+      leg: Object.keys(leg).filter((k) => leg[k]),
+    });
+  }
+  combos.sort((a, b) => (b.pop || 0) - (a.pop || 0));
+  console.log(`Combo: ${combos.length}`);
+  return combos;
+}
+
+// ---------- main ----------
+const t0 = Date.now();
+fs.mkdirSync(OUT, { recursive: true });
+const { cards, dict, names } = await buildCards();
+const byName = new Map();
+for (const c of cards) {
+  byName.set(c.n, c);
+  if (c.faces) for (const f of c.faces) if (!byName.has(f.n)) byName.set(f.n, c);
+}
+const combos = await buildCombos(byName);
+
+const files = {};
+const write = (name, data) => {
+  const body = JSON.stringify(data);
+  fs.writeFileSync(path.join(OUT, name), body);
+  files[name] = body.length;
+};
+write('cards.json', cards);
+write('dict.json', dict);
+for (const l of LANGS) write(`names-${l}.json`, names[l]);
+// indice leggero: oracle_id -> nomi in tutte le lingue (per cercare in qualsiasi lingua)
+const lnames = {};
+LANGS.forEach((l, i) => {
+  for (const [oid, nm] of names[l]) (lnames[oid] ||= Array(LANGS.length).fill(''))[i] = nm;
+});
+write('lnames.json', lnames);
+write('combos.json', combos);
+const version = new Date().toISOString();
+fs.writeFileSync(
+  path.join(OUT, 'manifest.json'),
+  JSON.stringify({ version, cards: cards.length, combos: combos.length, langs: LANGS, files }, null, 1)
+);
+console.log(`Fatto in ${((Date.now() - t0) / 1000).toFixed(1)}s →`, OUT);
+console.log(Object.entries(files).map(([k, v]) => `  ${k}: ${(v / 1e6).toFixed(2)} MB`).join('\n'));

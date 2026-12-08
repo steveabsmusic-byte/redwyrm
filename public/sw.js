@@ -1,6 +1,6 @@
 // Service worker: guscio dell'app sempre disponibile offline + cache delle immagini già viste.
 // Il database delle carte vive in IndexedDB (vedi src/lib/db.js), non qui.
-const SHELL = 'pw-shell-v6';
+const SHELL = 'pw-shell-v7';
 const IMAGES = 'pw-img-v2';
 const MAX_IMAGES = 1500;
 
@@ -43,12 +43,15 @@ self.addEventListener('fetch', (e) => {
         const c = await caches.open(IMAGES);
         const hit = await c.match(e.request.url, { ignoreVary: true });
         if (hit) return hit;
-        // richiesta CORS: risposta leggibile e di dimensione reale (le risposte "opache" su Safari pesano ~7 MB l'una nella quota)
-        const res = await fetch(e.request.url, { mode: 'cors', credentials: 'omit' });
-        if (res.ok) {
-          const copy = res.clone();
-          e.waitUntil(c.put(e.request.url, copy).then(() => trim(c)).catch(() => {}));
-        }
+        // richiesta CORS: risposta leggibile e di dimensione reale (le risposte "opache" su Safari pesano ~7 MB l'una nella quota).
+        // Se non arriva entro 5 secondi o fallisce, si lascia caricare l'immagine al browser come farebbe senza service worker.
+        const res = await Promise.race([
+          fetch(e.request.url, { mode: 'cors', credentials: 'omit' }),
+          new Promise((_, no) => setTimeout(() => no(new Error('lento')), 5000)),
+        ]);
+        if (!res.ok) return fetch(e.request);
+        const copy = res.clone();
+        e.waitUntil(c.put(e.request.url, copy).then(() => trim(c)).catch(() => {}));
         return res;
       } catch {
         return fetch(e.request);

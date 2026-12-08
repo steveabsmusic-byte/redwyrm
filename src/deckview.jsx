@@ -90,7 +90,7 @@ export function DeckCards({ engine, deck, ltext, t, onOpen, onQty }) {
   const Img = ({ c, n, cls }) => (
     <div className={`dv-card ${cls || ''}`} onClick={() => onOpen(c)} role="button" tabIndex={0}>
       <span className="dv-noimg">{name(c)}</span>
-      {c.img?.n && <img src={cardImg(c)} alt={name(c)} draggable="false" onError={(e) => { e.currentTarget.style.display = 'none'; }} />}
+      {c.img?.n && <img src={cardImg(c, view === 'grid' ? 's' : 'normal')} alt="" draggable="false" onLoad={(e) => e.currentTarget.classList.add('ok')} onError={(e) => { e.currentTarget.style.display = 'none'; }} />}
       {n > 1 && <span className="dv-badge">×{n}</span>}
       <Qty c={c} n={n} />
     </div>

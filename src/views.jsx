@@ -29,6 +29,7 @@ export function SearchView({ engine, ltext, t, onOpen }) {
 
   return (
     <div className="view">
+      {!q && <><h1 className="view-title">{t('libTitle')}</h1><p className="view-sub">{t('libSub')}</p></>}
       <div className="searchbar">
         <span className="search-ico">⌕</span>
         <input
@@ -116,6 +117,8 @@ export function AssistantView({ assistant, ltext, lang, t, onOpen, seed, clearSe
 
   return (
     <div className="view" ref={top}>
+      <h1 className="view-title">{t('askTitle')}</h1>
+      <p className="view-sub">{t('askSub')}</p>
       <div className="ask">
         {seed && (
           <div className="seed">
@@ -245,7 +248,7 @@ export function InfoView({ t, lang, setLang, status, manifest, onUpdate, usage }
         <h3>{t('credits')}</h3>
         <p>{t('creditsText')}</p>
         <p className="legal">
-          Planeswalk is unofficial Fan Content permitted under the Fan Content Policy. Not approved/endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. ©Wizards of the Coast LLC.
+          Redwyrm is unofficial Fan Content permitted under the Fan Content Policy. Not approved/endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. ©Wizards of the Coast LLC.
         </p>
         <p>
           <a href="https://scryfall.com" target="_blank" rel="noopener noreferrer">Scryfall ↗</a> · <a href="https://commanderspellbook.com" target="_blank" rel="noopener noreferrer">Commander Spellbook ↗</a> · <a href="https://company.wizards.com/en/legal/fancontentpolicy" target="_blank" rel="noopener noreferrer">Fan Content Policy ↗</a>

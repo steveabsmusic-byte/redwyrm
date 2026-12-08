@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Planeswalk — costruzione del database offline.
+ * Redwyrm — costruzione del database offline.
  *
  * Scarica i bulk ufficiali e produce file compatti in public/data/:
  *   cards.json        una voce per carta (oracle_id), solo carte esistenti su carta
@@ -28,7 +28,7 @@ const { pick } = PickMod;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const OUT = path.resolve(__dirname, '..', 'public', 'data');
-const UA = 'Planeswalk/0.1 (free fan app; https://github.com/)';
+const UA = 'Redwyrm/0.1 (free fan app; https://github.com/)';
 const args = Object.fromEntries(
   process.argv.slice(2).reduce((acc, a, i, arr) => (a.startsWith('--') ? [...acc, [a.slice(2), arr[i + 1]]] : acc), [])
 );

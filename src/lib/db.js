@@ -1,5 +1,5 @@
 // Archivio locale (IndexedDB): il database delle carte vive sul dispositivo e funziona offline.
-const DB = 'planeswalk';
+const DB = 'redwyrm';
 const STORE = 'files';
 const BASE = `${import.meta.env.BASE_URL}data/`;
 

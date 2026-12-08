@@ -4,7 +4,8 @@ export const UI_LANGS = [
 
 const S = {
   it: {
-    search: 'Cerca', assistant: 'Assistente', info: 'Info',
+    search: 'Cerca', assistant: 'Il Saggio',
+    tagline: 'Locanda dei maghi', askTitle: 'Chiedi al Saggio della locanda', askSub: 'Racconta il mazzo dei tuoi sogni: il Saggio sfoglia ogni carta stampata e ti indica sinergie e combo.', libTitle: 'La biblioteca della locanda', libSub: 'Ogni carta mai stampata, in ogni lingua.', info: 'Info',
     searchPh: 'Nome in qualsiasi lingua, tipo, parole chiave… (es. draghi, artefatto +1 +1)',
     understood: 'Ho capito', results: 'risultati', noResults: 'Nessuna carta trovata. Prova con meno parole o un sinonimo.',
     sort: 'Ordina', relevance: 'Pertinenza', popular: 'Più giocate', name: 'Nome', mv: 'Valore di mana', newest: 'Più recenti', oldest: 'Più vecchie', priceDesc: 'Prezzo ↓', priceAsc: 'Prezzo ↑', rarity: 'Rarità',
@@ -24,7 +25,8 @@ const S = {
     freeForever: 'Gratis, per la bellezza del gioco.', storage: 'Spazio usato',
   },
   en: {
-    search: 'Search', assistant: 'Assistant', info: 'Info',
+    search: 'Search', assistant: 'Sage',
+    tagline: 'Tavern of mages', askTitle: 'Ask the Tavern Sage', askSub: 'Describe the deck of your dreams: the Sage reads every printed card and points out synergies and combos.', libTitle: 'The tavern library', libSub: 'Every card ever printed, in every language.', info: 'Info',
     searchPh: 'Name in any language, type, keywords… (e.g. dragons, artifact +1 +1)',
     understood: 'I understood', results: 'results', noResults: 'No cards found. Try fewer words or a synonym.',
     sort: 'Sort', relevance: 'Relevance', popular: 'Most played', name: 'Name', mv: 'Mana value', newest: 'Newest', oldest: 'Oldest', priceDesc: 'Price ↓', priceAsc: 'Price ↑', rarity: 'Rarity',
@@ -44,7 +46,8 @@ const S = {
     freeForever: 'Free, for the love of the game.', storage: 'Storage used',
   },
   es: {
-    search: 'Buscar', assistant: 'Asistente', info: 'Info',
+    search: 'Buscar', assistant: 'Sabio',
+    tagline: 'Taberna de magos', askTitle: 'Pregunta al Sabio de la taberna', askSub: 'Describe el mazo de tus sueños: el Sabio revisa cada carta impresa y te muestra sinergias y combos.', libTitle: 'La biblioteca de la taberna', libSub: 'Todas las cartas impresas, en todos los idiomas.', info: 'Info',
     searchPh: 'Nombre en cualquier idioma, tipo, palabras clave… (p. ej. dragones, artefacto +1 +1)',
     understood: 'He entendido', results: 'resultados', noResults: 'No se encontraron cartas.',
     sort: 'Ordenar', relevance: 'Relevancia', popular: 'Más jugadas', name: 'Nombre', mv: 'Valor de maná', newest: 'Más recientes', oldest: 'Más antiguas', priceDesc: 'Precio ↓', priceAsc: 'Precio ↑', rarity: 'Rareza',
@@ -61,7 +64,8 @@ const S = {
     language: 'Idioma', credits: 'Fuentes', creditsText: 'Datos e imágenes de Scryfall. Combos de Commander Spellbook. Gratis, sin anuncios ni suscripciones.', freeForever: 'Gratis, por amor al juego.', storage: 'Espacio usado',
   },
   fr: {
-    search: 'Recherche', assistant: 'Assistant', info: 'Infos',
+    search: 'Recherche', assistant: 'Sage',
+    tagline: 'Taverne des mages', askTitle: 'Demandez au Sage de la taverne', askSub: 'Décrivez le deck de vos rêves : le Sage parcourt chaque carte imprimée et révèle synergies et combos.', libTitle: 'La bibliothèque de la taverne', libSub: 'Toutes les cartes imprimées, dans toutes les langues.', info: 'Infos',
     searchPh: 'Nom dans toute langue, type, mots-clés… (ex. dragons, artefact +1 +1)',
     understood: 'J’ai compris', results: 'résultats', noResults: 'Aucune carte trouvée.',
     sort: 'Trier', relevance: 'Pertinence', popular: 'Plus jouées', name: 'Nom', mv: 'Valeur de mana', newest: 'Plus récentes', oldest: 'Plus anciennes', priceDesc: 'Prix ↓', priceAsc: 'Prix ↑', rarity: 'Rareté',
@@ -78,7 +82,8 @@ const S = {
     language: 'Langue', credits: 'Sources', creditsText: 'Données et images : Scryfall. Combos : Commander Spellbook. Gratuit, sans pub ni abonnement.', freeForever: 'Gratuit, pour l’amour du jeu.', storage: 'Espace utilisé',
   },
   de: {
-    search: 'Suche', assistant: 'Assistent', info: 'Info',
+    search: 'Suche', assistant: 'Weiser',
+    tagline: 'Taverne der Magier', askTitle: 'Frag den Weisen der Taverne', askSub: 'Beschreibe dein Traumdeck: Der Weise liest jede gedruckte Karte und zeigt dir Synergien und Kombos.', libTitle: 'Die Bibliothek der Taverne', libSub: 'Jede je gedruckte Karte, in jeder Sprache.', info: 'Info',
     searchPh: 'Name in jeder Sprache, Typ, Schlüsselwörter… (z. B. Drachen, Artefakt +1 +1)',
     understood: 'Verstanden', results: 'Ergebnisse', noResults: 'Keine Karten gefunden.',
     sort: 'Sortieren', relevance: 'Relevanz', popular: 'Meistgespielt', name: 'Name', mv: 'Manabetrag', newest: 'Neueste', oldest: 'Älteste', priceDesc: 'Preis ↓', priceAsc: 'Preis ↑', rarity: 'Seltenheit',
@@ -95,7 +100,8 @@ const S = {
     language: 'Sprache', credits: 'Quellen', creditsText: 'Kartendaten und Bilder: Scryfall. Kombos: Commander Spellbook. Kostenlos, ohne Werbung und Abo.', freeForever: 'Kostenlos, aus Liebe zum Spiel.', storage: 'Belegter Speicher',
   },
   pt: {
-    search: 'Buscar', assistant: 'Assistente', info: 'Info',
+    search: 'Buscar', assistant: 'Sábio',
+    tagline: 'Taverna dos magos', askTitle: 'Pergunte ao Sábio da taverna', askSub: 'Descreva o deck dos seus sonhos: o Sábio lê cada card impresso e mostra sinergias e combos.', libTitle: 'A biblioteca da taverna', libSub: 'Todos os cards impressos, em todos os idiomas.', info: 'Info',
     searchPh: 'Nome em qualquer idioma, tipo, palavras-chave… (ex. dragões, artefato +1 +1)',
     understood: 'Entendi', results: 'resultados', noResults: 'Nenhum card encontrado.',
     sort: 'Ordenar', relevance: 'Relevância', popular: 'Mais jogados', name: 'Nome', mv: 'Valor de mana', newest: 'Mais recentes', oldest: 'Mais antigos', priceDesc: 'Preço ↓', priceAsc: 'Preço ↑', rarity: 'Raridade',
@@ -112,7 +118,8 @@ const S = {
     language: 'Idioma', credits: 'Fontes', creditsText: 'Dados e imagens: Scryfall. Combos: Commander Spellbook. Grátis, sem anúncios nem assinaturas.', freeForever: 'Grátis, pelo amor ao jogo.', storage: 'Espaço usado',
   },
   ja: {
-    search: '検索', assistant: 'アシスタント', info: '情報',
+    search: '検索', assistant: '賢者',
+    tagline: '魔法使いの酒場', askTitle: '酒場の賢者に聞く', askSub: '理想のデッキを教えてください。賢者がすべての印刷カードを読み、シナジーとコンボを示します。', libTitle: '酒場の書庫', libSub: 'これまでに印刷された全カードを、すべての言語で。', info: '情報',
     searchPh: 'カード名（各言語）、タイプ、キーワード…（例：ドラゴン）',
     understood: '解釈', results: '件', noResults: 'カードが見つかりません。',
     sort: '並び替え', relevance: '関連度', popular: '人気順', name: '名前', mv: 'マナ総量', newest: '新しい順', oldest: '古い順', priceDesc: '価格 ↓', priceAsc: '価格 ↑', rarity: 'レアリティ',

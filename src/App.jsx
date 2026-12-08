@@ -6,10 +6,14 @@ import { makeT, detectLang } from './i18n.js';
 import { CardSheet } from './components.jsx';
 import { SearchView, AssistantView, InfoView } from './views.jsx';
 
+const svg = (d) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{d}</svg>;
 const TABS = [
-  ['search', '⌕'],
-  ['assistant', '✦'],
-  ['info', 'ⓘ'],
+  // lente da alchimista
+  ['search', svg(<><circle cx="10" cy="10" r="6" /><path d="M14.5 14.5 20 20" /><path d="M10 7v6M7 10h6" opacity=".6" /></>)],
+  // sfera di cristallo
+  ['assistant', svg(<><circle cx="12" cy="10" r="6.5" /><path d="M9 8.5a3 3 0 0 1 3-2" /><path d="M6 20h12M8 20l1.2-3.6M16 20l-1.2-3.6" /></>)],
+  // pergamena
+  ['info', svg(<><path d="M7 4h10a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H8" /><path d="M7 4a2 2 0 0 0-2 2v1h4V6a2 2 0 0 0-2-2Z" /><path d="M8 20a2 2 0 0 1-2-2V7" /><path d="M11 9h5M11 12h5M11 15h3" /></>)],
 ];
 
 export default function App() {
@@ -66,15 +70,20 @@ export default function App() {
 
   return (
     <div className="app">
-      <header className="top">
-        <div className="brand"><span className="dots"><i className="m-w" /><i className="m-u" /><i className="m-b" /><i className="m-r" /><i className="m-g" /></span>PLANESWALK</div>
+      <div className="candle-light" aria-hidden="true" />
+      <div className="embers" aria-hidden="true">{Array.from({ length: 13 }, (_, i) => <i key={i} style={{ '--i': i }} />)}</div>
+      <header className="top scales">
+        <div className="brand">
+          <img src={`${import.meta.env.BASE_URL}icon.svg`} alt="" />
+          <div>REDWYRM<small>{t('tagline')}</small></div>
+        </div>
         {status.busy && <div className="sync" title={t('downloading')}>{Math.round(status.progress * 100)}%</div>}
       </header>
 
       <main>
         {!engine ? (
           <div className="boot">
-            <div className="spark">✦</div>
+            <div className="spark"><img src={`${import.meta.env.BASE_URL}icon.svg`} alt="" /></div>
             <p>{status.first ? t('firstRun') : t('noData')}</p>
             {status.busy && <div className="bar"><div style={{ width: `${status.progress * 100}%` }} /></div>}
             {status.error && <p className="err">{status.error}</p>}
@@ -88,7 +97,7 @@ export default function App() {
         {tab === 'info' && <InfoView t={t} lang={lang} setLang={setLang} status={status} manifest={data?.manifest} onUpdate={() => sync(lang)} usage={usage} />}
       </main>
 
-      <nav className="tabs">
+      <nav className="tabs scales">
         {TABS.map(([id, ico]) => (
           <button key={id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>
             <span className="ico">{ico}</span>

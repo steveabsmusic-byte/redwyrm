@@ -210,3 +210,178 @@ section h3, .group h3 { margin: 10px 0 8px; font-size: 13px; letter-spacing: .12
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 .tile-ot { font-size: 13px !important; line-height: 1.35; color: #c9c5d6 !important; }
 .tile-text strong { font-size: 15px; }
+
+/* =====================================================================
+   TEMA "LOCANDA DEL DRAGO": legno, lume di candela, squame, ottone, braci.
+   Tutto in CSS: niente immagini da scaricare, funziona anche offline.
+   ===================================================================== */
+:root {
+  --bg: #140c08;
+  --bg2: #1c120c;
+  --panel: #241710;
+  --line: #4a3020;
+  --text: #f3e6cf;
+  --muted: #bfa78a;
+  --amber: #f2b648;
+  --amber-d: #8a5a1c;
+  --ember: #e2552b;
+  --blood: #8e1f14;
+  --brass: #c9a45c;
+  --violet: #b98cff;
+  --title: 'Cinzel', 'Cinzel Decorative', Georgia, 'Times New Roman', serif;
+}
+
+/* legno della locanda + luce delle candele */
+body {
+  background:
+    radial-gradient(520px 380px at 12% 8%, rgba(255, 170, 70, .20), transparent 70%),
+    radial-gradient(560px 420px at 92% 18%, rgba(255, 120, 50, .14), transparent 70%),
+    radial-gradient(1200px 900px at 50% 120%, rgba(0, 0, 0, .7), transparent 60%),
+    repeating-linear-gradient(90deg, rgba(0, 0, 0, .35) 0 2px, transparent 2px 118px),
+    repeating-linear-gradient(90deg, transparent 0 37px, rgba(255, 210, 150, .025) 37px 39px, transparent 39px 83px),
+    repeating-linear-gradient(180deg, rgba(255, 220, 170, .018) 0 1px, transparent 1px 7px),
+    linear-gradient(180deg, #2a1a10, #170d08 60%, #100804);
+  background-attachment: fixed;
+}
+@media (max-width: 1023px) { body { background-attachment: scroll; } }
+.candle-light {
+  position: fixed; inset: 0; pointer-events: none; z-index: 0;
+  background: radial-gradient(600px 400px at 15% 6%, rgba(255, 180, 80, .10), transparent 70%);
+  animation: flicker 4.5s infinite ease-in-out;
+}
+@keyframes flicker { 0%, 100% { opacity: .85; } 22% { opacity: 1; } 40% { opacity: .7; } 61% { opacity: .95; } 80% { opacity: .78; } }
+.app { position: relative; z-index: 1; }
+
+/* braci che salgono */
+.embers { position: fixed; inset: 0; pointer-events: none; z-index: 0; overflow: hidden; }
+.embers i {
+  position: absolute; bottom: -10px; left: calc(var(--i) * 7.3% + 2%);
+  width: 4px; height: 4px; border-radius: 50%;
+  background: radial-gradient(circle, #ffe2a0, #ff8a2a 55%, transparent 70%);
+  box-shadow: 0 0 8px 2px rgba(255, 140, 40, .6);
+  animation: rise calc(9s + var(--i) * .7s) linear infinite;
+  animation-delay: calc(var(--i) * -1.3s);
+  opacity: 0;
+}
+.embers i:nth-child(3n) { width: 3px; height: 3px; }
+.embers i:nth-child(4n) { width: 5px; height: 5px; }
+@keyframes rise {
+  0% { transform: translate(0, 0); opacity: 0; }
+  10% { opacity: .9; }
+  50% { transform: translate(24px, -50vh); }
+  85% { opacity: .5; }
+  100% { transform: translate(-18px, -105vh); opacity: 0; }
+}
+
+/* squame di drago (intestazione e barra) */
+.scales {
+  --s1: rgba(0, 0, 0, .45);
+  --s2: rgba(255, 120, 70, .16);
+  background-image:
+    radial-gradient(circle at 50% 100%, transparent 58%, var(--s2) 60%, var(--s1) 66%, transparent 68%),
+    radial-gradient(circle at 50% 100%, transparent 58%, var(--s2) 60%, var(--s1) 66%, transparent 68%),
+    linear-gradient(180deg, #5c160f, #3a0c08 55%, #240705);
+  background-size: 26px 18px, 26px 18px, 100% 100%;
+  background-position: 0 0, 13px 9px, 0 0;
+}
+.top {
+  border-bottom: 2px solid var(--brass);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, .6), inset 0 -1px 0 rgba(255, 220, 150, .25);
+  backdrop-filter: none; -webkit-backdrop-filter: none;
+}
+.brand { font-family: 'Cinzel Decorative', var(--title); font-weight: 700; letter-spacing: .18em; font-size: 19px; color: #ffd98a; text-shadow: 0 0 14px rgba(255, 150, 50, .75), 0 2px 0 #3a0c08; }
+.brand img { width: 34px; height: 34px; border-radius: 9px; box-shadow: 0 0 16px rgba(255, 140, 40, .55); animation: blink 7s infinite; }
+@keyframes blink { 0%, 94%, 100% { transform: scaleY(1); } 96% { transform: scaleY(.15); } }
+.brand small { display: block; font-family: var(--title); font-size: 10px; letter-spacing: .32em; color: var(--brass); text-shadow: none; margin-top: 2px; }
+
+.tabs {
+  border: 2px solid var(--brass);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, .7), inset 0 1px 0 rgba(255, 220, 150, .25), 0 0 0 4px rgba(0, 0, 0, .35);
+  backdrop-filter: none; -webkit-backdrop-filter: none;
+}
+.tabs button { color: #e6c9a6; font-family: var(--title); letter-spacing: .06em; }
+.tabs .ico svg { width: 26px; height: 26px; display: block; }
+.tabs button.on { color: #ffd98a; text-shadow: 0 0 12px rgba(255, 160, 60, .9); }
+.tabs button.on .ico svg { filter: drop-shadow(0 0 6px rgba(255, 160, 60, .9)); }
+.tabs button.on::before { background: #ffd98a; box-shadow: 0 0 14px #ff9a3a; }
+
+/* titoli in stile antico, testi leggibili */
+section h3, .group h3, .panel h3 { font-family: var(--title); font-weight: 700; letter-spacing: .14em; color: #ffcf73; text-shadow: 0 0 10px rgba(255, 150, 50, .35); }
+.group h3::before, .panel h3::before { content: '❖ '; color: var(--ember); }
+.sheet-title h2 { font-family: var(--title); font-weight: 700; letter-spacing: .02em; color: #ffe3b0; }
+.view-title { font-family: 'Cinzel Decorative', var(--title); font-weight: 700; font-size: 22px; color: #ffd98a; margin: 4px 0 0; text-shadow: 0 0 16px rgba(255, 140, 40, .45); }
+.view-sub { color: var(--muted); margin: -6px 0 2px; font-size: 15px; font-style: italic; }
+
+/* cuoio e ottone */
+.panel, .summary, .combo, .ask, .searchbar, select, .ac {
+  background: linear-gradient(160deg, #3a2416, #24160e 70%);
+  border: 1px solid #6b4628;
+  box-shadow: inset 0 0 0 3px rgba(0, 0, 0, .25), inset 0 0 0 4px rgba(201, 164, 92, .18), 0 8px 22px rgba(0, 0, 0, .45);
+}
+.panel, .summary, .ask { position: relative; }
+.panel::after, .summary::after, .ask::after {
+  content: ''; position: absolute; inset: 7px; border: 1px dashed rgba(201, 164, 92, .28); border-radius: 11px; pointer-events: none;
+}
+.searchbar { border-radius: 16px; }
+.searchbar:focus-within { border-color: var(--amber); box-shadow: 0 0 0 4px rgba(242, 182, 72, .15), 0 0 24px rgba(255, 140, 40, .25); }
+.searchbar input::placeholder, .ask textarea::placeholder { color: #a88b6a; }
+.ask textarea { background: rgba(20, 10, 6, .6); border-color: #6b4628; }
+.ask { background: linear-gradient(160deg, rgba(142, 31, 20, .45), rgba(58, 36, 22, .9) 55%); border-color: #8a4a26; }
+
+/* carte appese al muro: cornice di legno */
+.tile {
+  background: linear-gradient(180deg, #3b2617, #26180f);
+  border: 1px solid #6b4628;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, .55), inset 0 1px 0 rgba(255, 220, 160, .08);
+}
+.tile img { border-radius: 4.5% / 3.3%; margin: 6px 6px 0; width: calc(100% - 12px); }
+.tile:hover { border-color: var(--amber); box-shadow: 0 14px 30px rgba(0, 0, 0, .6), 0 0 22px rgba(255, 140, 40, .3); }
+.tile-text { background: linear-gradient(160deg, #f2e3c2, #dcc59a); color: #2a1a0e; margin: 6px 6px 0; border-radius: 10px; }
+.tile-text small { color: #5a4128 !important; }
+.tile-ot { color: #3a2716 !important; }
+.tile-price { color: #ffcf73; }
+
+/* pergamena per il testo delle regole */
+.rules {
+  background:
+    radial-gradient(circle at 20% 15%, rgba(255, 255, 255, .35), transparent 50%),
+    radial-gradient(circle at 85% 90%, rgba(120, 80, 30, .18), transparent 55%),
+    linear-gradient(160deg, #f4e6c6, #e6cf9f);
+  box-shadow: inset 0 0 18px rgba(110, 70, 20, .35), 0 4px 12px rgba(0, 0, 0, .4);
+  border: 1px solid #b38b52;
+}
+
+/* chip e pulsanti magici */
+.chip { background: rgba(36, 22, 14, .85); border-color: #6b4628; color: var(--text); }
+.chip.on { background: linear-gradient(180deg, #ffd98a, var(--amber)); color: #2a1405; border-color: #ffd98a; }
+.btn { background: linear-gradient(180deg, #3e2717, #2a1a10); border-color: #7a522e; color: #f3e6cf; }
+.btn.primary {
+  position: relative; overflow: hidden;
+  background: linear-gradient(180deg, #ffd98a, #f2b648 45%, #c97d22);
+  color: #2a1405; border: 1px solid #ffe2a6;
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, .35), 0 6px 22px rgba(255, 140, 40, .45), inset 0 1px 0 rgba(255, 255, 255, .6);
+  font-family: var(--title); font-weight: 700; letter-spacing: .05em;
+}
+.btn.primary::after {
+  content: ''; position: absolute; top: 0; left: -60%; width: 40%; height: 100%;
+  background: linear-gradient(100deg, transparent, rgba(255, 255, 255, .55), transparent);
+  transform: skewX(-20deg); animation: shimmer 3.2s infinite;
+}
+@keyframes shimmer { 0%, 60% { left: -60%; } 100% { left: 130%; } }
+.badge { background: rgba(20, 10, 6, .7); }
+.badge-theme { color: #ffcf73; background: rgba(242, 182, 72, .14); }
+.badge-tribe, .badge-tribe-payoff { color: #ff9a7a; background: rgba(226, 85, 43, .16); }
+.badge-combo { background: linear-gradient(180deg, #ff8a5a, var(--ember)); color: #1a0604; }
+.k-theme { color: #ffcf73; }
+
+/* scheda: come un libro aperto sul bancone */
+.sheet { background: linear-gradient(180deg, #2c1c12, #1b110b); border-color: var(--brass); box-shadow: 0 -10px 60px rgba(0, 0, 0, .7), inset 0 1px 0 rgba(255, 220, 160, .15); }
+.sheet-wrap { background: rgba(10, 4, 2, .78); }
+.sheet-img img { box-shadow: 0 0 0 6px #3b2617, 0 0 0 8px #7a522e, 0 24px 60px rgba(0, 0, 0, .75), 0 0 40px rgba(255, 140, 40, .25); }
+.en-name, .type-line { color: #d9c2a0; }
+.combo summary { color: var(--text); }
+.combo-cards .miss { color: #ff9a6a; }
+.legal { color: #a88b6a; }
+.free { color: #ffcf73; font-family: var(--title); }
+.boot .spark { color: #ffb14a; }
+.boot .spark img { width: 96px; height: 96px; border-radius: 22px; box-shadow: 0 0 50px rgba(255, 120, 40, .6); }

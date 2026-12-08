@@ -1,4 +1,4 @@
-# Planeswalk
+# Redwyrm — la locanda dei maghi
 
 App gratuita per Magic: The Gathering. Funziona sul telefono come un'app installata e anche senza connessione.
 
@@ -51,7 +51,7 @@ npm run build
 
 ## Note legali
 
-Planeswalk is unofficial Fan Content permitted under the Fan Content Policy. Not approved/endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. ©Wizards of the Coast LLC.
+Redwyrm is unofficial Fan Content permitted under the Fan Content Policy. Not approved/endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. ©Wizards of the Coast LLC.
 
 L'app deve restare gratuita: lo richiedono la Fan Content Policy di Wizards e le regole d'uso di Scryfall, che vietano di mettere i suoi dati a pagamento.
 

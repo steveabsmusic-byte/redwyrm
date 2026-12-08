@@ -28,7 +28,7 @@ const GLOSS_TO_THEME = {
   draw: 'draw', spell: 'spells', discard: 'discard', poison: 'poison', copy: 'copy', mana: 'ramp', destroy: 'removal', enters: 'etb', dies: 'sacrifice',
 };
 const TYPE_TO_THEME = { Artifact: 'artifacts', Enchantment: 'enchantments', Land: 'landfall', Equipment: 'voltron', Aura: 'voltron', Instant: 'spells', Sorcery: 'spells' };
-const NON_TRIBES = new Set(['Creature', 'Instant', 'Sorcery', 'Artifact', 'Enchantment', 'Land', 'Planeswalker', 'Legendary', 'Battle', 'Equipment', 'Aura', 'Basic', 'Snow', 'World', 'Tribal', 'Kindred', 'Token', 'Saga', 'Vehicle', 'Food', 'Clue', 'Treasure', 'Class', 'Case', 'Room', 'Shrine', 'Cartouche', 'Curse', 'Rune', 'Background', 'Role', 'Siege', 'Plains', 'Island', 'Swamp', 'Mountain', 'Forest']);
+const NON_TRIBES = new Set(['Creature', 'Instant', 'Sorcery', 'Artifact', 'Enchantment', 'Land', 'Redwyrmer', 'Legendary', 'Battle', 'Equipment', 'Aura', 'Basic', 'Snow', 'World', 'Tribal', 'Kindred', 'Token', 'Saga', 'Vehicle', 'Food', 'Clue', 'Treasure', 'Class', 'Case', 'Room', 'Shrine', 'Cartouche', 'Curse', 'Rune', 'Background', 'Role', 'Siege', 'Plains', 'Island', 'Swamp', 'Mountain', 'Forest']);
 
 // abilità comuni a migliaia di carte: non indicano una strategia
 const EVERGREEN = new Set(['flying', 'vigilance', 'haste', 'trample', 'deathtouch', 'lifelink', 'indestructible', 'reach', 'menace', 'first strike', 'double strike', 'hexproof', 'defender', 'flash', 'ward', 'equip', 'enchant']);

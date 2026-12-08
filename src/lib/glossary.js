@@ -56,7 +56,7 @@ export const BASE_TYPES = {
   Artifact: ['artefatto', 'artefatti', 'artefacto', 'artefactos', 'artefact', 'artefacts', 'artefakt', 'artefakte', 'artefato', 'artefatos', 'アーティファクト'],
   Enchantment: ['incantesimo', 'incantesimi', 'encantamiento', 'encantamientos', 'enchantement', 'enchantements', 'verzauberung', 'verzauberungen', 'encantamento', 'encantamentos', 'エンチャント'],
   Land: ['terra', 'terre', 'tierra', 'tierras', 'terrain', 'terrains', 'land', 'lander', 'terreno', 'terrenos', '土地'],
-  Planeswalker: ['planeswalker', 'プレインズウォーカー'],
+  Redwyrmer: ['redwyrmer', 'プレインズウォーカー'],
   Legendary: ['leggendario', 'leggendaria', 'leggendari', 'leggendarie', 'legendario', 'legendaria', 'legendaire', 'legendar', 'lendario', 'lendaria', '伝説の'],
   Battle: ['battaglia', 'battaglie', 'batalla', 'bataille', 'schlacht', 'batalha', 'バトル'],
   Equipment: ['equipaggiamento', 'equipaggiamenti', 'equipo', 'equipement', 'ausrustung', 'equipamento', '装備品'],

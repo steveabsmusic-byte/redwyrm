@@ -48,8 +48,17 @@ export function botAction(R, s, pid) {
     const top = s.stack[s.stack.length - 1];
     const topMv = top.kind === 'spell' ? R.card(s, top.iid).mv || 0 : 0;
     for (const a of legal.filter((x) => x.type === 'cast')) {
-      const eff = (R.spellEffects(s, a.iid, 0) || []).find((e) => e.op === 'counter');
-      if (eff && topMv >= 3 && R.validTarget(s, eff.target, { stack: top.sid }, pid, a.iid)) return { type: 'cast', iid: a.iid, targets: [{ stack: top.sid }], mode: R.info(s, a.iid).modes ? 0 : undefined };
+      const info = R.info(s, a.iid);
+      const modes = info.modes ? info.modes.map((_, i) => i) : [undefined];
+      for (const mode of modes) {
+        const effects = R.spellEffects(s, a.iid, mode) || [];
+        if (!effects.some((e) => e.op === 'counter') || topMv < 3) continue;
+        const specs = R.targetSpecs(effects);
+        const fx = targetEffects(effects);
+        const targets = specs.map((sp, i) => (fx[i]?.op === 'counter' ? { stack: top.sid } : pickTarget(R, s, pid, sp, fx[i], a.iid)));
+        if (targets.some((t, i) => t === undefined || !R.validTarget(s, specs[i], t, pid, a.iid))) continue;
+        return { type: 'cast', iid: a.iid, targets, mode };
+      }
     }
     return { type: 'pass' };
   }
@@ -131,8 +140,12 @@ function pickTarget(R, s, pid, spec, effect, source) {
   if (!all.length) return spec.optional ? null : undefined;
   const op = effect?.op;
   const helpful = ['pump', 'grant', 'counters', 'untap', 'draw', 'attach', 'gain', 'toHand', 'reanimate'].includes(op) && !(op === 'pump' && String(effect.p).startsWith('-')) && !(op === 'counters' && effect.minus);
-  const pool = all.filter((t) => (helpful ? mine(s, pid, t) : !mine(s, pid, t)));
-  if (!pool.length) return spec.optional ? null : undefined;
+  let pool = all.filter((t) => (helpful ? mine(s, pid, t) : !mine(s, pid, t)));
+  if (!pool.length) {
+    if (spec.optional) return null;
+    if (effect?.optional || source == null) pool = all; // "puoi ...": il bersaglio va scelto comunque, si rinuncia alla risoluzione
+    else return undefined;
+  }
   if (op === 'damage') {
     const n = typeof effect.n === 'number' ? effect.n : 1;
     const opp = s.players[other(pid)];

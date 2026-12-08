@@ -697,3 +697,8 @@ a.mkt-row:hover { border-color: rgba(240, 178, 74, .55); }
 .print-price { color: var(--muted); }
 .print-star { position: absolute; top: 6px; right: 8px; color: #6bd06b; font-size: 18px; text-shadow: 0 0 6px #000; }
 .print-detail { display: grid; gap: 4px; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(240, 178, 74, .5); background: rgba(240, 178, 74, .07); font-size: 14px; }
+.oauth { display: grid; gap: 8px; }
+.oauth-google { background: #fff; color: #1f1f1f; border-color: #dadce0; }
+.oauth-google b { color: #4285f4; font-family: Arial, sans-serif; font-size: 18px; }
+.oauth-apple { background: #000; color: #fff; border-color: #333; }
+.oauth small { text-align: center; }

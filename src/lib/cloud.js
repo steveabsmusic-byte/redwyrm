@@ -119,7 +119,8 @@ export async function account() {
   if (!session) return null;
   const u = session.user;
   const { data: profile } = await sb().from('profiles').select('id,name,created_at').eq('id', u.id).maybeSingle();
-  return { id: u.id, anonymous: !!u.is_anonymous, username: userOf(u.email), profile };
+  const provider = u.app_metadata?.provider && u.app_metadata.provider !== 'email' ? u.app_metadata.provider : null;
+  return { id: u.id, anonymous: !!u.is_anonymous, username: userOf(u.email), provider, profile };
 }
 async function ensureProfile(id, name) {
   const { error } = await sb().from('profiles').upsert({ id, name });
@@ -167,4 +168,19 @@ export async function deleteAccount() {
   const { error } = await sb().rpc('delete_my_account');
   if (error) throw new Error('cloud');
   await sb().auth.signOut({ scope: 'local' }).catch(() => {});
+}
+
+// ----------------------------------------------------------------- accesso con Google / Apple
+/** Quali accessi esterni sono attivi sul server (i pulsanti compaiono solo se attivi). */
+export async function externalProviders() {
+  try {
+    const r = await fetch(`${SUPABASE_URL}/auth/v1/settings`, { headers: { apikey: SUPABASE_KEY } });
+    const j = await r.json();
+    return { google: !!j.external?.google, apple: !!j.external?.apple };
+  } catch { return { google: false, apple: false }; }
+}
+export async function oauth(provider) {
+  const redirectTo = `${location.origin}${location.pathname}`;
+  const { error } = await sb().auth.signInWithOAuth({ provider, options: { redirectTo } });
+  if (error) throw new Error('cloud');
 }

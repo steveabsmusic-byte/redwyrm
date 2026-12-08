@@ -53,4 +53,15 @@ t('niente tribù o temi generici da Heliod', () => {
   assert.ok(!r.tribes.includes('God'));
   assert.ok(!r.themes.some((x) => x.id === 'kw:Indestructible'));
 });
+t('nome breve ambiguo: sceglie la più giocata e propone le altre', () => {
+  const r = a.advise({ text: 'commander con heliod' });
+  assert.equal(r.commander.n, 'Heliod, Sun-Crowned');
+  assert.ok(r.alternatives[0].others.some((c) => c.n === 'Heliod, God of the Sun'));
+});
+t('nome completo in italiano sceglie quella carta', () => {
+  assert.equal(a.advise({ text: 'commander con Eliod, Dio del Sole' }).commander.n, 'Heliod, God of the Sun');
+});
+t('il nome della carta non crea una tribù', () => {
+  assert.ok(!a.advise({ seeds: ['o-heliod-god'] }).tribes.includes('God'));
+});
 console.log('ok tutti');

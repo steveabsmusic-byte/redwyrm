@@ -30,6 +30,7 @@ const E = {
   scales: base({ oracle_id: 'o-scales', name: 'Hardened Scales', mana_cost: '{G}', cmc: 1, type_line: 'Enchantment', oracle_text: 'If one or more +1/+1 counters would be put on a creature you control, that many plus one +1/+1 counters are put on it instead.', colors: ['G'], color_identity: ['G'], edhrec_rank: 800, rarity: 'rare' }),
   ballista: base({ oracle_id: 'o-ballista', name: 'Walking Ballista', mana_cost: '{X}{X}', cmc: 0, type_line: 'Artifact Creature — Construct', oracle_text: 'Walking Ballista enters with X +1/+1 counters on it.\n{4}: Put a +1/+1 counter on Walking Ballista.\nRemove a +1/+1 counter from Walking Ballista: It deals 1 damage to any target.', power: '0', toughness: '0', edhrec_rank: 300, rarity: 'rare' }),
   heliod: base({ oracle_id: 'o-heliod', name: 'Heliod, Sun-Crowned', mana_cost: '{2}{W}', cmc: 3, type_line: 'Legendary Enchantment Creature — God', oracle_text: "Indestructible\nAs long as your devotion to white is less than five, Heliod isn't a creature.\nWhenever you gain life, put a +1/+1 counter on target creature or enchantment you control.\n{1}{W}: Another target creature gains lifelink until end of turn.", power: '5', toughness: '5', colors: ['W'], color_identity: ['W'], keywords: ['Indestructible'], edhrec_rank: 1200, rarity: 'mythic' }),
+  heliodGod: base({ oracle_id: 'o-heliod-god', name: 'Heliod, God of the Sun', mana_cost: '{3}{W}', cmc: 4, type_line: 'Legendary Enchantment Creature — God', oracle_text: "Indestructible\nAs long as your devotion to white is less than five, Heliod isn't a creature.\nOther creatures you control have vigilance.\n{2}{W}{W}: Create a 2/1 white Cleric enchantment creature token.", power: '5', toughness: '6', colors: ['W'], color_identity: ['W'], keywords: ['Indestructible'], edhrec_rank: 5000, rarity: 'mythic' }),
   counterspell: base({ oracle_id: 'o-cspell', name: 'Counterspell', mana_cost: '{U}{U}', cmc: 2, type_line: 'Instant', oracle_text: 'Counter target spell.', colors: ['U'], color_identity: ['U'], edhrec_rank: 60 }),
   elves: base({ oracle_id: 'o-elves', name: 'Llanowar Elves', mana_cost: '{G}', cmc: 1, type_line: 'Creature — Elf Druid', oracle_text: '{T}: Add {G}.', power: '1', toughness: '1', colors: ['G'], color_identity: ['G'], edhrec_rank: 150, produced_mana: ['G'] }),
 };
@@ -42,6 +43,8 @@ const extra = [
   base({ oracle_id: 'o-token', name: 'Dragon', layout: 'token', set_type: 'token', type_line: 'Token Creature — Dragon', oracle_text: 'Flying', colors: ['R'] }),
   // traduzioni (testi indicativi, solo per test)
   tr(E.bolt, 'it', 'Fulmine', 'Istantaneo', 'Il Fulmine infligge 3 danni a un qualsiasi bersaglio.'),
+  tr(E.heliod, 'it', 'Eliod dalla Corona Solare', 'Creatura Incantesimo Leggendaria — Dio', ''),
+  tr(E.heliodGod, 'it', 'Eliod, Dio del Sole', 'Creatura Incantesimo Leggendaria — Dio', ''),
   tr(E.counterspell, 'it', 'Contromagia', 'Istantaneo', 'Neutralizza una magia bersaglio.'),
   tr(E.shivan, 'it', 'Drago di Shiv', 'Creatura — Drago', 'Volare\n{R}: Il Drago di Shiv prende +1/+0 fino alla fine del turno.'),
   tr(E.utvara, 'it', 'Infernodrago di Utvara', 'Creatura — Drago', 'Volare\nOgni volta che un Drago che controlli attacca, crea una pedina creatura Drago 6/6 rossa con volare.'),

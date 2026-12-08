@@ -141,6 +141,16 @@ export function AssistantView({ assistant, ltext, lang, t, onOpen, seed, clearSe
         <div className="advice">
           <div className="summary">
             {result.commander && <div><span className="lbl">{t('commander')}</span><button className="link" onClick={() => onOpen(result.commander)}>{ltext?.[result.commander.id]?.[0] || result.commander.n}</button></div>}
+            {result.alternatives?.length > 0 && (
+              <div>
+                <span className="lbl">{t('alsoMeant')}</span>
+                <span className="chips">
+                  {result.alternatives.flatMap((a) => a.others).map((c) => (
+                    <button key={c.id} className="chip" onClick={() => run({ text: '', seeds: [c.id] })}>{ltext?.[c.id]?.[0] || c.n}</button>
+                  ))}
+                </span>
+              </div>
+            )}
             {result.format && <div><span className="lbl">{t('format')}</span>{fmtName(result.format)}</div>}
             {result.identity && <div><span className="lbl">{t('identity')}</span><ColorDots colors={result.identity} /></div>}
             {result.tribes.length > 0 && <div><span className="lbl">{t('tribes')}</span>{result.tribes.join(', ')}</div>}

@@ -41,7 +41,13 @@ export function creatureTypes(card) {
   const right = (card.tl || '').split(' — ')[1] || '';
   return /Creature|Kindred|Tribal/.test(card.tl) ? right.split(/\s+|\/\//).filter((w) => w && !NON_TRIBES.has(w)) : [];
 }
-const mentionsTribe = (card, tribe) => new RegExp(`\\b${tribe}s?\\b`, 'i').test(card.ot || '');
+// il testo Oracle a volte ripete il nome della carta ("Heliod, God of the Sun"): quello non indica una tribù
+const ownNameOut = (card) => {
+  let ot = card.ot || '';
+  for (const n of [card.n, ...(card.faces || []).map((f) => f.n)]) if (n) ot = ot.split(n).join(' ');
+  return ot;
+};
+const mentionsTribe = (card, tribe) => new RegExp(`\\b${tribe}s?\\b`, 'i').test(ownNameOut(card));
 const isCommanderCandidate = (c) => (/Legendary/.test(c.tl) && /Creature/.test(c.tl)) || /can be your commander/i.test(c.ot || '');
 
 export class Assistant {
@@ -90,15 +96,31 @@ export class Assistant {
       }
     }
     for (const cl of clauses) if (['c', 'color', 'id', 'identity'].includes(cl.key)) for (const x of this.engine.colorSet(cl.val)) colors.add(x);
-    // carte nominate nel testo (in qualsiasi lingua)
+    // carte nominate nel testo (in qualsiasi lingua). Un nome breve ("heliod") può indicare più carte:
+    // prendiamo la più giocata e teniamo le altre come alternative da proporre.
     const low = text.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+    const esc = (n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const groups = new Map(); // testo trovato -> carte
     for (const c of this.engine.cards) {
-      if (seeds.length >= 5) break;
       const short = /Legendary/.test(c.tl) && c._n.includes(',') ? [c._n.split(',')[0]] : [];
-      const hit = [c._n, ...c._ln, ...short].some((n) => n.length >= 5 && new RegExp(`(^|[^a-z])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^a-z])`).test(low));
-      if (hit) seeds.push(c.id);
+      for (const n of [c._n, ...c._ln, ...short]) {
+        if (n.length >= 5 && new RegExp(`(^|[^\\p{L}])${esc(n)}($|[^\\p{L}])`, 'u').test(low)) {
+          (groups.get(n) || groups.set(n, []).get(n)).push(c);
+          break;
+        }
+      }
     }
-    return { themes, tribes: [...tribes], colors: [...colors], seeds, format };
+    // un testo contenuto in uno più lungo già trovato ("heliod" dentro "heliod, sun-crowned") non conta da solo
+    const found = [...groups.keys()];
+    const keys = found.filter((k) => !found.some((o) => o !== k && o.includes(k)));
+    const pop = (c) => (c.er == null ? 1e9 : c.er);
+    const alternatives = [];
+    for (const k of keys) {
+      const list = [...new Set(groups.get(k))].sort((a, b) => pop(a) - pop(b));
+      if (seeds.length < 5) seeds.push(list[0].id);
+      if (list.length > 1) alternatives.push({ chosen: list[0].id, others: list.slice(1, 6).map((c) => c.id) });
+    }
+    return { themes, tribes: [...tribes], colors: [...colors], seeds, format, alternatives };
   }
 
   /**
@@ -107,7 +129,7 @@ export class Assistant {
    */
   advise(req) {
     const lang = req.lang || 'it';
-    const intent = req.text ? this.understand(req.text) : { themes: new Map(), tribes: [], colors: [], seeds: [], format: null };
+    const intent = req.text ? this.understand(req.text) : { themes: new Map(), tribes: [], colors: [], seeds: [], format: null, alternatives: [] };
     const seeds = [...new Set([...(req.seeds || []), ...intent.seeds])].map((id) => this.engine.byId.get(id)).filter(Boolean);
     const deck = new Set([...(req.deck || []), ...seeds.map((c) => c.id)]);
     const format = req.format || intent.format || (seeds.some(isCommanderCandidate) ? 'commander' : null);
@@ -119,7 +141,7 @@ export class Assistant {
       for (const th of this.themesOf(s)) themes.set(th, (themes.get(th) || 0) + 2);
       for (const kw of s.kw || []) if (!EVERGREEN.has(kw.toLowerCase())) themes.set(`kw:${kw}`, (themes.get(`kw:${kw}`) || 0) + 1);
       for (const tr of creatureTypes(s)) if (mentionsTribe(s, tr)) tribes.add(tr);
-      for (const tr of (s.ot.match(/\b([A-Z][a-z]+)s? you control\b/g) || []).map((m) => m.split(' ')[0].replace(/s$/, ''))) if (!NON_TRIBES.has(tr) && this.engine.lookup(tr).some((x) => x.kind === 'type')) tribes.add(tr);
+      for (const tr of (ownNameOut(s).match(/\b([A-Z][a-z]+)s? you control\b/g) || []).map((m) => m.split(' ')[0].replace(/s$/, ''))) if (!NON_TRIBES.has(tr) && this.engine.lookup(tr).some((x) => x.kind === 'type')) tribes.add(tr);
     }
     themes.delete('removal'); // la rimozione è una necessità, non una sinergia: la proponiamo a parte
 
@@ -162,6 +184,7 @@ export class Assistant {
       format,
       identity: identity ? [...identity] : null,
       commander: commander || null,
+      alternatives: (intent.alternatives || []).map((a) => ({ chosen: this.engine.byId.get(a.chosen), others: a.others.map((id) => this.engine.byId.get(id)) })),
       seeds,
       themes: [...themes.entries()].sort((a, b) => b[1] - a[1]).map(([id, w]) => ({ id, w, label: this.themeLabel(id, lang) })),
       tribes: [...tribes],

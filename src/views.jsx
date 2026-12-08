@@ -277,7 +277,7 @@ export function InfoView({ t, lang, setLang, status, manifest, onUpdate, usage }
           Redwyrm is unofficial Fan Content permitted under the Fan Content Policy. Not approved/endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. ©Wizards of the Coast LLC.
         </p>
         <p>
-          <a href="https://scryfall.com" target="_blank" rel="noopener noreferrer">Scryfall ↗</a> · <a href="https://commanderspellbook.com" target="_blank" rel="noopener noreferrer">Commander Spellbook ↗</a> · <a href="https://mtgjson.com" target="_blank" rel="noopener noreferrer">MTGJSON ↗</a> · <a href="https://company.wizards.com/en/legal/fancontentpolicy" target="_blank" rel="noopener noreferrer">Fan Content Policy ↗</a>
+          <a href="https://scryfall.com" target="_blank" rel="noopener noreferrer">Scryfall ↗</a> · <a href="https://commanderspellbook.com" target="_blank" rel="noopener noreferrer">Commander Spellbook ↗</a> · <a href="https://mtgjson.com" target="_blank" rel="noopener noreferrer">MTGJSON ↗</a> · <a href="https://company.wizards.com/en/legal/fancontentpolicy" target="_blank" rel="noopener noreferrer">Fan Content Policy ↗</a> · <a href={`${import.meta.env.BASE_URL}privacy.html`} target="_blank" rel="noopener noreferrer">Privacy ↗</a> · <a href={`${import.meta.env.BASE_URL}terms.html`} target="_blank" rel="noopener noreferrer">Condizioni · Terms ↗</a>
         </p>
         <p className="free">♥ {t('freeForever')}</p>
       </section>

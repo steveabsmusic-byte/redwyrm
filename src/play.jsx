@@ -184,6 +184,8 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
   const [pick, setPick] = useState([]);
   const [auto, setAuto] = useState(0); // passa fino a fine turno (numero di turno)
   const [msg, setMsg] = useState('');
+  const [zoom, setZoom] = useState(null); // { iid, right } anteprima grande
+  const press = useRef({ timer: 0, shown: false });
   const logRef = useRef(null);
 
   const card = (iid) => { const o = s.objects[iid]; return o?.token || (o?.cid ? engine.byId.get(o.cid) : null); };
@@ -235,7 +237,19 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
     if (!specs.length && maxX == null) finishCast(c); else setCast(c);
   };
 
+  // anteprima: al passaggio del mouse; sul telefono tenendo premuto
+  const hoverOn = (e, iid) => { if (e.pointerType === 'mouse') setZoom({ iid, right: e.clientX < window.innerWidth / 2 }); };
+  const hoverOff = (e) => { if (e.pointerType === 'mouse') setZoom(null); };
+  const touchDown = (e, iid) => {
+    if (e.pointerType === 'mouse') return;
+    clearTimeout(press.current.timer);
+    press.current.shown = false;
+    press.current.timer = setTimeout(() => { press.current.shown = true; setZoom({ iid, right: true, touch: true }); }, 380);
+  };
+  const touchUp = () => { clearTimeout(press.current.timer); if (press.current.shown) setTimeout(() => setZoom(null), 0); };
+
   const onObj = (iid) => {
+    if (press.current.shown) { press.current.shown = false; return; } // era un'anteprima, non un tocco
     const o = s.objects[iid];
     if (!o || o.hidden) return;
     if (d?.kind === 'scry') {
@@ -288,7 +302,10 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
     const cls = ['g-card', small && 'small', o.tapped && 'tapped', o.attacking && 'attacking', (atk.includes(iid) || blk[iid] || pick.includes(iid)) && 'chosen', pending === iid && 'pending', pickable && 'pickable', playableHand && 'playable', sel === iid && 'sel', o.zone === 'battlefield' && o.sick && creature && 'sick'].filter(Boolean).join(' ');
     const img = o.token ? null : c?.img?.s || c?.img?.n;
     return (
-      <button className={cls} onClick={() => onObj(iid)} title={nameOf(iid)}>
+      <button className={cls} onClick={() => onObj(iid)}
+        onPointerEnter={(e) => hoverOn(e, iid)} onPointerLeave={(e) => { hoverOff(e); touchUp(); }}
+        onPointerDown={(e) => touchDown(e, iid)} onPointerUp={touchUp} onPointerCancel={touchUp}
+        onContextMenu={(e) => e.preventDefault()}>
         {img ? <img src={img} alt={nameOf(iid)} loading="lazy" draggable="false" /> : <span className="g-name">{nameOf(iid)}</span>}
         {o.zone === 'battlefield' && level(iid) !== 'full' && <span className="g-manual" title={t('manualBadge')}>✎</span>}
         {o.counters ? <span className="g-counters">{o.counters > 0 ? `+${o.counters}` : o.counters}</span> : null}
@@ -329,6 +346,31 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
     return v === key ? null : v;
   };
 
+  const Zoom = ({ iid, right }) => {
+    const o = s.objects[iid];
+    const c = card(iid);
+    const img = o.token ? null : c?.faces?.[0]?.img || c?.img?.n;
+    const loc = o.cid ? ltext?.[o.cid] : null;
+    const manualLines = o.token ? [] : compileCard(engine.byId.get(o.cid)).manual;
+    const creature = R.is(s, iid, 'Creature');
+    return (
+      <div className={`g-zoom ${right ? 'right' : 'left'}`} aria-hidden="true">
+        {img ? <img src={img} alt="" /> : (
+          <div className="g-zoom-text"><b>{nameOf(iid)}</b><div className="muted">{c?.tl}</div><p className="oracle">{c?.ot}</p></div>
+        )}
+        {loc?.[2] && <p className="oracle g-zoom-local"><b>{loc[0]}</b>{'\n'}{loc[2]}</p>}
+        {(o.zone === 'battlefield' && (o.counters || o.damage || o.mods.length || creature)) ? (
+          <div className="g-zoom-state">
+            {creature && <span>⚔ {R.power(s, iid)}/{R.toughness(s, iid)}</span>}
+            {o.damage > 0 && <span>✹ {o.damage}</span>}
+            {o.counters !== 0 && <span>{o.counters > 0 ? '+' : ''}{o.counters}/{o.counters > 0 ? '+' : ''}{o.counters}</span>}
+            {o.tapped && <span>↷</span>}
+          </div>
+        ) : null}
+        {o.zone === 'battlefield' && manualLines.length > 0 && <p className="oracle small">✎ {t('manualBadge')}: {manualLines.join(' · ')}</p>}
+      </div>
+    );
+  };
   const oppF = field(opp), myF = field(me);
   const top = s.stack[s.stack.length - 1];
   const won = s.winner != null;
@@ -466,6 +508,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
         </div>
       )}
 
+      {zoom && s.objects[zoom.iid] && !s.objects[zoom.iid].hidden && <Zoom iid={zoom.iid} right={zoom.right} />}
       <div className="g-bar">
         <div className="g-prompt">{prompt}{msg && <span className="err"> · {msg}</span>}</div>
         <div className="g-buttons">{buttons}</div>

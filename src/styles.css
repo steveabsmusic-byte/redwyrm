@@ -538,3 +538,14 @@ section h3, .group h3, .panel h3 { font-family: var(--title); font-weight: 700; 
 .g-hand.reveal { justify-content: center; padding: 8px; border-radius: 12px; background: rgba(40, 20, 60, .5); border: 1px solid rgba(180, 140, 255, .35); }
 .g-hand.reveal .g-card { width: 80px; }
 .tabs button > span:last-child { display: block; max-width: 100%; padding: 0 2px; overflow: hidden; text-overflow: ellipsis; }
+/* anteprima grande della carta */
+.g-zoom { position: fixed; top: 50%; transform: translateY(-50%); z-index: 60; width: min(300px, 78vw); max-height: 92vh; overflow: hidden; display: grid; gap: 6px; padding: 8px; border-radius: 16px; background: rgba(12, 10, 9, .96); border: 1px solid rgba(240, 178, 74, .5); box-shadow: 0 18px 60px rgba(0, 0, 0, .7), 0 0 30px rgba(240, 178, 74, .15); pointer-events: none; animation: zoomIn .12s ease-out; }
+.g-zoom.right { right: 12px; }
+.g-zoom.left { left: 12px; }
+.g-zoom img { width: 100%; border-radius: 12px; display: block; }
+.g-zoom-text { padding: 8px; display: grid; gap: 6px; }
+.g-zoom-local { font-size: 13px; line-height: 1.4; max-height: 30vh; overflow: hidden; }
+.g-zoom-state { display: flex; gap: 10px; font-weight: 700; color: var(--amber); }
+@media (max-width: 600px) { .g-zoom, .g-zoom.left, .g-zoom.right { left: 50%; right: auto; transform: translate(-50%, -50%); } }
+@keyframes zoomIn { from { opacity: 0; } to { opacity: 1; } }
+.g-card { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; touch-action: manipulation; }

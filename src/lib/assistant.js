@@ -53,22 +53,28 @@ const isCommanderCandidate = (c) => (/Legendary/.test(c.tl) && /Creature/.test(c
 export class Assistant {
   constructor(engine, comboData = []) {
     this.engine = engine;
-    this.combos = Assistant.expandCombos(comboData);
+    this.combos = this.expandCombos(comboData);
     this.comboByCard = new Map();
     for (const k of this.combos) for (const id of k.c) (this.comboByCard.get(id) || this.comboByCard.set(id, []).get(id)).push(k);
     this.themeCache = new Map();
   }
-  /** combos.json usa una tabella di stringhe per risparmiare spazio: qui la riespandiamo. */
-  static expandCombos(data) {
-    if (Array.isArray(data)) return data; // formato vecchio
+  /** combos.json usa tabelle (stringhe, indici delle carte) per risparmiare spazio: qui le riespandiamo. */
+  expandCombos(data) {
+    if (Array.isArray(data)) return data; // formato 1
     const st = data?.strings || [];
     const get = (i) => (typeof i === 'number' ? st[i] : i);
-    return (data?.combos || []).map((k) => ({ ...k, req: (k.req || []).map(get), prod: (k.prod || []).map(get), leg: (k.leg || []).map(get) }));
+    const cards = this.engine.cards;
+    const cid = (x) => (typeof x === 'number' ? cards[x]?.id : x); // formato 3: indice della carta
+    return (data?.combos || []).map((k) => ({
+      ...k,
+      c: (k.c || []).map(cid).filter(Boolean),
+      req: (k.req || []).map(get), prod: (k.prod || []).map(get), leg: (k.leg || []).map(get),
+    }));
   }
 
   /** Aggiunge le combo dopo, quando arrivano (le carte sono già cercabili prima). */
   setCombos(comboData) {
-    this.combos = Assistant.expandCombos(comboData);
+    this.combos = this.expandCombos(comboData);
     this.comboByCard = new Map();
     for (const k of this.combos) for (const id of k.c) (this.comboByCard.get(id) || this.comboByCard.set(id, []).get(id)).push(k);
   }

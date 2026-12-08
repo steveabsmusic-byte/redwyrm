@@ -1,9 +1,12 @@
+import { DECK_STRINGS, LANG_ORDER } from './i18n-decks.js';
+
 export const UI_LANGS = [
   ['it', 'Italiano'], ['en', 'English'], ['es', 'Español'], ['fr', 'Français'], ['de', 'Deutsch'], ['pt', 'Português'], ['ja', '日本語'],
 ];
 
 const S = {
   it: {
+    comboTextOffline: 'Passaggi non ancora scaricati: collegati a internet una volta.',
     alsoMeant: 'Forse intendevi',
     search: 'Cerca', assistant: 'Il Saggio',
     tagline: 'Locanda dei maghi', askTitle: 'Chiedi al Saggio della locanda', askSub: 'Racconta il mazzo dei tuoi sogni: il Saggio sfoglia ogni carta stampata e ti indica sinergie e combo.', libTitle: 'La biblioteca della locanda', libSub: 'Ogni carta mai stampata, in ogni lingua.', info: 'Info',
@@ -26,6 +29,7 @@ const S = {
     freeForever: 'Gratis, per la bellezza del gioco.', storage: 'Spazio usato',
   },
   en: {
+    comboTextOffline: 'Steps not downloaded yet: connect to the internet once.',
     alsoMeant: 'Did you mean',
     search: 'Search', assistant: 'Sage',
     tagline: 'Tavern of mages', askTitle: 'Ask the Tavern Sage', askSub: 'Describe the deck of your dreams: the Sage reads every printed card and points out synergies and combos.', libTitle: 'The tavern library', libSub: 'Every card ever printed, in every language.', info: 'Info',
@@ -48,6 +52,7 @@ const S = {
     freeForever: 'Free, for the love of the game.', storage: 'Storage used',
   },
   es: {
+    comboTextOffline: 'Pasos aún no descargados: conéctate a internet una vez.',
     alsoMeant: '¿Quizás',
     search: 'Buscar', assistant: 'Sabio',
     tagline: 'Taberna de magos', askTitle: 'Pregunta al Sabio de la taberna', askSub: 'Describe el mazo de tus sueños: el Sabio revisa cada carta impresa y te muestra sinergias y combos.', libTitle: 'La biblioteca de la taberna', libSub: 'Todas las cartas impresas, en todos los idiomas.', info: 'Info',
@@ -67,6 +72,7 @@ const S = {
     language: 'Idioma', credits: 'Fuentes', creditsText: 'Datos e imágenes de Scryfall. Combos de Commander Spellbook. Gratis, sin anuncios ni suscripciones.', freeForever: 'Gratis, por amor al juego.', storage: 'Espacio usado',
   },
   fr: {
+    comboTextOffline: 'Étapes pas encore téléchargées : connectez-vous une fois.',
     alsoMeant: 'Vouliez-vous dire',
     search: 'Recherche', assistant: 'Sage',
     tagline: 'Taverne des mages', askTitle: 'Demandez au Sage de la taverne', askSub: 'Décrivez le deck de vos rêves : le Sage parcourt chaque carte imprimée et révèle synergies et combos.', libTitle: 'La bibliothèque de la taverne', libSub: 'Toutes les cartes imprimées, dans toutes les langues.', info: 'Infos',
@@ -86,6 +92,7 @@ const S = {
     language: 'Langue', credits: 'Sources', creditsText: 'Données et images : Scryfall. Combos : Commander Spellbook. Gratuit, sans pub ni abonnement.', freeForever: 'Gratuit, pour l’amour du jeu.', storage: 'Espace utilisé',
   },
   de: {
+    comboTextOffline: 'Schritte noch nicht geladen: einmal online gehen.',
     alsoMeant: 'Meintest du',
     search: 'Suche', assistant: 'Weiser',
     tagline: 'Taverne der Magier', askTitle: 'Frag den Weisen der Taverne', askSub: 'Beschreibe dein Traumdeck: Der Weise liest jede gedruckte Karte und zeigt dir Synergien und Kombos.', libTitle: 'Die Bibliothek der Taverne', libSub: 'Jede je gedruckte Karte, in jeder Sprache.', info: 'Info',
@@ -105,6 +112,7 @@ const S = {
     language: 'Sprache', credits: 'Quellen', creditsText: 'Kartendaten und Bilder: Scryfall. Kombos: Commander Spellbook. Kostenlos, ohne Werbung und Abo.', freeForever: 'Kostenlos, aus Liebe zum Spiel.', storage: 'Belegter Speicher',
   },
   pt: {
+    comboTextOffline: 'Passos ainda não baixados: conecte-se uma vez.',
     alsoMeant: 'Você quis dizer',
     search: 'Buscar', assistant: 'Sábio',
     tagline: 'Taverna dos magos', askTitle: 'Pergunte ao Sábio da taverna', askSub: 'Descreva o deck dos seus sonhos: o Sábio lê cada card impresso e mostra sinergias e combos.', libTitle: 'A biblioteca da taverna', libSub: 'Todos os cards impressos, em todos os idiomas.', info: 'Info',
@@ -124,6 +132,7 @@ const S = {
     language: 'Idioma', credits: 'Fontes', creditsText: 'Dados e imagens: Scryfall. Combos: Commander Spellbook. Grátis, sem anúncios nem assinaturas.', freeForever: 'Grátis, pelo amor ao jogo.', storage: 'Espaço usado',
   },
   ja: {
+    comboTextOffline: '手順はまだダウンロードされていません。一度オンラインにしてください。',
     alsoMeant: 'もしかして',
     search: '検索', assistant: '賢者',
     tagline: '魔法使いの酒場', askTitle: '酒場の賢者に聞く', askSub: '理想のデッキを教えてください。賢者がすべての印刷カードを読み、シナジーとコンボを示します。', libTitle: '酒場の書庫', libSub: 'これまでに印刷された全カードを、すべての言語で。', info: '情報',
@@ -146,7 +155,15 @@ const S = {
 
 export function makeT(lang) {
   const dict = S[lang] || S.en;
-  return (key) => key.split('.').reduce((o, k) => o?.[k], dict) ?? key.split('.').reduce((o, k) => o?.[k], S.en) ?? key;
+  const li = Math.max(0, LANG_ORDER.indexOf(lang));
+  const t = (key, data) => {
+    let v = DECK_STRINGS[key]
+      ? DECK_STRINGS[key][li] ?? DECK_STRINGS[key][1]
+      : key.split('.').reduce((o, k) => o?.[k], dict) ?? key.split('.').reduce((o, k) => o?.[k], S.en) ?? key;
+    if (data && typeof v === 'string') v = v.replace(/\{(\w+)\}/g, (_, k) => data[k] ?? '');
+    return v;
+  };
+  return t;
 }
 
 export function detectLang() {

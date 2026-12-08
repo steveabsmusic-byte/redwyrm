@@ -1,6 +1,7 @@
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { CardTile, ManaCost, ColorDots, MAIN_FORMATS, fmtName } from './components.jsx';
 import { UI_LANGS } from './i18n.js';
+import { getComboText } from './lib/db.js';
 
 const SORTS = [['relevance', 'relevance'], ['popular', 'popular'], ['name', 'name'], ['mv', 'mv'], ['newest', 'newest'], ['oldest', 'oldest'], ['price_desc', 'priceDesc'], ['price_asc', 'priceAsc'], ['rarity', 'rarity']];
 const PAGE = 60;
@@ -183,6 +184,44 @@ function Group({ title, items, why, ltext, onOpen }) {
   );
 }
 
+function ComboItem({ combo, cards, missing, t, ltext, onOpen }) {
+  const [text, setText] = useState(combo.d != null ? [combo.d, combo.pre || ''] : null);
+  const [err, setErr] = useState(false);
+  const load = (e) => {
+    if (!e.currentTarget.open || text) return;
+    getComboText(combo.id).then((x) => setText(x || ['', ''])).catch(() => setErr(true));
+  };
+  return (
+    <details className="combo" onToggle={load}>
+      <summary>
+        <span className="combo-cards">
+          {cards.map((c) => (
+            <span key={c.id} className={missing.includes(c) ? 'miss' : ''}>{ltext?.[c.id]?.[0] || c.n}</span>
+          ))}
+        </span>
+        <span className="combo-prod">{combo.prod.slice(0, 2).join(' · ')}</span>
+      </summary>
+      <div className="combo-body">
+        <div className="combo-thumbs">
+          {cards.map((c) => (
+            <button key={c.id} className={`thumb ${missing.includes(c) ? 'miss' : ''}`} onClick={() => onOpen(c)}>
+              {c.img?.n ? <img src={c.img.n} alt={c.n} loading="lazy" /> : c.n}
+            </button>
+          ))}
+        </div>
+        {combo.req.length > 0 && <p><b>{t('prereq')}:</b> {combo.req.join(', ')}</p>}
+        {text?.[1] && <p className="pre">{text[1]}</p>}
+        {combo.mana && <p><b>Mana:</b> <ManaCost cost={combo.mana} /></p>}
+        <p><b>{t('steps')}:</b></p>
+        {text ? <ol>{text[0].split('\n').filter(Boolean).map((s, i) => <li key={i}>{s}</li>)}</ol>
+          : <p className="note">{err ? t('comboTextOffline') : '…'}</p>}
+        <p><b>{t('produces')}:</b> {combo.prod.join(' · ')}</p>
+        <p className="note">{t('stepsLang')} <a href={`https://commanderspellbook.com/combo/${combo.id}/`} target="_blank" rel="noopener noreferrer">commanderspellbook.com ↗</a></p>
+      </div>
+    </details>
+  );
+}
+
 function Combos({ result, t, ltext, onOpen }) {
   const { complete, oneAway, twoAway } = result.combos;
   if (!complete.length && !oneAway.length && !twoAway.length) return null;
@@ -190,32 +229,7 @@ function Combos({ result, t, ltext, onOpen }) {
     <div className="combo-block">
       <h4>{title}</h4>
       {list.slice(0, 6).map(({ combo, cards, missing }) => (
-        <details key={combo.id} className="combo">
-          <summary>
-            <span className="combo-cards">
-              {cards.map((c) => (
-                <span key={c.id} className={missing.includes(c) ? 'miss' : ''}>{ltext?.[c.id]?.[0] || c.n}</span>
-              ))}
-            </span>
-            <span className="combo-prod">{combo.prod.slice(0, 2).join(' · ')}</span>
-          </summary>
-          <div className="combo-body">
-            <div className="combo-thumbs">
-              {cards.map((c) => (
-                <button key={c.id} className={`thumb ${missing.includes(c) ? 'miss' : ''}`} onClick={() => onOpen(c)}>
-                  {c.img?.s ? <img src={c.img.n} alt={c.n} loading="lazy" /> : c.n}
-                </button>
-              ))}
-            </div>
-            {combo.req.length > 0 && <p><b>{t('prereq')}:</b> {combo.req.join(', ')}</p>}
-            {combo.pre && <p className="pre">{combo.pre}</p>}
-            {combo.mana && <p><b>Mana:</b> <ManaCost cost={combo.mana} /></p>}
-            <p><b>{t('steps')}:</b></p>
-            <ol>{combo.d.split('\n').filter(Boolean).map((s, i) => <li key={i}>{s}</li>)}</ol>
-            <p><b>{t('produces')}:</b> {combo.prod.join(' · ')}</p>
-            <p className="note">{t('stepsLang')} <a href={`https://commanderspellbook.com/combo/${combo.id}/`} target="_blank" rel="noopener noreferrer">commanderspellbook.com ↗</a></p>
-          </div>
-        </details>
+        <ComboItem key={combo.id} combo={combo} cards={cards} missing={missing} t={t} ltext={ltext} onOpen={onOpen} />
       ))}
     </div>
   );

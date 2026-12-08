@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 import StreamJson from 'stream-json';
 import StreamArrayMod from 'stream-json/streamers/StreamArray.js';
 import PickMod from 'stream-json/filters/Pick.js';
+import { TEXT_SHARDS, shardOf, shardFile } from '../src/lib/shard.js';
 
 const { parser } = StreamJson;
 const { streamArray } = StreamArrayMod;
@@ -35,7 +36,7 @@ const args = Object.fromEntries(
 );
 
 // Aumentare quando cambia la forma dei file: l'app rifiuta dati che non sa leggere.
-const DATA_FORMAT = 2;
+const DATA_FORMAT = 3;
 const LANGS = ['it', 'es', 'fr', 'de', 'pt', 'ja'];
 const SKIP_LAYOUTS = new Set([
   'token', 'double_faced_token', 'emblem', 'art_series', 'planar', 'scheme', 'vanguard', 'augment', 'host',
@@ -221,6 +222,7 @@ async function buildCards() {
       rel: c.released_at,
       lay: c.layout,
       leg: legalBits(c.legalities),
+      rs: FORMATS.filter((f) => c.legalities?.[f] === 'restricted'),
       gc: c.game_changer || false,
       er: c.edhrec_rank ?? null,
       fun: c.set_type === 'funny' || undefined,
@@ -323,7 +325,17 @@ for (const c of cards) {
   byName.set(c.n, c);
   if (c.faces) for (const f of c.faces) if (!byName.has(f.n)) byName.set(f.n, c);
 }
+const cardIndex = new Map(cards.map((c, i) => [c.id, i]));
 const comboData = await buildCombos(byName);
+// indice leggero (sempre scaricato) + spiegazioni in pacchetti (scaricati in sottofondo)
+const shards = Array.from({ length: TEXT_SHARDS }, () => ({}));
+for (const k of comboData.combos) {
+  shards[shardOf(k.id)][k.id] = [k.d || '', k.pre || ''];
+  k.c = k.c.map((id) => cardIndex.get(id));
+  delete k.d;
+  delete k.pre;
+}
+comboData.shards = TEXT_SHARDS;
 
 const files = {};
 const write = (name, data) => {
@@ -341,6 +353,7 @@ LANGS.forEach((l, i) => {
 });
 write('lnames.json', lnames);
 write('combos.json', comboData);
+shards.forEach((sh, i) => write(shardFile(i), sh));
 const version = new Date().toISOString();
 fs.writeFileSync(
   path.join(OUT, 'manifest.json'),

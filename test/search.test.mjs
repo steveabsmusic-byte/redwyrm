@@ -26,7 +26,7 @@ t('segnalini', () => { const r = names('segnalini'); assert.ok(r.includes('Walki
 t('drago rosso', () => assert.ok(names('drago rosso').every((n) => /Dragon|Hellkite/.test(n))));
 t('mano non è mana', () => assert.ok(!names('mano').includes('Llanowar Elves')));
 t('sintassi t: mv<=', () => assert.deepEqual(names('t:creatura mv<=2', { order: 'name' }), ['Grizzly Bears', 'Llanowar Elves', 'Walking Ballista']));
-t('id:verde (identità)', () => assert.ok(names('id:verde').every((n) => ['Grizzly Bears', 'Hardened Scales', 'Llanowar Elves', 'Walking Ballista'].includes(n))));
+t('id:verde (identità)', () => assert.ok(names('id:verde').every((n) => ['Grizzly Bears', 'Hardened Scales', 'Llanowar Elves', 'Walking Ballista', 'Forest'].includes(n))));
 t('rarità mitica', () => assert.deepEqual(names('r:mitica', { order: 'name' }), ['Heliod, God of the Sun', 'Heliod, Sun-Crowned', 'Utvara Hellkite']));
 t('esclusione -volare', () => assert.ok(!names('drago -volare').includes('Shivan Dragon')));
 t('autocomplete italiano', () => assert.equal(eng.autocomplete('ful')[0].label, 'Fulmine → Lightning Bolt'));

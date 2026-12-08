@@ -5,11 +5,15 @@ import { loadLocal, syncRemote, storageUsed, AppOutdatedError } from './lib/db.j
 import { makeT, detectLang } from './i18n.js';
 import { CardSheet } from './components.jsx';
 import { SearchView, AssistantView, InfoView } from './views.jsx';
+import { DecksView, AddToDeck } from './decks.jsx';
+import { listDecks, saveDeck, fromShareCode } from './lib/decks.js';
 
 const svg = (d) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{d}</svg>;
 const TABS = [
   // lente da alchimista
   ['search', svg(<><circle cx="10" cy="10" r="6" /><path d="M14.5 14.5 20 20" /><path d="M10 7v6M7 10h6" opacity=".6" /></>)],
+  // baule dei mazzi
+  ['decks', svg(<><rect x="3.5" y="8" width="17" height="11" rx="1.5" /><path d="M3.5 12h17" /><path d="M5 8a7 4 0 0 1 14 0" /><path d="M11 12v2.5h2V12" /></>)],
   // sfera di cristallo
   ['assistant', svg(<><circle cx="12" cy="10" r="6.5" /><path d="M9 8.5a3 3 0 0 1 3-2" /><path d="M6 20h12M8 20l1.2-3.6M16 20l-1.2-3.6" /></>)],
   // pergamena
@@ -41,6 +45,11 @@ export default function App() {
   const [open, setOpen] = useState(null);
   const [seed, setSeed] = useState(null);
   const [usage, setUsage] = useState(null);
+  const [decks, setDecks] = useState([]);
+  const [openDeck, setOpenDeck] = useState(null);
+  const [toast, setToast] = useState('');
+  const refreshDecks = useCallback(async () => setDecks(await listDecks().catch(() => [])), []);
+  useEffect(() => { refreshDecks(); }, [refreshDecks]);
 
   const setLang = (l) => { setLangState(l); try { localStorage.setItem('pw.lang', l); } catch {} };
   useEffect(() => { document.documentElement.lang = lang; }, [lang]);
@@ -101,6 +110,25 @@ export default function App() {
   }, [engine, data]);
   const ltext = engine?.ltext;
 
+  // mazzo ricevuto con un link (#deck=...): lo salva e lo apre
+  useEffect(() => {
+    if (!engine) return;
+    const m = location.hash.match(/^#deck=(.+)$/);
+    if (!m) return;
+    (async () => {
+      try {
+        const d = fromShareCode(engine, m[1]);
+        await saveDeck(d);
+        await refreshDecks();
+        setOpenDeck(d.id);
+        setTab('decks');
+        setToast(t('sharedImported'));
+        setTimeout(() => setToast(''), 2500);
+      } catch {}
+      history.replaceState(null, '', location.pathname + location.search);
+    })();
+  }, [engine]); // eslint-disable-line
+
   const onOpen = useCallback((c) => setOpen(c), []);
   const onClose = useCallback(() => setOpen(null), []);
   const onAdvise = (c) => { setOpen(null); setSeed(c); setTab('assistant'); };
@@ -128,12 +156,15 @@ export default function App() {
           </div>
         ) : tab === 'search' ? (
           <SearchView engine={engine} ltext={ltext} t={t} onOpen={onOpen} />
+        ) : tab === 'decks' ? (
+          <DecksView engine={engine} assistant={assistant} ltext={ltext} lang={lang} t={t} decks={decks} refresh={refreshDecks} openId={openDeck} setOpenId={setOpenDeck} onOpen={onOpen} />
         ) : tab === 'assistant' ? (
           <AssistantView assistant={assistant} ltext={ltext} lang={lang} t={t} onOpen={onOpen} seed={seed} clearSeed={() => setSeed(null)} />
         ) : null}
         {tab === 'info' && <InfoView t={t} lang={lang} setLang={setLang} status={status} manifest={data?.manifest} onUpdate={() => sync(lang)} usage={usage} />}
       </main>
 
+      {toast && <div className="toast floating">{toast}</div>}
       <nav className="tabs scales">
         {TABS.map(([id, ico]) => (
           <button key={id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>
@@ -145,7 +176,8 @@ export default function App() {
 
       {open && (
         <CardSheet card={open} ltext={ltext} lang={lang} t={t} onClose={onClose} onAdvise={onAdvise}
-          comboCount={assistant?.comboByCard.get(open.id)?.length || 0} />
+          comboCount={assistant?.comboByCard.get(open.id)?.length || 0}
+          addSlot={<AddToDeck card={open} decks={decks} refresh={refreshDecks} t={t} ltext={ltext} />} />
       )}
     </div>
   );

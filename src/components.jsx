@@ -66,7 +66,7 @@ export function ColorDots({ colors }) {
 }
 
 // ---------- tessera carta ----------
-export function CardTile({ card, ltext, onOpen, badges, missing }) {
+export function CardTile({ card, ltext, onOpen, badges, missing, onAdd }) {
   const local = ltext?.[card.id]?.[0];
   const [broken, setBroken] = useState(false);
   return (
@@ -84,6 +84,11 @@ export function CardTile({ card, ltext, onOpen, badges, missing }) {
       <div className="tile-foot">
         <span className="tile-name">{local || card.n}</span>
         {card.eur != null && <span className="tile-price">€{card.eur.toFixed(2)}</span>}
+        {onAdd && (
+          <span role="button" tabIndex={0} className="tile-add" aria-label="+"
+            onClick={(e) => { e.stopPropagation(); onAdd(card); }}
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); onAdd(card); } }}>＋</span>
+        )}
       </div>
       {badges?.length > 0 && (
         <div className="badges">
@@ -95,7 +100,7 @@ export function CardTile({ card, ltext, onOpen, badges, missing }) {
 }
 
 // ---------- scheda dettaglio ----------
-export function CardSheet({ card, ltext, lang, t, onClose, onAdvise, comboCount }) {
+export function CardSheet({ card, ltext, lang, t, onClose, onAdvise, comboCount, addSlot }) {
   const [face, setFace] = useState(0);
   const [broken, setBroken] = useState(false);
   useEffect(() => {
@@ -153,8 +158,9 @@ export function CardSheet({ card, ltext, lang, t, onClose, onAdvise, comboCount 
             </section>
           )}
 
+          {addSlot}
           <div className="actions">
-            <button className="btn primary" onClick={() => onAdvise(card)}>✦ {t('adviseFor')}{comboCount ? ` · ${comboCount} ${t('combos').toLowerCase()}` : ''}</button>
+            <button className="btn" onClick={() => onAdvise(card)}>✦ {t('adviseFor')}{comboCount ? ` · ${comboCount} ${t('combos').toLowerCase()}` : ''}</button>
           </div>
 
           <section>

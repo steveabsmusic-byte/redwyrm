@@ -196,7 +196,7 @@ export function CardSheet({ card, ltext, lang, t, onClose, onAdvise, comboCount,
               ))}
             </div>
           </section>
-          <p className="note">{card.sn} · {card.rel?.slice(0, 4)} · {card.r}</p>
+          <p className="note">{card.sn} · {card.sy || card.rel?.slice(0, 4)} · {card.r}</p>
         </div>
       </div>
     </div>

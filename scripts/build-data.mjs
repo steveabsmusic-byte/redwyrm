@@ -127,6 +127,39 @@ function better(a, b) {
 
 // ---------- 1. carte ----------
 
+// Illustrazione "iconica": quella ristampata in più set (la più riconoscibile per i giocatori),
+// a parità quella uscita per prima. Per mostrarla si usa una stampa normale (niente promo,
+// senza bordo, showcase, arte estesa, senza testo, Secret Lair), la più recente in alta qualità.
+const SPECIAL_SET_TYPES = new Set(['box', 'promo', 'masterpiece', 'from_the_vault', 'premium_deck', 'spellbook', 'arsenal', 'treasure_chest', 'alchemy', 'vanguard', 'planechase', 'archenemy']);
+const plainPrint = (c) => {
+  const fe = c.frame_effects || [];
+  return !c.promo && !c.textless && !c.full_art && !c.variation && c.border_color !== 'borderless' && c.border_color !== 'gold' &&
+    !fe.some((f) => ['showcase', 'extendedart', 'inverted', 'etched', 'shatteredglass', 'fullart'].includes(f)) &&
+    !SPECIAL_SET_TYPES.has(c.set_type) && !(c.finishes || []).every((f) => f === 'etched');
+};
+function noteArt(store, c) {
+  const ill = c.illustration_id || c.card_faces?.[0]?.illustration_id;
+  if (!ill) return;
+  const oid = oracleIdOf(c);
+  let m = store.get(oid);
+  if (!m) store.set(oid, (m = new Map()));
+  let a = m.get(ill);
+  if (!a) m.set(ill, (a = { sets: new Set(), first: '9999', pick: null }));
+  a.sets.add(c.set);
+  if ((c.released_at || '9999') < a.first) a.first = c.released_at || '9999';
+  if (!plainPrint(c) || !imageOf(c) && !c.card_faces?.[0]?.image_uris) return;
+  const rank = (x) => (x.highres_image ? 1 : 0);
+  const cur = a.pick;
+  if (!cur || rank(c) > rank(cur) || (rank(c) === rank(cur) && (c.released_at || '') > (cur.released_at || ''))) a.pick = c;
+}
+function iconicPrint(m) {
+  if (!m) return null;
+  const arts = [...m.values()].filter((a) => a.pick);
+  if (!arts.length) return null;
+  arts.sort((x, y) => y.sets.size - x.sets.size || x.first.localeCompare(y.first));
+  return arts[0].pick;
+}
+
 // Una stampa in forma compatta:
 // [id, set, numero, rarità, data, segni, eur, eurFoil, usd, usdFoil, artista, illustrazione, lingua, facce]
 // segni: B senza bordo, S showcase, X arte estesa, F arte intera, E etched, P promo, T senza testo, R cornice retrò,
@@ -151,6 +184,7 @@ async function buildCards() {
   console.log('Carte da:', source);
 
   const best = new Map(); // oracle_id -> card (en)
+  const arts = new Map(); // oracle_id -> illustrazione -> {sets, first, pick}
   const paper = new Set(); // oracle_id esistenti su carta
   const minPrice = new Map(); // oracle_id -> {eur, usd}
   const prints = new Map(); // oracle_id -> stampe su carta (inglese + illustrazioni uniche in altre lingue)
@@ -188,6 +222,7 @@ async function buildCards() {
     }
 
     if (c.lang === 'en') {
+      if (isPaper) noteArt(arts, c);
       const prev = best.get(oid);
       if (!prev || better(c, prev)) best.set(oid, c);
       continue;
@@ -238,11 +273,13 @@ async function buildCards() {
   const cards = [];
   for (const [oid, c] of best) {
     if (!paper.has(oid)) continue; // solo carte che esistono fisicamente
-    const img = imageOf(c);
-    const faces = c.card_faces?.map((f) => ({
+    const icon = iconicPrint(arts.get(oid)) || c;
+    const img = imageOf(icon);
+    const iconFaces = icon.card_faces;
+    const faces = c.card_faces?.map((f, i) => ({
       n: f.name, mc: f.mana_cost || '', tl: f.type_line || '', ot: f.oracle_text || '',
       p: f.power ?? null, t: f.toughness ?? null, l: f.loyalty ?? null,
-      img: f.image_uris?.normal || null,
+      img: iconFaces?.[i]?.image_uris?.normal || f.image_uris?.normal || null,
     }));
     const price = minPrice.get(oid) || {};
     cards.push({
@@ -259,9 +296,10 @@ async function buildCards() {
       t: c.toughness ?? faces?.[0]?.t ?? null,
       l: c.loyalty ?? faces?.[0]?.l ?? null,
       r: c.rarity,
-      s: c.set,
-      sn: c.set_name,
+      s: icon.set,
+      sn: icon.set_name,
       rel: c.released_at,
+      sy: icon !== c ? (icon.released_at || "").slice(0, 4) || undefined : undefined,
       lay: c.layout,
       leg: legalBits(c.legalities),
       rs: FORMATS.filter((f) => c.legalities?.[f] === 'restricted'),
@@ -281,6 +319,10 @@ async function buildCards() {
     });
   }
   cards.sort((a, b) => a.n.localeCompare(b.n));
+  for (const nm of ['Sol Ring', 'Lightning Bolt', 'Counterspell', 'Llanowar Elves', 'Swords to Plowshares', 'Dark Ritual', 'Brainstorm', 'Birds of Paradise', 'Command Tower', 'Giant Growth', 'Shivan Dragon', 'Island']) {
+    const k = cards.find((x) => x.n === nm);
+    if (k) console.log(`  iconica: ${nm} → ${k.sn} (${k.sy || k.rel?.slice(0, 4)}) ${k.img?.n || ''}`);
+  }
 
   const pickMajority = (store, min = 2) => {
     const out = {};

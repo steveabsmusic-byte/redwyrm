@@ -437,11 +437,11 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
     const cre = free.filter((i) => R.is(s, i, 'Creature'));
     const others = free.filter((i) => !lands.includes(i) && !cre.includes(i) && !(attached.has(i) && s.objects[s.objects[i].attachedTo]?.controller === pid));
     const atts = (i) => s.battlefield.filter((a) => s.objects[a].attachedTo === i);
-    const Cluster = ({ i }) => <div className="g-cluster"><Obj iid={i} />{atts(i).map((a) => <span key={a} className="g-attached"><Obj iid={a} small /></span>)}</div>;
+    const Cluster = ({ i }) => <div className="g-cluster">{Obj({ iid: i })}{atts(i).map((a) => <span key={a} className="g-attached">{Obj({ iid: a, small: true })}</span>)}</div>;
     const rows = [
-      ['cre', cre.map((i) => <Cluster key={i} i={i} />)],
-      ['oth', others.map((i) => <Cluster key={i} i={i} />)],
-      ['land', lands.map((i) => <Obj key={i} iid={i} small />)],
+      ['cre', cre.map((i) => <React.Fragment key={i}>{Cluster({ i })}</React.Fragment>)],
+      ['oth', others.map((i) => <React.Fragment key={i}>{Cluster({ i })}</React.Fragment>)],
+      ['land', lands.map((i) => <React.Fragment key={i}>{Obj({ iid: i, small: true })}</React.Fragment>)],
     ];
     const ordered = pid === me ? rows : [...rows].reverse();
     return (
@@ -529,7 +529,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
   const Strip = ({ ids, title, onClose }) => (
     <div className="g-strip">
       <div className="row between"><b>{title}</b>{onClose && <button className="chip" onClick={onClose}>✕</button>}</div>
-      <div className="g-hand reveal">{ids.length ? ids.map((i) => <Obj key={i} iid={i} big />) : <span className="hint">—</span>}</div>
+      <div className="g-hand reveal">{ids.length ? ids.map((i) => <React.Fragment key={i}>{Obj({ iid: i, big: true })}</React.Fragment>) : <span className="hint">—</span>}</div>
     </div>
   );
   const fmtLog = (e) => {
@@ -714,9 +714,9 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
           {!won && <button className="btn ghost tiny" onClick={() => act({ type: 'concede' })} title={t('concede')}>⚐</button>}
         </div>
 
-        <PlayerBar p={O} />
-        <div className="g-hand opp">{O.hand.map((i) => <div key={i} className="g-card back mini" />)}{O.command.length > 0 && <div className="g-command">{O.command.map((i) => <Obj key={i} iid={i} small />)}</div>}</div>
-        <Field pid={opp} />
+        {PlayerBar({ p: O })}
+        <div className="g-hand opp">{O.hand.map((i) => <div key={i} className="g-card back mini" />)}{O.command.length > 0 && <div className="g-command">{O.command.map((i) => <React.Fragment key={i}>{Obj({ iid: i, small: true })}</React.Fragment>)}</div>}</div>
+        {Field({ pid: opp })}
 
         <div className="g-mid">
           {s.stack.length > 0 && (
@@ -735,14 +735,14 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
           )}
         </div>
 
-        <Field pid={me} />
-        <PlayerBar p={P} />
-        {P.command.length > 0 && <div className="g-command mine">{P.command.map((i) => <Obj key={i} iid={i} small />)}</div>}
+        {Field({ pid: me })}
+        {PlayerBar({ p: P })}
+        {P.command.length > 0 && <div className="g-command mine">{P.command.map((i) => <React.Fragment key={i}>{Obj({ iid: i, small: true })}</React.Fragment>)}</div>}
 
-        {gy != null && <Strip ids={[...s.players[gy].graveyard].reverse()} title={`⚰ ${t('graveyard')} · ${s.players[gy].name}`} onClose={() => setGy(null)} />}
-        {gyTargets && <Strip ids={gyTargets} title={t('chooseTarget', { what: pend ? nameOf(pend.iid) : '' })} />}
-        {d?.kind === 'scry' && <Strip ids={d.iids} title={t(d.op === 'scry' ? 'scryQ' : 'surveilQ', { n: d.iids.length })} />}
-        {d?.kind === 'search' && <Strip ids={d.dig || d.options.map((o) => o.iid)} title={t(d.dig ? 'digQ' : 'searchQ', { n: d.n })} />}
+        {gy != null && Strip({ ids: [...s.players[gy].graveyard].reverse(), title: `⚰ ${t('graveyard')} · ${s.players[gy].name}`, onClose: () => setGy(null) })}
+        {gyTargets && Strip({ ids: gyTargets, title: t('chooseTarget', { what: pend ? nameOf(pend.iid) : '' }) })}
+        {d?.kind === 'scry' && Strip({ ids: d.iids, title: t(d.op === 'scry' ? 'scryQ' : 'surveilQ', { n: d.iids.length }) })}
+        {d?.kind === 'search' && Strip({ ids: d.dig || d.options.map((o) => o.iid), title: t(d.dig ? 'digQ' : 'searchQ', { n: d.n }) })}
 
         {d?.kind === 'manualResolve' && (
           <div className="panel g-manual-panel">
@@ -763,7 +763,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
         )}
       </div>
 
-      <Rail />
+      {Rail({})}
 
       {logOpen && (
         <div className="g-log-drawer" ref={logRef}>
@@ -807,7 +807,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
         </div>
       )}
 
-      {zoom && <Zoom iid={zoom.iid} right={zoom.right} pinned={zoom.pinned} />}
+      {zoom && Zoom({ iid: zoom.iid, right: zoom.right, pinned: zoom.pinned })}
 
       <div className="g-dock">
         <div className="g-bar">
@@ -818,8 +818,8 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
           <div className="g-buttons">{buttons}</div>
         </div>
         <div className="g-hand mine">
-          {P.command.length > 0 && <div className="g-cmdslot">{P.command.map((i) => <Obj key={i} iid={i} />)}</div>}
-          {[...P.hand, ...P.exile.filter((i) => R.playableFromExile(s, me, i))].map((i) => <Obj key={i} iid={i} />)}
+          {P.command.length > 0 && <div className="g-cmdslot">{P.command.map((i) => <React.Fragment key={i}>{Obj({ iid: i })}</React.Fragment>)}</div>}
+          {[...P.hand, ...P.exile.filter((i) => R.playableFromExile(s, me, i))].map((i) => <React.Fragment key={i}>{Obj({ iid: i })}</React.Fragment>)}
         </div>
       </div>
     </div>

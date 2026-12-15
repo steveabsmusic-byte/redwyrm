@@ -1,3 +1,4 @@
+import { EdhrecPanel } from './edhrec.jsx';
 import { MARKETS, getPriceSettings, setPriceSettings } from './lib/prices.js';
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { CardTile, ManaCost, ColorDots, MAIN_FORMATS, fmtName } from './components.jsx';
@@ -96,7 +97,7 @@ function Examples({ onPick }) {
 }
 
 // ================= ASSISTENTE =================
-export function AssistantView({ assistant, ltext, lang, t, onOpen, seed, clearSeed }) {
+export function AssistantView({ assistant, ltext, lang, t, onOpen, seed, clearSeed, onNewDeck }) {
   const [text, setText] = useState(() => sessionStorage.getItem('pw.ask') || '');
   const [format, setFormat] = useState('');
   const [result, setResult] = useState(null);
@@ -159,6 +160,9 @@ export function AssistantView({ assistant, ltext, lang, t, onOpen, seed, clearSe
             {result.themes.length > 0 && <div><span className="lbl">{t('themes')}</span><span className="chips">{result.themes.slice(0, 6).map((x) => <span key={x.id} className="chip k-theme">{x.label}</span>)}</span></div>}
           </div>
 
+          {result.commander && (!result.format || result.format === 'commander') && (
+            <EdhrecPanel engine={assistant.engine} commander={result.commander} ltext={ltext} t={t} onOpen={onOpen} onCreate={onNewDeck} />
+          )}
           <Combos result={result} t={t} ltext={ltext} onOpen={onOpen} />
 
           {result.commanders.length > 0 && <Group title={t('commanders')} items={result.commanders} why={why} ltext={ltext} onOpen={onOpen} />}

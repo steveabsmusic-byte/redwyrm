@@ -171,7 +171,8 @@ export default function App() {
         ) : tab === 'community' ? (
           <CommunityView engine={engine} decks={decks} refresh={refreshDecks} ltext={ltext} t={t} toast={(m) => { setToast(m); setTimeout(() => setToast(''), 2500); }} />
         ) : tab === 'assistant' ? (
-          <AssistantView assistant={assistant} ltext={ltext} lang={lang} t={t} onOpen={onOpen} seed={seed} clearSeed={() => setSeed(null)} />
+          <AssistantView assistant={assistant} ltext={ltext} lang={lang} t={t} onOpen={onOpen} seed={seed} clearSeed={() => setSeed(null)}
+            onNewDeck={async (d) => { await saveDeck(d); await refreshDecks(); setOpenDeck(d.id); setTab('decks'); setToast(t('eh_created')); setTimeout(() => setToast(''), 2500); }} />
         ) : null}
         {tab === 'info' && <InfoView t={t} lang={lang} setLang={setLang} status={status} manifest={data?.manifest} onUpdate={() => sync(lang)} usage={usage} />}
       </main>

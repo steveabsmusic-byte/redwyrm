@@ -1,6 +1,6 @@
 // Service worker: guscio dell'app sempre disponibile offline + cache delle immagini già viste.
 // Il database delle carte vive in IndexedDB (vedi src/lib/db.js), non qui.
-const SHELL = 'pw-shell-v7';
+const SHELL = 'pw-shell-v8';
 const IMAGES = 'pw-img-v2';
 const MAX_IMAGES = 1500;
 
@@ -26,7 +26,10 @@ self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => ![SHELL, IMAGES].includes(k)).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
+// Tenere la cache sotto il limite costa (elenca tutte le immagini): lo si fa ogni 40 immagini nuove, non ogni volta.
+let added = 0;
 async function trim(cache) {
+  if (++added % 40) return;
   const keys = await cache.keys();
   for (let i = 0; i < keys.length - MAX_IMAGES; i++) await cache.delete(keys[i]);
 }

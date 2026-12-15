@@ -704,3 +704,12 @@ a.mkt-row:hover { border-color: rgba(240, 178, 74, .55); }
 .oauth-apple { background: #000; color: #fff; border-color: #333; }
 .oauth small { text-align: center; }
 .gis-btn { display: flex; justify-content: center; min-height: 44px; }
+
+/* ===================== EDHREC e bracket ===================== */
+.edhrec .bracket-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
+.edhrec .br-n { opacity: .65; font-weight: 500; margin-left: 2px; }
+.edhrec .br-help { margin: 4px 0 10px; }
+.edhrec > .btn.primary { margin: 4px 0 10px; }
+.edhrec .group h3 small { color: var(--muted); font-weight: 500; }
+.edhrec .credit a { color: var(--amber); }
+.btn.on { border-color: var(--amber); color: var(--amber); }

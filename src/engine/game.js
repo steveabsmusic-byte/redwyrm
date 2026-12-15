@@ -80,6 +80,53 @@ export class Rules {
     }
     return n;
   }
+  /** Quanti permanenti di un tipo ("artifact", "other creature", "basic land", "Elf"...) controlla pid. */
+  countType(s, pid, type, except = null) {
+    let t = String(type).trim();
+    let other = false;
+    if (/^other /i.test(t)) { other = true; t = t.slice(6); }
+    return s.battlefield.filter((i) => s.objects[i].controller === pid && !(other && i === except) && this.matchesWord(s, i, t)).length;
+  }
+  /** Una parola di tipo/sottotipo/colore ("artifact", "basic land", "noncreature", "Dragon", "red") vale per l'oggetto? */
+  matchesWord(s, iid, word) {
+    const w = String(word).trim().toLowerCase();
+    if (!w || w === 'any' || w === 'permanent' || w === 'spell') return true;
+    if (w.startsWith('non')) return !this.matchesWord(s, iid, w.replace(/^non-?/, ''));
+    const colors = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' };
+    const c = this.card(s, iid);
+    if (colors[w]) return (c?.c || []).includes(colors[w]);
+    if (w === 'multicolored') return (c?.c || []).length > 1;
+    if (w === 'colorless') return !(c?.c || []).length;
+    if (w === 'historic') return this.matchesWord(s, iid, 'artifact') || this.matchesWord(s, iid, 'legendary') || this.matchesWord(s, iid, 'saga');
+    if (w === 'basic land') return this.is(s, iid, 'Basic') && this.is(s, iid, 'Land');
+    const cap = w.charAt(0).toUpperCase() + w.slice(1);
+    if (['Creature', 'Artifact', 'Enchantment', 'Land', 'Planeswalker', 'Instant', 'Sorcery', 'Battle'].includes(cap)) return this.is(s, iid, cap);
+    if (new RegExp(`\\b${cap}\\b`).test(this.typeLine(s, iid))) return true;
+    return cap !== 'Legendary' && this.is(s, iid, 'Creature') && this.info(s, iid).keywords.has('changeling');
+  }
+  /** Filtro di una riduzione di costo ("instant and sorcery", "noncreature", "artifact", "dragon"). */
+  spellMatches(s, iid, filter) {
+    const f = String(filter || 'any').toLowerCase().replace(/ spells?$/, '');
+    if (f === 'any') return true;
+    if (/ (and|or) /.test(f)) return f.split(/,? (?:and|or) |, /).some((w) => this.matchesWord(s, iid, w));
+    return f.split(/,\s*| /).filter(Boolean).every((w) => this.matchesWord(s, iid, w));
+  }
+  /** Forza/costituzione e abilità che dipendono da conteggi (Construct, metalcraft, "uguale al numero di..."). */
+  dyn(s, iid) {
+    const res = { base: null, baseT: null, p: 0, t: 0, kws: [] };
+    const o = s.objects[iid];
+    if (!o || o.zone !== 'battlefield') return res;
+    for (const st of this.info(s, iid).statics) {
+      if (st.kind === 'selfPT') {
+        const n = st.count.hand ? s.players[o.controller].hand.length : this.countType(s, o.controller, `${st.count.other ? 'other ' : ''}${st.count.type}`, iid);
+        res.base = n; if (!st.powerOnly) res.baseT = n;
+      } else if (st.kind === 'selfPump') {
+        if (st.per) { const n = this.countType(s, o.controller, st.per, iid); res.p += st.p * n; res.t += st.t * n; }
+        else if (st.cond && this.countType(s, o.controller, st.cond.type) >= st.cond.min) { res.p += st.p; res.t += st.t; if (st.kw) res.kws.push(st.kw); if (st.kw2) res.kws.push(st.kw2); }
+      }
+    }
+    return res;
+  }
   /** Contributi statici di altri permanenti: anthem, Aure, Equipaggiamenti. */
   contrib(s, iid) {
     const res = { p: 0, t: 0, kws: new Set() };
@@ -96,7 +143,7 @@ export class Rules {
           if (so.controller !== o.controller || (st.others && src === iid)) continue;
           if (isCre === null) isCre = this.is(s, iid, 'Creature');
           ok = isCre;
-          if (ok && st.subtype) ok = new RegExp(`\\b${st.subtype}\\b`).test(this.typeLine(s, iid).split('—')[1] || '');
+          if (ok && st.subtype) ok = new RegExp(`\\b${st.subtype}\\b`).test(this.typeLine(s, iid).split('—')[1] || '') || this.info(s, iid).keywords.has('changeling');
           if (ok && st.color) ok = (this.card(s, iid)?.c || []).includes(st.color);
         } else if (st.kind === 'attached') ok = so.attachedTo === iid;
         if (!ok) continue;
@@ -109,10 +156,10 @@ export class Rules {
   kw(s, iid, k) {
     const o = s.objects[iid];
     if (!o) return false;
-    return this.info(s, iid).keywords.has(k) || o.mods.some((m) => m.kw === k || m.kw2 === k) || this.contrib(s, iid).kws.has(k);
+    return this.info(s, iid).keywords.has(k) || o.mods.some((m) => m.kw === k || m.kw2 === k) || this.contrib(s, iid).kws.has(k) || this.dyn(s, iid).kws.includes(k);
   }
-  power(s, iid) { const c = this.card(s, iid); const o = s.objects[iid]; return (Number.parseInt(c.p, 10) || 0) + o.counters + o.mods.reduce((a, m) => a + (m.p || 0), 0) + this.contrib(s, iid).p; }
-  toughness(s, iid) { const c = this.card(s, iid); const o = s.objects[iid]; return (Number.parseInt(c.t, 10) || 0) + o.counters + o.mods.reduce((a, m) => a + (m.t || 0), 0) + this.contrib(s, iid).t; }
+  power(s, iid) { const c = this.card(s, iid); const o = s.objects[iid]; const d = this.dyn(s, iid); return (d.base ?? (Number.parseInt(c.p, 10) || 0)) + d.p + o.counters + o.mods.reduce((a, m) => a + (m.p || 0), 0) + this.contrib(s, iid).p; }
+  toughness(s, iid) { const c = this.card(s, iid); const o = s.objects[iid]; const d = this.dyn(s, iid); return (d.baseT ?? (Number.parseInt(c.t, 10) || 0)) + d.t + o.counters + o.mods.reduce((a, m) => a + (m.t || 0), 0) + this.contrib(s, iid).t; }
   creatures(s, pid) { return s.battlefield.filter((i) => s.objects[i].controller === pid && this.is(s, i, 'Creature')); }
   value(s, n, x, ctx, pid) {
     if (n == null) return 0;
@@ -185,7 +232,14 @@ export class Rules {
   }
   /** Fonti di mana disponibili: terre e permanenti con abilità di mana {T} senza altri costi. */
   sources(s, pid) {
-    return s.battlefield.filter((i) => s.objects[i].controller === pid && this.info(s, i).mana.length && this.canTap(s, i));
+    const rules = this.tapOtherRules(s, pid);
+    return s.battlefield.filter((i) => s.objects[i].controller === pid && ((this.info(s, i).mana.length && this.canTap(s, i)) || (!s.objects[i].tapped && rules.some((r) => this.matchesWord(s, i, r.type)))));
+  }
+  /** Abilità di mana "tappa un tuo X: aggiungi..." dei permanenti di pid (es. Urza, Lord High Artificer). */
+  tapOtherRules(s, pid) {
+    const out = [];
+    for (const i of s.battlefield) if (s.objects[i].controller === pid) for (const r of this.info(s, i).manaTapOther || []) out.push({ ...r, from: i });
+    return out;
   }
   parseCost(mc) {
     const need = { W: 0, U: 0, B: 0, R: 0, G: 0, C: 0, generic: 0, hybrid: [], x: 0 };
@@ -203,21 +257,38 @@ export class Rules {
   }
   manaOptions(s, iid, pid) {
     const out = [];
+    for (const r of this.tapOtherRules(s, pid)) {
+      if (s.objects[iid].tapped || !this.matchesWord(s, iid, r.type)) continue;
+      if (r.produce) out.push({ mana: r.produce, pain: 0 }); else for (const c of r.choice) out.push({ mana: [c], pain: 0 });
+    }
+    if (!this.canTap(s, iid)) return out;
     for (const m of this.info(s, iid).mana) {
       const pain = m.pain || 0;
       if (m.produce) out.push({ mana: m.produce, pain });
       else if (m.choice) for (const c of m.choice) out.push({ mana: [c], pain });
       else if (m.identity) for (const c of s.players[pid].identity || []) out.push({ mana: [c], pain }); // 903.4f: senza comandante non produce mana
+      else if (m.chosen && s.objects[iid].chosenColor) out.push({ mana: [s.objects[iid].chosenColor], pain });
     }
     return out.sort((a, b) => a.pain - b.pain);
   }
   /** Prova a pagare: prima la riserva di mana, poi tappa fonti. Ritorna il piano o null. */
-  planPayment(s, pid, mc, x = 0, extraGeneric = 0, exclude = null) {
+  planPayment(s, pid, mc, x = 0, extraGeneric = 0, exclude = null, spell = null) {
     const need = this.parseCost(mc);
-    need.generic += need.x * x + extraGeneric;
+    need.generic = Math.max(0, need.generic + need.x * x + extraGeneric); // le riduzioni toccano solo il generico (601.2f)
     const pool = { ...s.players[pid].pool };
     const srcs = this.sources(s, pid).filter((i) => i !== exclude).map((i) => ({ iid: i, opts: this.manaOptions(s, i, pid) })).filter((z) => z.opts.length)
       .sort((a, b) => Math.min(...a.opts.map((o) => o.pain)) - Math.min(...b.opts.map((o) => o.pain)) || a.opts.length - b.opts.length);
+    // Convoke (702.51) e Improvise (702.126): creature e artefatti stappati aiutano a pagare, dopo le fonti normali
+    if (spell != null) {
+      const kws = this.info(s, spell).keywords;
+      const have = new Set(srcs.map((z) => z.iid));
+      for (const i of s.battlefield) {
+        const o = s.objects[i];
+        if (o.controller !== pid || o.tapped || have.has(i) || i === exclude) continue;
+        if (kws.has('convoke') && this.is(s, i, 'Creature')) srcs.push({ iid: i, opts: [...(this.card(s, i)?.c || []).map((c) => ({ mana: [c], pain: 0 })), { mana: ['C'], pain: 0 }], alt: true });
+        else if (kws.has('improvise') && this.is(s, i, 'Artifact')) srcs.push({ iid: i, opts: [{ mana: ['C'], pain: 0 }], alt: true });
+      }
+    }
     const reqs = [];
     for (const c of COLORS) for (let k = 0; k < need[c]; k++) reqs.push([c]);
     for (const [a, b] of need.hybrid) reqs.push(b === 'two' ? [a, '2'] : [a, b]);
@@ -284,7 +355,9 @@ export class Rules {
       else if (u.lands === 'max2') tapped = lands.length > 2;
       else if (u.basics) tapped = lands.filter((i) => /\bBasic\b/.test(this.typeLine(s, i))).length < u.basics;
       else if (u.types) tapped = !lands.some((i) => u.types.some((ty) => new RegExp(`\\b${ty}\\b`).test(this.typeLine(s, i))));
+      else if (u.legendaryCreature) tapped = !s.battlefield.some((i) => s.objects[i].controller === controller && this.is(s, i, 'Legendary') && this.is(s, i, 'Creature'));
     }
+    if (info.chooseColor) this.pushDecision(s, { kind: 'chooseColor', player: controller, iid, cid: o.cid, options: ['W', 'U', 'B', 'R', 'G'].filter((c) => c !== info.chooseColor.except) });
     o.tapped = tapped;
     if (info.entersCounters) o.counters += info.entersCounters === 'X' ? x : info.entersCounters;
     if (this.is(s, iid, 'Planeswalker')) o.loyalty = Number.parseInt(this.card(s, iid)?.l, 10) || 0;
@@ -347,7 +420,14 @@ export class Rules {
     s.trigQueue.sort((a, b) => (a.controller === s.active ? 0 : 1) - (b.controller === s.active ? 0 : 1));
     while (s.trigQueue.length && !s.decision && s.winner == null) {
       const q = s.trigQueue.shift();
-      const effects = q.trig.effects;
+      if (q.trig.modes && q.mode == null) {
+        // innesco modale (700.2): il controllore sceglie il modo quando lo mette in pila; contano solo i modi con bersagli validi
+        const options = q.trig.modes.map((fx, i) => i).filter((i) => this.targetSpecs(q.trig.modes[i]).every((sp) => sp.optional || this.allTargets(s, sp, q.controller, q.source).length));
+        if (!options.length) { this.log(s, 'noTargets', { cid: q.cid }); continue; }
+        s.decision = { kind: 'chooseMode', player: q.controller, q, options, texts: q.trig.modeTexts, cid: q.cid, name: q.tokenName };
+        break;
+      }
+      const effects = q.mode != null ? q.trig.modes[q.mode] : q.trig.effects;
       const item = { sid: s.nextStack++, kind: 'ability', source: q.source, cid: q.cid, tokenName: q.tokenName, controller: q.controller, effects, text: q.trig.text, targets: [], eventIid: q.eventIid, optional: !!effects?.[0]?.optional };
       const specs = this.targetSpecs(effects);
       if (!specs.length) { s.stack.push(item); this.log(s, 'trigger', { pid: q.controller, cid: q.cid, name: q.tokenName }); continue; }
@@ -445,10 +525,32 @@ export class Rules {
   // ------------------------------------------------------------- azioni disponibili
   canSorcery(s, pid) { return s.active === pid && (s.step === 'main1' || s.step === 'main2') && s.stack.length === 0 && !s.decision; }
   landsAllowed(s, pid) { return 1 + s.battlefield.filter((i) => s.objects[i].controller === pid && this.info(s, i).statics.some((st) => st.kind === 'extraLand')).length; }
-  castCost(s, pid, iid) { const o = s.objects[iid]; return o.zone === 'command' ? 2 * (s.players[pid].cmdCasts[o.cid] || 0) : 0; }
+  /** Mana generico in più (o in meno, se negativo) per lanciare: tassa del comandante, riduzioni, affinità, tasse altrui. */
+  castCost(s, pid, iid) {
+    const o = s.objects[iid];
+    let extra = o.zone === 'command' ? 2 * (s.players[pid].cmdCasts[o.cid] || 0) : 0;
+    for (const src of s.battlefield) {
+      for (const st of this.info(s, src).statics) {
+        if (st.kind !== 'costMod') continue;
+        const ctl = s.objects[src].controller;
+        if ((st.who === 'you' && ctl !== pid) || (st.who === 'opp' && ctl === pid)) continue;
+        if (this.spellMatches(s, iid, st.filter)) extra += st.n;
+      }
+    }
+    const info = this.info(s, iid);
+    for (const st of info.statics) {
+      if (st.kind !== 'selfCost') continue;
+      if (st.per) extra -= st.n * this.countType(s, pid, st.per);
+      else if (st.ifAny && this.countType(s, pid, st.ifAny) > 0) extra -= st.n;
+    }
+    if (info.keywords.has('affinity for artifacts')) extra -= this.countType(s, pid, 'artifact');
+    return extra;
+  }
   castable(s, pid, iid) {
     const o = s.objects[iid];
-    if (!o || !(o.zone === 'hand' || o.zone === 'command') || o.owner !== pid) return false;
+    if (!o || o.owner !== pid) return false;
+    const fb = o.zone === 'graveyard' && this.info(s, iid).flashback;
+    if (!(o.zone === 'hand' || o.zone === 'command' || fb)) return false;
     if (this.is(s, iid, 'Land')) return false;
     const instant = this.is(s, iid, 'Instant') || this.kw(s, iid, 'flash');
     if (!instant && !this.canSorcery(s, pid)) return false;
@@ -456,7 +558,11 @@ export class Rules {
     const modes = info.modes ? info.modes.map((_, i) => i) : [null];
     const ok = modes.some((m) => this.targetSpecs(this.spellEffects(s, iid, m)).every((sp) => sp.optional || this.allTargets(s, sp, pid, iid).length));
     if (!ok) return false;
-    return !!this.planPayment(s, pid, this.card(s, iid).mc, 0, this.castCost(s, pid, iid));
+    const ac = info.addCost;
+    if (ac?.sacrifice && !this.sacrificeOptions(s, pid, ac.sacrifice, iid).length) return false;
+    if (ac?.discard && s.players[pid].hand.filter((i) => i !== iid).length < ac.discard) return false;
+    if (ac?.life && s.players[pid].life < ac.life) return false;
+    return !!this.planPayment(s, pid, fb ? fb.mana : this.card(s, iid).mc, 0, this.castCost(s, pid, iid), null, iid);
   }
   /** Un'abilità attivata è utilizzabile ora? (costi pagabili, tempi giusti, bersagli esistenti) */
   canActivate(s, pid, iid, idx) {
@@ -477,8 +583,30 @@ export class Rules {
     if (c.discard && s.players[pid].hand.length < c.discard) return false;
     if (c.sacrifice && !this.sacrificeOptions(s, pid, c.sacrifice, iid).length) return false;
     if (c.tapCreature && !this.creatures(s, pid).some((i) => i !== iid && !s.objects[i].tapped)) return false;
+    if (c.tapOther && this.tapOtherChoice(s, pid, c, iid).length < (c.tapOther.n || 1)) return false;
     if (ab.effects && this.targetSpecs(ab.effects).some((sp) => !sp.optional && !this.allTargets(s, sp, pid, iid).length)) return false;
     return !!this.planPayment(s, pid, c.mana, 0, 0, c.tap ? iid : null);
+  }
+  /** Permanenti da tappare per un costo "Tap N untapped X you control": prima quelli che servono meno. */
+  tapOtherChoice(s, pid, c, source) {
+    return s.battlefield.filter((i) => s.objects[i].controller === pid && !s.objects[i].tapped && !(c.tap && i === source) && this.matchesWord(s, i, c.tapOther.type))
+      .sort((a, b) => (this.info(s, a).mana.length ? 1 : 0) - (this.info(s, b).mana.length ? 1 : 0) || (this.is(s, a, 'Creature') ? 1 : 0) - (this.is(s, b, 'Creature') ? 1 : 0));
+  }
+  /** Ciclo (702.29): dalla mano, in qualsiasi momento in cui si ha priorità. */
+  canCycle(s, pid, iid) {
+    const cy = this.info(s, iid).cycling;
+    return !!cy && s.objects[iid]?.zone === 'hand' && s.objects[iid].owner === pid && s.priority === pid && !s.decision && !!this.planPayment(s, pid, cy.mana);
+  }
+  cycle(s, pid, a) {
+    if (!this.canCycle(s, pid, a.iid)) return { ok: false, why: 'cant_cycle' };
+    const cy = this.info(s, a.iid).cycling;
+    this.pay(s, pid, this.planPayment(s, pid, cy.mana));
+    const cid = s.objects[a.iid].cid;
+    this.move(s, a.iid, 'graveyard');
+    s.stack.push({ sid: s.nextStack++, kind: 'ability', source: a.iid, cid, controller: pid, effects: cy.effects, text: 'Cycling', targets: [], x: 0 });
+    this.log(s, 'cycle', { pid, cid });
+    s.passes = 0;
+    return this.afterAction(s);
   }
   sacrificeOptions(s, pid, what, except) {
     return s.battlefield.filter((i) => s.objects[i].controller === pid && !(what.another && i === except)
@@ -492,7 +620,8 @@ export class Rules {
     const p = s.players[pid];
     const acts = [{ type: 'pass' }];
     if (this.canSorcery(s, pid) && p.landsPlayed < this.landsAllowed(s, pid)) for (const iid of p.hand) if (this.is(s, iid, 'Land')) acts.push({ type: 'playLand', iid });
-    for (const iid of [...p.hand, ...p.command]) if (this.castable(s, pid, iid)) acts.push({ type: 'cast', iid });
+    for (const iid of [...p.hand, ...p.command, ...p.graveyard]) if (this.castable(s, pid, iid)) acts.push({ type: 'cast', iid });
+    for (const iid of p.hand) if (this.canCycle(s, pid, iid)) acts.push({ type: 'cycle', iid });
     for (const iid of s.battlefield) {
       if (s.objects[iid].controller !== pid) continue;
       this.info(s, iid).abilities.forEach((ab, idx) => { if (!ab.mana && this.canActivate(s, pid, iid, idx)) acts.push({ type: 'activate', iid, idx }); });
@@ -528,6 +657,7 @@ export class Rules {
       }
       case 'cast': return this.cast(s, pid, a);
       case 'activate': return this.activate(s, pid, a);
+      case 'cycle': return this.cycle(s, pid, a);
       case 'tapMana': {
         if (!this.sources(s, pid).includes(a.iid)) return { ok: false, why: 'cant_tap' };
         const opts = this.manaOptions(s, a.iid, pid);
@@ -551,15 +681,22 @@ export class Rules {
     const targets = a.targets || [];
     if (specs.length !== targets.length || specs.some((sp, i) => !this.validTarget(s, sp, targets[i], pid, a.iid))) return { ok: false, why: 'bad_targets', specs };
     const x = info.xSpell ? Math.max(0, a.x | 0) : 0;
-    const plan = this.planPayment(s, pid, this.card(s, a.iid).mc, x, this.castCost(s, pid, a.iid));
+    const ac = info.addCost;
+    if (ac?.discard && (!a.discard || a.discard.length !== ac.discard || a.discard.some((i) => i === a.iid || !s.players[pid].hand.includes(i)))) return { ok: false, why: 'choose_discard', n: ac.discard };
+    if (ac?.sacrifice && (!a.sacrifice || !this.sacrificeOptions(s, pid, ac.sacrifice, a.iid).includes(a.sacrifice))) return { ok: false, why: 'choose_sacrifice' };
+    const flashback = o.zone === 'graveyard';
+    const plan = this.planPayment(s, pid, flashback ? info.flashback.mana : this.card(s, a.iid).mc, x, this.castCost(s, pid, a.iid), ac?.sacrifice ? a.sacrifice : null, a.iid);
     if (!plan) return { ok: false, why: 'cant_pay' };
     this.pay(s, pid, plan);
+    if (ac?.life) s.players[pid].life -= ac.life;
+    for (const i of ac?.discard ? a.discard : []) this.move(s, i, 'graveyard');
+    if (ac?.sacrifice) this.move(s, a.sacrifice, 'graveyard');
     if (o.zone === 'command') s.players[pid].cmdCasts[o.cid] = (s.players[pid].cmdCasts[o.cid] || 0) + 1;
     const from = this.zoneArr(s, o);
     from.splice(from.indexOf(a.iid), 1);
     o.zone = 'stack';
     const spellLike = this.is(s, a.iid, 'Instant') || this.is(s, a.iid, 'Sorcery');
-    s.stack.push({ sid: s.nextStack++, kind: 'spell', iid: a.iid, controller: pid, effects, targets, x, mode: a.mode, manual: spellLike && !effects ? info.manual : null });
+    s.stack.push({ sid: s.nextStack++, kind: 'spell', iid: a.iid, controller: pid, effects, targets, x, mode: a.mode, manual: spellLike && !effects ? info.manual : null, flashback });
     this.log(s, 'cast', { pid, cid: o.cid, targets });
     for (const tr of info.triggers) if (tr.ev === 'castSelf') this.queue(s, a.iid, tr, pid, {});
     this.fire(s, 'cast', { pid, creature: this.is(s, a.iid, 'Creature'), instantSorcery: spellLike });
@@ -585,6 +722,11 @@ export class Rules {
     if (c.life) s.players[pid].life -= c.life;
     if (c.removeCounters) o.counters -= c.removeCounters;
     if (c.tapCreature) s.objects[a.tapCreature].tapped = true;
+    if (c.tapOther) {
+      const pick = (a.tapOther || []).filter((i) => this.tapOtherChoice(s, pid, c, a.iid).includes(i));
+      for (const i of this.tapOtherChoice(s, pid, c, a.iid)) { if (pick.length >= (c.tapOther.n || 1)) break; if (!pick.includes(i)) pick.push(i); }
+      for (const i of pick.slice(0, c.tapOther.n || 1)) s.objects[i].tapped = true;
+    }
     for (const i of a.discard || []) this.move(s, i, 'graveyard');
     if (c.sacrifice) this.move(s, a.sacrifice, 'graveyard');
     if (ab.loyalty) {
@@ -630,7 +772,7 @@ export class Rules {
       const permanent = !(this.is(s, it.iid, 'Instant') || this.is(s, it.iid, 'Sorcery'));
       if (allIllegal) { // 608.2b: tutti i bersagli non più validi, la magia non si risolve
         this.log(s, 'fizzle', { cid: o.cid });
-        o.zone = 'temp'; this.toOwnerZone(s, it.iid, 'graveyard');
+        o.zone = 'temp'; this.toOwnerZone(s, it.iid, it.flashback ? 'exile' : 'graveyard');
         return;
       }
       if (permanent) {
@@ -642,7 +784,7 @@ export class Rules {
         this.enter(s, it.iid, it.controller, { x: it.x });
       } else {
         this.log(s, 'resolve', { cid: o.cid, manual: !it.effects });
-        o.zone = 'temp'; this.toOwnerZone(s, it.iid, 'graveyard');
+        o.zone = 'temp'; this.toOwnerZone(s, it.iid, it.flashback ? 'exile' : 'graveyard');
         if (it.effects) this.applyEffects(s, it.effects, it.targets, it.controller, it.iid, it.x, {});
         else this.pushDecision(s, { kind: 'manualResolve', player: it.controller, cid: o.cid, text: it.manual });
       }
@@ -743,7 +885,12 @@ export class Rules {
         case 'counter': {
           const it = s.stack.find((z) => z.sid === t.stack);
           if (it && it.kind === 'spell' && this.info(s, it.iid).uncounterable) { this.log(s, 'uncounterable', { cid: s.objects[it.iid].cid }); break; }
-          if (it) { s.stack.splice(s.stack.indexOf(it), 1); this.toOwnerZone(s, it.iid, 'graveyard'); this.log(s, 'countered', { cid: s.objects[it.iid].cid }); }
+          if (it && e.unless != null) {
+            // "a meno che il suo controllore paghi {N}": decide chi ha lanciato la magia
+            const due = this.value(s, e.unless, x, ctx, controller);
+            if (due > 0 && this.planPayment(s, it.controller, `{${due}}`)) { pause({ kind: 'payOrCounter', player: it.controller, sid: it.sid, n: due, cid: s.objects[it.iid].cid }); return; }
+          }
+          if (it) { s.stack.splice(s.stack.indexOf(it), 1); this.toOwnerZone(s, it.iid, it.flashback ? 'exile' : 'graveyard'); this.log(s, 'countered', { cid: s.objects[it.iid].cid }); }
           break;
         }
         case 'tap': if (subj?.iid) s.objects[subj.iid].tapped = true; break;
@@ -754,6 +901,11 @@ export class Rules {
         case 'countersAll': for (const iid of this.creatures(s, controller)) if (!(e.other && iid === source)) s.objects[iid].counters += n; break;
         case 'token': for (let k2 = 0; k2 < n; k2++) this.makeToken(s, controller, e); break;
         case 'tokenArt': for (let k2 = 0; k2 < n; k2++) this.makeArtifactToken(s, controller, e.kind, e.tapped); break;
+        case 'manualStep': {
+          // frase che il motore non sa eseguire: il giocatore la applica con gli strumenti manuali, poi si continua
+          pause({ kind: 'manualResolve', player: controller, cid: s.objects[source]?.cid ?? null, name: s.objects[source]?.token?.n, text: [e.text], step: true });
+          return;
+        }
         case 'scry': case 'surveil': {
           const iids = s.players[controller].library.slice(0, n);
           if (!iids.length) break;
@@ -785,12 +937,12 @@ export class Rules {
           const who = e.who === 'you' ? [controller] : e.who === 'each player' ? [s.active, other(s.active)] : t ? [t.player] : [other(controller)];
           const pend = [];
           for (const pid of who) {
-            const opts = this.sacrificeOptions(s, pid, { what: e.what });
-            if (opts.length <= n) { for (const i of opts) this.move(s, i, 'graveyard'); continue; }
+            const opts = this.sacrificeOptions(s, pid, { what: e.what, another: e.another }, source);
+            if (opts.length <= n) { for (const i of opts) this.move(s, i, e.dest || 'graveyard'); continue; }
             pend.push({ pid, n, what: e.what });
           }
           if (!pend.length) break;
-          pause({ kind: 'sacrifice', player: pend[0].pid, n: pend[0].n, what: pend[0].what, pending: pend.slice(1) });
+          pause({ kind: 'sacrifice', player: pend[0].pid, n: pend[0].n, what: pend[0].what, another: e.another, except: source, dest: e.dest, pending: pend.slice(1) });
           return;
         }
         case 'sacSelf': if (s.objects[source]?.zone === 'battlefield') this.move(s, source, 'graveyard'); break;
@@ -816,7 +968,8 @@ export class Rules {
   }
   makeToken(s, pid, e) {
     const kws = e.kws.map((k) => k[0].toUpperCase() + k.slice(1)).join(', ');
-    const token = { id: `token:${e.p}/${e.t}/${e.subtypes}/${e.kws.join(',')}/${e.artifact ? 'a' : ''}`, n: e.subtypes, tl: `Token ${e.artifact ? 'Artifact ' : ''}Creature — ${e.subtypes}`, p: String(e.p), t: String(e.t), c: e.colors, mc: '', ot: kws };
+    const ot = [kws, e.text].filter(Boolean).join('\n');
+    const token = { id: `token:${e.p}/${e.t}/${e.subtypes}/${e.kws.join(',')}/${e.artifact ? 'a' : ''}/${e.text || ''}`, n: e.subtypes, tl: `Token ${e.artifact ? 'Artifact ' : ''}Creature — ${e.subtypes}`, p: String(e.p), t: String(e.t), c: e.colors, mc: '', ot };
     const iid = `o${s.nextId++}`;
     s.objects[iid] = { iid, cid: null, token, owner: pid, controller: pid, zone: 'battlefield', tapped: !!e.tapped, sick: true, damage: 0, counters: 0, mods: [], used: {} };
     s.battlefield.push(iid);
@@ -1083,6 +1236,30 @@ export class Rules {
         s.priority = s.active; s.passes = 0;
         return { ok: true };
       }
+      case 'payOrCounter': {
+        if (a.type !== 'payOrCounter') return { ok: false, why: 'bad' };
+        this.closeDecision(s);
+        const it = s.stack.find((z) => z.sid === d.sid);
+        const plan = a.pay && this.planPayment(s, pid, `{${d.n}}`);
+        if (plan) { this.pay(s, pid, plan); this.log(s, 'paidTax', { pid, n: d.n }); }
+        else if (it) { s.stack.splice(s.stack.indexOf(it), 1); this.toOwnerZone(s, it.iid, it.flashback ? 'exile' : 'graveyard'); this.log(s, 'countered', { cid: s.objects[it.iid].cid }); }
+        this.continueRest(s, d.rest);
+        return { ok: true };
+      }
+      case 'chooseColor': {
+        if (a.type !== 'chooseColor' || !d.options.includes(a.color)) return { ok: false, why: 'bad' };
+        if (s.objects[d.iid]) s.objects[d.iid].chosenColor = a.color;
+        this.log(s, 'chooseColor', { pid, cid: d.cid, color: a.color });
+        this.closeDecision(s);
+        return { ok: true };
+      }
+      case 'chooseMode': {
+        if (a.type !== 'chooseMode' || !d.options.includes(a.mode)) return { ok: false, why: 'bad' };
+        s.decision = null;
+        s.trigQueue.unshift({ ...d.q, mode: a.mode });
+        this.flushTriggers(s);
+        return { ok: true };
+      }
       case 'chooseTargets': {
         const t = a.targets || [];
         if (t.length !== d.specs.length || d.specs.some((sp, i) => !this.validTarget(s, sp, t[i], pid, d.item.source))) return { ok: false, why: 'bad_targets' };
@@ -1112,10 +1289,10 @@ export class Rules {
         return { ok: true };
       }
       case 'sacrifice': {
-        const opts = this.sacrificeOptions(s, pid, { what: d.what });
+        const opts = this.sacrificeOptions(s, pid, { what: d.what, another: d.another }, d.except);
         if (!a.iids || a.iids.length !== d.n || a.iids.some((i) => !opts.includes(i))) return { ok: false, why: 'choose_sacrifice', n: d.n };
-        for (const i of a.iids) this.move(s, i, 'graveyard');
-        this.log(s, 'sacrificed', { pid, n: d.n });
+        for (const i of a.iids) this.move(s, i, d.dest || 'graveyard');
+        this.log(s, d.dest === 'hand' ? 'returnedOwn' : 'sacrificed', { pid, n: d.n });
         const next = (d.pending || [])[0];
         if (next) { s.decision = { ...d, player: next.pid, n: next.n, what: next.what, pending: d.pending.slice(1) }; return { ok: true }; }
         this.closeDecision(s);
@@ -1175,6 +1352,7 @@ export class Rules {
         if (a.type !== 'done') return { ok: false, why: 'bad' };
         this.closeDecision(s);
         s.priority = s.active; s.passes = 0;
+        this.continueRest(s, d.rest);
         return { ok: true };
       }
       default: return { ok: false, why: 'bad' };
@@ -1199,6 +1377,9 @@ export class Rules {
       case 'tap': if (o && o.controller === pid) o.tapped = !o.tapped; break;
       case 'ability': if (o && o.controller === pid) { this.log(s, 'manualAbility', { pid, cid: o.cid }); if (a.tap) o.tapped = true; } break;
       case 'token': this.makeToken(s, pid, { p: a.p | 0 || 1, t: a.t | 0 || 1, subtypes: 'Token', kws: [], colors: [] }); break;
+      case 'mill': { const top = s.players[pid].library[0]; if (top) this.move(s, top, 'graveyard'); break; }
+      case 'shuffle': shuffle(s.players[pid].library); break;
+      case 'mana': if (COLORS.includes(a.color)) s.players[pid].pool[a.color]++; break;
       default: return { ok: false, why: 'bad' };
     }
     this.log(s, 'manual', { pid, op: a.op, n: a.n, target: t });

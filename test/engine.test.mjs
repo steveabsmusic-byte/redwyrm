@@ -233,6 +233,64 @@ t('effetti statici: anthem, auree, equipaggiamenti, magie modali, ricerca', () =
   const merchant = fake('Gray Merchant of Asphodel', 'When Gray Merchant of Asphodel enters, each opponent loses X life, where X is your devotion to black. You gain life equal to the life lost this way.', 'Creature — Zombie');
   assert.deepEqual(merchant.etb, [{ op: 'loseLife', n: { devotion: ['B'] }, each: true }, { op: 'gain', n: { lost: true } }]);
 });
+t('Urza: tappa un artefatto per {U}, il Costrutto cresce con gli artefatti', () => {
+  const s = game({ [id('Urza, Lord High Artificer')]: 1, [id('Sol Ring')]: 2, [id('Island')]: 20, [id('Frogmite')]: 2 }, { [id('Plains')]: 30 });
+  keepBoth(s);
+  while (s.step !== 'main1') passBoth(s);
+  for (let k = 0; k < 4; k++) toBattlefield(s, 0, 'Island');
+  const urza = toHand(s, 0, 'Urza, Lord High Artificer');
+  assert.ok(R.act(s, 0, { type: 'cast', iid: urza }).ok);
+  passBoth(s); // Urza si risolve, l'innesco va in pila
+  passBoth(s); // si risolve l'innesco: pedina Costrutto
+  const cons = s.battlefield.find((i) => s.objects[i].token?.n === 'Construct');
+  assert.ok(cons, 'pedina Costrutto creata');
+  assert.equal(R.power(s, cons), 1, 'il Costrutto conta se stesso');
+  const ring = toBattlefield(s, 0, 'Sol Ring');
+  assert.equal(R.power(s, cons), 2);
+  // con le terre tappate, Urza paga {U} tappando un artefatto (anche il Costrutto appena creato)
+  for (const i of s.battlefield) if (s.objects[i].controller === 0 && R.is(s, i, 'Land')) s.objects[i].tapped = true;
+  s.objects[ring].tapped = true;
+  const plan = R.planPayment(s, 0, '{U}');
+  assert.ok(plan && plan.tap.length === 1 && plan.tap[0].iid === cons, 'il Costrutto paga {U} tramite Urza');
+});
+t('affinità per artefatti, tasse e riduzioni di costo, convocare', () => {
+  const s = game({ [id('Frogmite')]: 2, [id('Sol Ring')]: 4, [id('Thalia, Guardian of Thraben')]: 1, [id('Stoke the Flames')]: 1, [id('Grizzly Bears')]: 4, [id('Mountain')]: 20 }, { [id('Plains')]: 30 });
+  keepBoth(s);
+  while (s.step !== 'main1') passBoth(s);
+  const frog = toHand(s, 0, 'Frogmite');
+  assert.equal(R.castCost(s, 0, frog), 0);
+  for (let k = 0; k < 4; k++) { const r = toBattlefield(s, 0, 'Sol Ring'); s.objects[r].tapped = true; }
+  assert.equal(R.castCost(s, 0, frog), -4);
+  assert.ok(R.castable(s, 0, frog), 'Frogmite costa 0 con quattro artefatti');
+  assert.ok(R.act(s, 0, { type: 'cast', iid: frog }).ok);
+  passBoth(s);
+  toBattlefield(s, 0, 'Thalia, Guardian of Thraben');
+  const stoke = toHand(s, 0, 'Stoke the Flames');
+  assert.equal(R.castCost(s, 0, stoke), 1, 'Thalia: +1 alle non creature');
+  for (let k = 0; k < 2; k++) toBattlefield(s, 0, 'Mountain');
+  for (let k = 0; k < 3; k++) toBattlefield(s, 0, 'Grizzly Bears', { sick: true });
+  // {2}{R}{R} +1: due Montagne per {R}{R}, tre Orsi (anche appena entrati) per il generico
+  const plan = R.planPayment(s, 0, '{2}{R}{R}', 0, R.castCost(s, 0, stoke), null, stoke);
+  assert.ok(plan, 'convocare paga con le creature');
+  assert.equal(plan.tap.filter((x) => R.is(s, x.iid, 'Creature')).length >= 3, true);
+});
+t('frasi sconosciute: passo manuale e poi il resto dell\'effetto', () => {
+  const c = compileCard(C('Ponder'));
+  assert.equal(c.level, 'partial');
+  assert.equal(c.spell[0].op, 'manualStep');
+  assert.equal(c.spell[c.spell.length - 1].op, 'draw');
+  const s = game({ [id('Ponder')]: 1, [id('Island')]: 30 }, { [id('Plains')]: 30 });
+  keepBoth(s);
+  while (s.step !== 'main1') passBoth(s);
+  toBattlefield(s, 0, 'Island');
+  const p = toHand(s, 0, 'Ponder');
+  assert.ok(R.act(s, 0, { type: 'cast', iid: p }).ok);
+  const hand = s.players[0].hand.length;
+  passBoth(s);
+  assert.equal(s.decision?.kind, 'manualResolve');
+  assert.ok(R.act(s, 0, { type: 'done' }).ok);
+  assert.equal(s.players[0].hand.length, hand + 1, 'dopo il passo manuale pesca la carta');
+});
 t('vista per giocatore: mano avversaria nascosta', () => {
   const s = game({ [id('Mountain')]: 20 }, { [id('Plains')]: 20 });
   const v = R.view(s, 0);

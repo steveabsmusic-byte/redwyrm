@@ -238,7 +238,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
     if ((p.targets || []).length < specs.length) return setPend({ ...p, specs, targets: p.targets || [], step: 'targets' });
     setPend(null);
     const r = p.kind === 'cast'
-      ? act({ type: 'cast', iid: p.iid, targets: p.targets || [], x: p.x || 0, mode: p.mode })
+      ? act({ type: 'cast', iid: p.iid, targets: p.targets || [], x: p.x || 0, mode: p.mode, discard: p.discard, sacrifice: p.sacrifice })
       : act({ type: 'activate', iid: p.iid, idx: p.idx, targets: p.targets || [], x: p.x || 0, color: p.color, pair: p.pair, discard: p.discard, sacrifice: p.sacrifice, tapCreature: p.tapCreature });
     if (r && !r.ok) setMsg(r.why);
     return undefined;
@@ -246,9 +246,9 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
   const startCast = (iid) => {
     const inf = info(iid);
     let maxX = null;
-    if (inf.xSpell) { maxX = 0; while (maxX < 30 && R.planPayment(s, me, card(iid).mc, maxX + 1, R.castCost(s, me, iid))) maxX++; }
+    if (inf.xSpell) { maxX = 0; while (maxX < 30 && R.planPayment(s, me, card(iid).mc, maxX + 1, R.castCost(s, me, iid), null, iid)) maxX++; }
     setSel(null);
-    advance({ kind: 'cast', iid, modes: inf.modes, needX: inf.xSpell, maxX });
+    advance({ kind: 'cast', iid, modes: inf.modes, needX: inf.xSpell, maxX, discardN: inf.addCost?.discard || 0, sacWhat: inf.addCost?.sacrifice || null });
   };
   const startActivate = (iid, idx) => {
     const ab = info(iid).abilities[idx];
@@ -292,7 +292,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
     setMsg('');
     // passi di costo dell'azione in corso
     if (pend?.step === 'discard') {
-      if (o.zone === 'hand' && o.owner === me) {
+      if (o.zone === 'hand' && o.owner === me && !(pend.kind === 'cast' && iid === pend.iid)) {
         const list = pend.discard.includes(iid) ? pend.discard.filter((x) => x !== iid) : [...pend.discard, iid];
         if (list.length === pend.discardN) advance({ ...pend, discard: list }); else setPend({ ...pend, discard: list });
       }
@@ -313,7 +313,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
         return;
       }
       if (d.kind === 'sacrifice') {
-        if (R.sacrificeOptions(s, me, { what: d.what }).includes(iid)) setPick((p) => (p.includes(iid) ? p.filter((x) => x !== iid) : p.length < d.n ? [...p, iid] : p));
+        if (R.sacrificeOptions(s, me, { what: d.what, another: d.another }, d.except).includes(iid)) setPick((p) => (p.includes(iid) ? p.filter((x) => x !== iid) : p.length < d.n ? [...p, iid] : p));
         return;
       }
       if (d.kind === 'legend') { if (d.options.includes(iid)) act({ type: 'legend', keep: iid }); return; }
@@ -336,11 +336,14 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
     // azioni normali
     if ((o.zone === 'hand' || o.zone === 'command') && o.owner === me) {
       if (legal.some((a) => a.type === 'playLand' && a.iid === iid)) { act({ type: 'playLand', iid }); return; }
+      // con il Ciclo disponibile si sceglie dall'anteprima: lanciare o ciclare
+      if (legal.some((a) => a.type === 'cycle' && a.iid === iid)) { setZoom({ iid, right: true, pinned: true }); return; }
       if (legal.some((a) => a.type === 'cast' && a.iid === iid)) { startCast(iid); return; }
       setZoom({ iid, right: true, pinned: true });
       return;
     }
     if (o.zone === 'battlefield' && o.controller === me) { setSel(sel === iid ? null : iid); return; }
+    if (o.zone === 'graveyard' && o.owner === me && legal.some((a) => a.type === 'cast' && a.iid === iid)) { startCast(iid); return; } // Flashback
     setZoom({ iid, right: true, pinned: true });
   };
   const onPlayer = (pid) => { if (nextSpec) addTarget({ player: pid }); };
@@ -376,7 +379,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
     const pickable = (nextSpec && valid(nextSpec, { iid }))
       || (d?.kind === 'declareAttackers' && ((o.controller === me && R.canAttack(s, iid)) || (atkFocus && oppWalkers.includes(iid))))
       || (d?.kind === 'declareBlockers' && ((o.controller === me && creature && !o.tapped) || (o.attacking && pending && R.canBlock(s, pending, iid))))
-      || (d?.kind === 'sacrifice' && R.sacrificeOptions(s, me, { what: d.what }).includes(iid))
+      || (d?.kind === 'sacrifice' && R.sacrificeOptions(s, me, { what: d.what, another: d.another }, d.except).includes(iid))
       || (d?.kind === 'legend' && d.options.includes(iid))
       || (pend?.step === 'sacrifice' && R.sacrificeOptions(s, me, pend.sacWhat, pend.iid).includes(iid))
       || (pend?.step === 'tapCreature' && o.controller === me && iid !== pend.iid && !o.tapped && creature && onField);
@@ -489,6 +492,12 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
           </div>
         )}
         {(inf?.manual.length > 0 || inf?.guided.length > 0) && <p className="oracle small">✎ {t('manualBadge')}: {[...inf.guided, ...inf.manual].join(' · ')}</p>}
+        {pinned && o.zone === 'hand' && legal.some((a) => a.type === 'cycle' && a.iid === iid) && (
+          <div className="row wrap" onClick={(e) => e.stopPropagation()}>
+            {legal.some((a) => a.type === 'cast' && a.iid === iid) && <button className="btn primary" onClick={() => { setZoom(null); startCast(iid); }}>{t('castIt')}</button>}
+            <button className="btn" onClick={() => { setZoom(null); act({ type: 'cycle', iid }); }}>♻ {t('cycleIt')} <ManaCost cost={inf.cycling.mana} /></button>
+          </div>
+        )}
         {pinned && <span className="hint">✕</span>}
       </div>
     );
@@ -587,7 +596,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
         buttons = <button className="btn primary" disabled={pick.length !== d.n} onClick={() => { act({ type: d.kind, iids: pick }); setPick([]); }}>{t('confirm')}</button>;
         break;
       case 'sacrifice':
-        prompt = t('sacrificeN', { n: d.n });
+        prompt = t(d.dest === 'hand' ? 'returnOwnN' : 'sacrificeN', { n: d.n });
         buttons = <button className="btn primary" disabled={pick.length !== d.n} onClick={() => { act({ type: 'sacrifice', iids: pick }); setPick([]); }}>{t('confirm')}</button>;
         break;
       case 'shock':
@@ -613,8 +622,20 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
       case 'legend':
         prompt = t('legendQ');
         break;
+      case 'chooseColor':
+        prompt = `${nameOfCid(d.cid)} · ${t('chooseColorQ')}`;
+        buttons = <>{d.options.map((c) => <button key={c} className="btn" onClick={() => act({ type: 'chooseColor', color: c })}><ManaCost cost={`{${c}}`} /></button>)}</>;
+        break;
+      case 'payOrCounter':
+        prompt = t('payOrCounterQ', { c: nameOfCid(d.cid), n: d.n });
+        buttons = <><button className="btn" onClick={() => act({ type: 'payOrCounter', pay: false })}>{t('dontPay')}</button><button className="btn primary" onClick={() => act({ type: 'payOrCounter', pay: true })}>{t('payN', { n: d.n })}</button></>;
+        break;
+      case 'chooseMode':
+        prompt = `${nameOfCid(d.cid, d.name)} · ${t('chooseMode')}`;
+        buttons = <>{d.options.map((i) => <button key={i} className="btn" onClick={() => act({ type: 'chooseMode', mode: i })}>{d.texts?.[i] || `${i + 1}`}</button>)}</>;
+        break;
       case 'manualResolve':
-        prompt = `✎ ${t('manualTitle')}: ${nameOfCid(d.cid)}`;
+        prompt = `✎ ${t('manualTitle')}: ${nameOfCid(d.cid, d.name)}`;
         buttons = <button className="btn primary" onClick={() => act({ type: 'done' })}>{t('done')}</button>;
         break;
       default: break;
@@ -683,6 +704,9 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
               <button className="chip" onClick={() => manual('life', { n: -1, target: { player: me } })}>♥ −1</button>
               <button className="chip" onClick={() => manual('life', { n: -1, target: { player: opp } })}>♥ {O.name} −1</button>
               <button className="chip" onClick={() => manual('token', { p: 1, t: 1 })}>{t('m_token')}</button>
+              <button className="chip" onClick={() => manual('mill', { n: 1 })}>{t('m_mill')}</button>
+              <button className="chip" onClick={() => manual('shuffle', {})}>{t('m_shuffle')}</button>
+              {['W', 'U', 'B', 'R', 'G', 'C'].map((c) => <button key={c} className="chip" onClick={() => manual('mana', { color: c })}>+<ManaCost cost={`{${c}}`} /></button>)}
             </div>
             <p className="hint">{t('manualTapHint')}</p>
           </div>

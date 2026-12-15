@@ -21,10 +21,18 @@ export function botAction(R, s, pid) {
         return { type: d.kind, iids: hand.slice(0, d.n) };
       }
       case 'sacrifice': {
-        const opts = R.sacrificeOptions(s, pid, { what: d.what }).sort((a, b) => value(R, s, a) - value(R, s, b));
+        const opts = R.sacrificeOptions(s, pid, { what: d.what, another: d.another }, d.except).sort((a, b) => (d.dest === 'hand' ? (s.objects[b].tapped ? 1 : 0) - (s.objects[a].tapped ? 1 : 0) : 0) || value(R, s, a) - value(R, s, b));
         return { type: 'sacrifice', iids: opts.slice(0, d.n) };
       }
       case 'manualResolve': return { type: 'done' };
+      case 'chooseMode': return { type: 'chooseMode', mode: d.options[0] };
+      case 'payOrCounter': return { type: 'payOrCounter', pay: true };
+      case 'chooseColor': {
+        // il colore più presente nei costi delle carte in mano e sul campo
+        const count = Object.fromEntries(d.options.map((c) => [c, 0]));
+        for (const i of [...s.players[pid].hand, ...s.battlefield.filter((x) => s.objects[x].controller === pid)]) for (const m of (R.card(s, i)?.mc || '').matchAll(/\{([WUBRG])\}/g)) if (count[m[1]] != null) count[m[1]]++;
+        return { type: 'chooseColor', color: d.options.sort((a, b) => count[b] - count[a])[0] };
+      }
       case 'shock': return { type: 'shock', pay: s.players[pid].life > 10 };
       case 'may': return { type: 'may', yes: true };
       case 'legend': return { type: 'legend', keep: d.options[d.options.length - 1] };
@@ -85,7 +93,9 @@ export function botAction(R, s, pid) {
         const targets = specs.map((sp, i) => pickTarget(R, s, pid, sp, fx[i], a.iid));
         if (targets.some((t, i) => t === undefined || (t === null && !specs[i].optional))) continue;
         if (fx.some((e, i) => HARM.includes(e.op) && targets[i] && mine(s, pid, targets[i]))) continue;
-        return { type: 'cast', iid: a.iid, targets, x: maxX(R, s, pid, a.iid), mode };
+        const extra = addCostChoice(R, s, pid, a.iid);
+        if (!extra) continue;
+        return { type: 'cast', iid: a.iid, targets, x: maxX(R, s, pid, a.iid), mode, ...extra };
       }
     }
     // abilità: fedeltà dei planeswalker ed equipaggiamenti
@@ -117,8 +127,25 @@ function targetEffects(effects) {
 function maxX(R, s, pid, iid) {
   if (!R.info(s, iid).xSpell) return 0;
   let x = 0;
-  while (x < 20 && R.planPayment(s, pid, R.card(s, iid).mc, x + 1)) x++;
+  while (x < 20 && R.planPayment(s, pid, R.card(s, iid).mc, x + 1, R.castCost(s, pid, iid), null, iid)) x++;
   return x;
+}
+/** Costi aggiuntivi di lancio: scarta / sacrifica le carte che valgono meno. null se non conviene o non si può. */
+function addCostChoice(R, s, pid, iid) {
+  const ac = R.info(s, iid).addCost;
+  if (!ac) return {};
+  const out = {};
+  if (ac.discard) {
+    const hand = s.players[pid].hand.filter((i) => i !== iid).sort((a, b) => value(R, s, a) - value(R, s, b));
+    if (hand.length < ac.discard) return null;
+    out.discard = hand.slice(0, ac.discard);
+  }
+  if (ac.sacrifice) {
+    const opts = R.sacrificeOptions(s, pid, ac.sacrifice, iid).sort((a, b) => value(R, s, a) - value(R, s, b));
+    if (!opts.length || value(R, s, opts[0]) > 6) return null;
+    out.sacrifice = opts[0];
+  }
+  return out;
 }
 function value(R, s, iid) {
   const o = s.objects[iid];

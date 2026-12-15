@@ -1,6 +1,7 @@
 import { DECK_STRINGS as DS, LANG_ORDER } from './i18n-decks.js';
 import { PLAY_STRINGS } from './i18n-play.js';
-const DECK_STRINGS = { ...DS, ...PLAY_STRINGS };
+import { EDHREC_STRINGS } from './i18n-edhrec.js';
+const DECK_STRINGS = { ...DS, ...PLAY_STRINGS, ...EDHREC_STRINGS };
 
 export const UI_LANGS = [
   ['it', 'Italiano'], ['en', 'English'], ['es', 'Español'], ['fr', 'Français'], ['de', 'Deutsch'], ['pt', 'Português'], ['ja', '日本語'],

@@ -5,6 +5,8 @@ import { CardTile, ManaCost, ColorDots, MAIN_FORMATS, fmtName } from './componen
 import { saveDeck, deleteDeck, newDeck, setQty, addCard, deckCount, importText, exportText, shareCode } from './lib/decks.js';
 import { validate, deckStats, rulesFor, canBeCommander, isLand } from './lib/deckstats.js';
 import { generateDeck } from './lib/autobuild.js';
+import { averageDeck } from './lib/edhrec.js';
+import { EdhrecPanel } from './edhrec.jsx';
 import { PlaytestView } from './playtest.jsx';
 
 const TYPE_ORDER = ['Creature', 'Planeswalker', 'Battle', 'Instant', 'Sorcery', 'Artifact', 'Enchantment', 'Land', 'Other'];
@@ -115,8 +117,20 @@ function DeckEditor({ engine, assistant, ltext, t, lang, deck: initial, refresh,
     return g;
   }, [deck.cards, engine]);
 
+  const [showEh, setShowEh] = useState(false);
+  const inDeck = useMemo(() => new Set(Object.keys(deck.cards)), [deck.cards]);
   const runAdvice = () => setAdvice(assistant.advise({ seeds: deck.commander, deck: [...deck.commander, ...Object.keys(deck.cards)], format: deck.format, limit: 12 }));
   const runGenerate = async () => {
+    // Commander: prima il mazzo medio di EDHREC per il bracket scelto; senza rete, il generatore locale.
+    const cmd = r.commander && deck.commander[0] && engine.byId.get(deck.commander[0]);
+    if (cmd) {
+      try {
+        const { deck: avg } = await averageDeck(engine, cmd, localStorage.getItem('rw.bracket') ?? '');
+        await update({ ...deck, commander: avg.commander, cards: avg.cards });
+        flash(t('eh_filled'));
+        return;
+      } catch {}
+    }
     const { deck: gen, reason } = generateDeck(assistant, { commanderId: deck.commander[0], format: deck.format, name: deck.name });
     if (!gen) { flash(t('I_no_commander')); return; }
     await update({ ...deck, commander: gen.commander, cards: gen.cards });
@@ -172,9 +186,15 @@ function DeckEditor({ engine, assistant, ltext, t, lang, deck: initial, refresh,
       <div className="actions">
         <button className="btn primary" onClick={runGenerate} disabled={r.commander && !deck.commander.length}>✦ {t('generate')}</button>
         <button className="btn" onClick={runAdvice}>✧ {t('deckAdvice')}</button>
+        {r.commander && deck.commander.length > 0 && <button className={`btn ${showEh ? 'on' : ''}`} onClick={() => setShowEh(!showEh)}>◆ EDHREC</button>}
         <button className="btn" onClick={() => setMode('playtest')} disabled={deckCount(deck) < 8}>⚔ {t('playtest')}</button>
       </div>
       <p className="note">{t('generateHint')}</p>
+      {showEh && r.commander && deck.commander[0] && engine.byId.get(deck.commander[0]) && (
+        <EdhrecPanel engine={engine} commander={engine.byId.get(deck.commander[0])} ltext={ltext} t={t} onOpen={onOpen} compact
+          inDeck={inDeck} onAdd={(c) => add(c)}
+          onCreate={async (d) => { await update({ ...deck, commander: d.commander, cards: d.cards }); flash(t('eh_filled')); }} />
+      )}
 
       {advice && (
         <section className="panel">

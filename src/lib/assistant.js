@@ -110,7 +110,7 @@ export class Assistant {
     for (const c of this.engine.cards) {
       const short = /Legendary/.test(c.tl) && c._n.includes(',') ? [c._n.split(',')[0]] : [];
       for (const n of [c._n, ...c._ln, ...short]) {
-        if (n.length >= 5 && new RegExp(`(^|[^\\p{L}])${esc(n)}($|[^\\p{L}])`, 'u').test(low)) {
+        if (n.length >= (short.includes(n) ? 4 : 5) && new RegExp(`(^|[^\\p{L}])${esc(n)}($|[^\\p{L}])`, 'u').test(low)) {
           (groups.get(n) || groups.set(n, []).get(n)).push(c);
           break;
         }
@@ -126,6 +126,8 @@ export class Assistant {
       if (seeds.length < 5) seeds.push(list[0].id);
       if (list.length > 1) alternatives.push({ chosen: list[0].id, others: list.slice(1, 6).map((c) => c.id) });
     }
+    // una parola che è il nome di una carta trovata ("Urza") non è anche una tribù
+    for (const k of keys) for (const tr of [...tribes]) if (tr.toLowerCase() === k) tribes.delete(tr);
     return { themes, tribes: [...tribes], colors: [...colors], seeds, format, alternatives };
   }
 

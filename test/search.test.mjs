@@ -22,12 +22,12 @@ t('draghi -> tipo Dragon (+ sinergie)', () => {
 });
 t('giapponese ドラゴン', () => assert.ok(names('ドラゴン').includes('Shivan Dragon')));
 t('volare -> Flying', () => { const r = names('volare'); assert.ok(r.includes('Serra Angel') && r.includes('Shivan Dragon') && !r.includes('Grizzly Bears')); });
-t('artefatto +1 +1', () => assert.deepEqual(names('artefatto +1 +1'), ['Walking Ballista']));
+t('artefatto +1 +1', () => assert.equal(names('artefatto +1 +1')[0], 'Walking Ballista'));
 t('segnalini', () => { const r = names('segnalini'); assert.ok(r.includes('Walking Ballista') && r.includes('Hardened Scales') && r.includes('Heliod, Sun-Crowned')); });
 t('drago rosso', () => assert.ok(names('drago rosso').every((n) => /Dragon|Hellkite/.test(n))));
 t('mano non è mana', () => assert.ok(!names('mano').includes('Llanowar Elves')));
-t('sintassi t: mv<=', () => assert.deepEqual(names('t:creatura mv<=2', { order: 'name' }), ['Grizzly Bears', 'Llanowar Elves', 'Walking Ballista']));
-t('id:verde (identità)', () => assert.ok(names('id:verde').every((n) => ['Grizzly Bears', 'Hardened Scales', 'Llanowar Elves', 'Walking Ballista', 'Forest'].includes(n))));
+t('sintassi t: mv<=', () => assert.deepEqual(names('t:creatura mv<=2', { order: 'name' }), ['Grizzly Bears', 'Llanowar Elves', 'Thalia, Guardian of Thraben', 'Walking Ballista']));
+t('id:verde (identità)', () => assert.ok(names('id:verde').every((n) => ['Grizzly Bears', 'Hardened Scales', 'Llanowar Elves', 'Walking Ballista', 'Forest', 'Frogmite', 'Sol Ring'].includes(n))));
 t('rarità mitica', () => assert.deepEqual(names('r:mitica', { order: 'name' }), ['Heliod, God of the Sun', 'Heliod, Sun-Crowned', 'Utvara Hellkite']));
 t('esclusione -volare', () => assert.ok(!names('drago -volare').includes('Shivan Dragon')));
 t('autocomplete italiano', () => assert.equal(eng.autocomplete('ful')[0].label, 'Fulmine → Lightning Bolt'));

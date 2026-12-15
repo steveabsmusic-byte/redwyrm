@@ -17,6 +17,9 @@ const other = (pid) => (pid === 0 ? 1 : 0);
 const signed = (v, x) => parseInt(String(v).replace('X', x ?? 0), 10) || 0;
 const CAPW = (w) => (w === 'nonland permanent' ? 'Permanent' : w.charAt(0).toUpperCase() + w.slice(1));
 
+// Creatura a faccia in giù (708): 2/2 senza nome, testo né colore. Travestimento: con Ward {2}.
+const FACE_DOWN = { id: 'facedown', n: 'Faccia in giù', tl: 'Creature', p: '2', t: '2', ot: '', mc: '', c: [] };
+const FACE_DOWN_DISGUISE = { id: 'facedown-disguise', n: 'Faccia in giù', tl: 'Creature', p: '2', t: '2', ot: 'Ward {2}', mc: '', c: [] };
 export class Rules {
   /** @param db { byId: Map } database carte */
   constructor(db) { this.db = db; }
@@ -57,6 +60,7 @@ export class Rules {
   card(s, iid) {
     const o = s.objects[iid];
     if (o?.token) return o.token;
+    if (o?.faceDown) return o.faceDown === 'disguise' ? FACE_DOWN_DISGUISE : FACE_DOWN;
     const c = this.db.byId.get(o?.cid);
     if (o?.face === 1 && c?.faces?.[1]) return this.backFace(c);
     return c;
@@ -205,10 +209,17 @@ export class Rules {
     const i = from.indexOf(iid);
     if (i >= 0) from.splice(i, 1);
     if (wasBattlefield) for (const a of s.battlefield) if (s.objects[a].attachedTo === iid) s.objects[a].attachedTo = null; // l'Aura cadrà con le azioni di stato
+    if (wasBattlefield && o.linked?.length) { // "finché ~ lascia il campo": tornano le carte esiliate
+      const back = o.linked.filter((x) => s.objects[x]?.zone === 'exile');
+      o.linked = [];
+      for (const x of back) { this.move(s, x, 'battlefield'); this.enter(s, x, s.objects[x].owner); }
+    }
     if (wasBattlefield && o.token) { delete s.objects[iid]; return; } // le pedine smettono di esistere
     // il comandante può tornare nella zona di comando invece di cimitero/esilio/mano/grimorio (regola 903.9)
     if (o.isCommander && ['graveyard', 'exile', 'hand', 'library'].includes(zone)) zone = 'command';
     o.diedCounters = wasBattlefield ? o.counters : 0;
+    if (zone !== 'stack') o.faceDown = false;
+    o.evoked = false;
     Object.assign(o, { zone, tapped: false, damage: 0, counters: 0, regen: 0, monstrous: false, kicked: false, loyalty: 0, mods: [], attacking: false, blocking: null, deathtouched: false, attachedTo: null, controller: o.owner, used: {}, kwCounters: [], face: zone === 'battlefield' ? o.face : 0, chosenColor: null });
     if (zone === 'battlefield') { s.battlefield.push(iid); o.sick = true; }
     else { const arr = s.players[o.owner][zone]; if (top) arr.push(iid); else arr.unshift(iid); }
@@ -401,6 +412,7 @@ export class Rules {
     if (this.is(s, iid, 'Planeswalker')) o.loyalty = Number.parseInt(this.card(s, iid)?.l, 10) || 0;
     if (info.shock && !tapped) { o.tapped = true; this.pushDecision(s, { kind: 'shock', player: controller, iid, n: info.shock, cid: o.cid }); }
     for (const tr of info.triggers) if (tr.ev === 'etb' || tr.ev === 'etbOrAttack') this.queue(s, iid, tr, controller, { eventIid: iid });
+    if (o.evoked) this.queue(s, iid, { ev: 'etb', effects: [{ op: 'sacSelf' }], text: 'Evoke' }, controller, { eventIid: iid });
     if (this.is(s, iid, 'Creature')) this.fire(s, 'creatureEnters', { iid, pid: controller, token: !!o.token });
     if (this.is(s, iid, 'Land')) this.fire(s, 'landfall', { iid, pid: controller });
   }
@@ -450,6 +462,7 @@ export class Rules {
         return true;
       }
       case 'oppCast': return ev === 'cast' && !mine;
+      case 'anyCast': return ev === 'cast';
       case 'attacks': case 'etbOrAttack': return ev === 'attacks' && (tr.attached ? o.attachedTo === d.iid : d.iid === iid);
       case 'attacksOrBlocks': return (ev === 'attacks' || ev === 'blocks') && d.iid === iid;
       case 'blocks': return ev === 'blocks' && d.iid === iid;
@@ -605,11 +618,12 @@ export class Rules {
     if (info.keywords.has('affinity for artifacts')) extra -= this.countType(s, pid, 'artifact');
     return extra;
   }
-  castable(s, pid, iid) {
+  castable(s, pid, iid, opt = {}) {
     const o = s.objects[iid];
     if (!o || o.owner !== pid) return false;
     const fb = o.zone === 'graveyard' && this.info(s, iid).flashback;
-    if (!(o.zone === 'hand' || o.zone === 'command' || fb)) return false;
+    if (!(o.zone === 'hand' || o.zone === 'command' || fb || (o.zone === 'exile' && this.playableFromExile(s, pid, iid)))) return false;
+    if (opt.evoke && (o.zone !== 'hand' || !this.info(s, iid).evoke)) return false;
     if (this.splitSecond(s)) return false;
     if (this.is(s, iid, 'Land')) return false;
     const instant = this.is(s, iid, 'Instant') || this.kw(s, iid, 'flash');
@@ -624,7 +638,9 @@ export class Rules {
       && !(ac.discard && s.players[pid].hand.filter((i) => i !== iid).length < ac.discard) && !(ac.life && s.players[pid].life < ac.life);
     if (ac?.discard && s.players[pid].hand.filter((i) => i !== iid).length < ac.discard) return false;
     if (ac?.life && s.players[pid].life < ac.life) return false;
-    return !!this.planPayment(s, pid, this.manaCostOf(s, pid, iid), 0, this.castCost(s, pid, iid), null, iid);
+    const mc = opt.evoke ? this.info(s, iid).evoke : this.manaCostOf(s, pid, iid);
+    const extra = this.castCost(s, pid, iid);
+    return !!this.planPayment(s, pid, mc, 0, extra - this.delveUse(s, pid, iid, mc, 0, extra), null, iid);
   }
   /** Quanti modi si possono scegliere per questa magia ora (Choose two, one or more, "both" con un comandante). */
   modeRange(s, pid, iid) {
@@ -644,9 +660,10 @@ export class Rules {
   /** Un'abilità attivata è utilizzabile ora? (costi pagabili, tempi giusti, bersagli esistenti) */
   canActivate(s, pid, iid, idx) {
     const o = s.objects[iid];
-    if (!o || o.zone !== 'battlefield' || o.controller !== pid || s.decision || s.priority !== pid || s.winner != null) return false;
+    if (!o || s.decision || s.priority !== pid || s.winner != null) return false;
     const ab = this.info(s, iid).abilities[idx];
     if (!ab) return false;
+    if (ab.fromGy ? !(o.zone === 'graveyard' && o.owner === pid) : !(o.zone === 'battlefield' && o.controller === pid)) return false;
     const c = ab.cost;
     if (ab.sorcery && !this.canSorcery(s, pid)) return false;
     if (ab.loyalty) {
@@ -666,7 +683,8 @@ export class Rules {
     if (ab.ifControl && !s.battlefield.some((i) => s.objects[i].controller === pid && this.matchesWord(s, i, ab.ifControl))) return false;
     if (c.crew && this.crewChoice(s, pid, iid, c.crew) == null) return false;
     if (this.splitSecond(s)) return false;
-    if (ab.effects && this.targetSpecs(ab.effects).some((sp) => !sp.optional && !this.allTargets(s, sp, pid, iid).length)) return false;
+    const okFx = (fx) => !fx || !this.targetSpecs(fx).some((sp) => !sp.optional && !this.allTargets(s, sp, pid, iid).length);
+    if (ab.modes ? !ab.modes.some(okFx) : !okFx(ab.effects)) return false;
     return !!this.planPayment(s, pid, c.mana, 0, 0, c.tap ? iid : null);
   }
   /** Equipaggio (702.122): creature stappate con forza totale ≥ N, scegliendo prima le più deboli. */
@@ -690,6 +708,14 @@ export class Rules {
       s.stack.push({ sid: s.nextStack++, kind: 'ability', source: t.iid, cid: ob.cid, tokenName: ob.token?.n, controller: ob.controller, effects: [{ op: 'counter', target: { spell: true, ability: true, label: 'Ward' }, unless: n }], targets: [{ stack: item.sid }], text: `Ward {${n}}` });
       this.log(s, 'trigger', { pid: ob.controller, cid: ob.cid, name: ob.token?.n });
     }
+  }
+  /** Carte esiliate con "puoi giocarla" (impulso) ancora valide per pid. */
+  playableFromExile(s, pid, iid) { const pl = s.objects[iid]?.playable; return !!pl && pl.pid === pid && s.turn <= pl.until; }
+  /** Delve (702.66): quante carte del cimitero si possono esiliare per pagare il generico. */
+  delveUse(s, pid, iid, mc, x, extra) {
+    if (!this.info(s, iid).keywords.has('delve')) return 0;
+    const g = this.parseCost(mc).generic + this.parseCost(mc).x * x + extra;
+    return Math.max(0, Math.min(s.players[pid].graveyard.filter((i) => i !== iid).length, g));
   }
   landsFromGy(s, pid) { return s.battlefield.some((i) => s.objects[i].controller === pid && this.info(s, i).statics.some((st) => st.kind === 'landsFromGy')); }
   /** Rigenerazione (701.15): se c'è uno scudo, il permanente invece di essere distrutto si tappa e si cura. */
@@ -748,6 +774,18 @@ export class Rules {
     }
     for (const iid of [...p.hand, ...p.command, ...p.graveyard]) if (this.castable(s, pid, iid)) acts.push({ type: 'cast', iid });
     for (const iid of p.hand) if (this.canCycle(s, pid, iid)) acts.push({ type: 'cycle', iid });
+    // carte esiliate che si possono giocare (impulso), a faccia in giù, evocare, girare a faccia in su
+    for (const iid of p.exile) {
+      if (!this.playableFromExile(s, pid, iid)) continue;
+      if (this.is(s, iid, 'Land')) { if (this.canSorcery(s, pid) && p.landsPlayed < this.landsAllowed(s, pid)) acts.push({ type: 'playLand', iid }); } else if (this.castable(s, pid, iid)) acts.push({ type: 'cast', iid });
+    }
+    for (const iid of p.hand) {
+      const inf = this.info(s, iid);
+      if (inf.morph && this.canSorcery(s, pid) && this.planPayment(s, pid, '{3}')) acts.push({ type: 'castFaceDown', iid });
+      if (inf.evoke && this.castable(s, pid, iid, { evoke: true })) acts.push({ type: 'cast', iid, evoke: true });
+    }
+    for (const iid of s.battlefield) { const ob = s.objects[iid]; if (ob.controller === pid && ob.faceDown && this.planPayment(s, pid, this.db.byId.get(ob.cid) && compileCard(this.db.byId.get(ob.cid)).morph?.cost || '{99}')) acts.push({ type: 'unmorph', iid }); }
+    for (const iid of p.graveyard) this.info(s, iid).abilities.forEach((ab, idx) => { if (ab.fromGy && this.canActivate(s, pid, iid, idx)) acts.push({ type: 'activate', iid, idx }); });
     for (const iid of s.battlefield) {
       if (s.objects[iid].controller !== pid) continue;
       this.info(s, iid).abilities.forEach((ab, idx) => { if (!ab.mana && this.canActivate(s, pid, iid, idx)) acts.push({ type: 'activate', iid, idx }); });
@@ -776,7 +814,8 @@ export class Rules {
         const p = s.players[pid];
         if (a.face === 1 && p.hand.includes(a.iid) && this.info(s, a.iid).landBack) s.objects[a.iid].face = 1;
         const fromGy = p.graveyard.includes(a.iid) && this.landsFromGy(s, pid);
-        if (!this.canSorcery(s, pid) || p.landsPlayed >= this.landsAllowed(s, pid) || !(p.hand.includes(a.iid) || fromGy) || !this.is(s, a.iid, 'Land')) { if (s.objects[a.iid]) s.objects[a.iid].face = 0; return { ok: false, why: 'cant_play_land' }; }
+        const fromEx = p.exile.includes(a.iid) && this.playableFromExile(s, pid, a.iid);
+        if (!this.canSorcery(s, pid) || p.landsPlayed >= this.landsAllowed(s, pid) || !(p.hand.includes(a.iid) || fromGy || fromEx) || !this.is(s, a.iid, 'Land')) { if (s.objects[a.iid]) s.objects[a.iid].face = 0; return { ok: false, why: 'cant_play_land' }; }
         this.move(s, a.iid, 'battlefield');
         p.landsPlayed++;
         this.log(s, 'land', { pid, cid: s.objects[a.iid].cid });
@@ -787,6 +826,33 @@ export class Rules {
       case 'cast': return this.cast(s, pid, a);
       case 'activate': return this.activate(s, pid, a);
       case 'cycle': return this.cycle(s, pid, a);
+      case 'castFaceDown': {
+        const p = s.players[pid];
+        const inf = this.info(s, a.iid);
+        if (!p.hand.includes(a.iid) || !inf.morph || !this.canSorcery(s, pid)) return { ok: false, why: 'cant' };
+        const plan = this.planPayment(s, pid, '{3}');
+        if (!plan) return { ok: false, why: 'cant_pay' };
+        this.pay(s, pid, plan);
+        const o = s.objects[a.iid];
+        p.hand.splice(p.hand.indexOf(a.iid), 1);
+        o.zone = 'stack'; o.faceDown = inf.morph.disguise ? 'disguise' : 'morph';
+        s.stack.push({ sid: s.nextStack++, kind: 'spell', iid: a.iid, controller: pid, effects: null, targets: [], x: 0, faceDown: true });
+        this.log(s, 'castFaceDown', { pid });
+        s.passes = 0;
+        return this.afterAction(s);
+      }
+      case 'unmorph': {
+        const o = s.objects[a.iid];
+        if (!o || o.controller !== pid || !o.faceDown || s.priority !== pid) return { ok: false, why: 'cant' };
+        const m = compileCard(this.db.byId.get(o.cid)).morph;
+        const plan = m && this.planPayment(s, pid, m.cost);
+        if (!plan) return { ok: false, why: 'cant_pay' };
+        this.pay(s, pid, plan);
+        o.faceDown = false; // azione speciale: non usa la pila (702.37e)
+        if (m.mega) o.counters++;
+        this.log(s, 'unmorph', { pid, cid: o.cid });
+        return this.afterAction(s);
+      }
       case 'tapMana': {
         if (!this.sources(s, pid).includes(a.iid)) return { ok: false, why: 'cant_tap' };
         const opts = this.manaOptions(s, a.iid, pid);
@@ -802,7 +868,7 @@ export class Rules {
 
   cast(s, pid, a) {
     const o = s.objects[a.iid];
-    if (!o || !this.castable(s, pid, a.iid)) return { ok: false, why: 'not_castable' };
+    if (!o || !this.castable(s, pid, a.iid, { evoke: !!a.evoke })) return { ok: false, why: 'not_castable' };
     const info = this.info(s, a.iid);
     if (info.modes && !this.validModes(s, pid, a.iid, a.mode)) return { ok: false, why: 'choose_mode' };
     const effects = this.spellEffects(s, a.iid, a.mode);
@@ -815,12 +881,18 @@ export class Rules {
     if (ac?.sacrifice && (!a.sacrifice || !this.sacrificeOptions(s, pid, ac.sacrifice, a.iid).includes(a.sacrifice))) return { ok: false, why: 'choose_sacrifice' };
     const flashback = o.zone === 'graveyard';
     const kicked = !!(a.kicked && info.kicker);
-    const plan = this.planPayment(s, pid, this.manaCostOf(s, pid, a.iid) + (kicked ? info.kicker : ''), x, this.castCost(s, pid, a.iid), ac?.sacrifice ? a.sacrifice : null, a.iid);
+    const mcost = (a.evoke ? info.evoke : this.manaCostOf(s, pid, a.iid)) + (kicked ? info.kicker : '');
+    const extra0 = this.castCost(s, pid, a.iid);
+    const delve = this.delveUse(s, pid, a.iid, mcost, x, extra0);
+    const plan = this.planPayment(s, pid, mcost, x, extra0 - delve, ac?.sacrifice ? a.sacrifice : null, a.iid);
     if (!plan) return { ok: false, why: 'cant_pay' };
     this.pay(s, pid, plan);
     if (ac?.life) s.players[pid].life -= ac.life;
     for (const i of ac?.discard ? a.discard : []) this.move(s, i, 'graveyard');
     if (ac?.sacrifice) this.move(s, a.sacrifice, 'graveyard');
+    if (delve) { const g = s.players[pid].graveyard.filter((i) => i !== a.iid).slice(0, delve); for (const i of g) this.move(s, i, 'exile'); this.log(s, 'delve', { pid, n: delve }); }
+    if (a.evoke) o.evoked = true;
+    if (o.zone === 'exile') o.playable = null;
     if (o.zone === 'command') s.players[pid].cmdCasts[o.cid] = (s.players[pid].cmdCasts[o.cid] || 0) + 1;
     const from = this.zoneArr(s, o);
     from.splice(from.indexOf(a.iid), 1);
@@ -847,7 +919,9 @@ export class Rules {
   activate(s, pid, a) {
     if (!this.canActivate(s, pid, a.iid, a.idx)) return { ok: false, why: 'cant_activate' };
     const o = s.objects[a.iid];
-    const ab = this.info(s, a.iid).abilities[a.idx];
+    const ab0 = this.info(s, a.iid).abilities[a.idx];
+    if (ab0.modes && !ab0.modes[a.mode | 0]) return { ok: false, why: 'choose_mode' };
+    const ab = ab0.modes ? { ...ab0, effects: ab0.modes[a.mode | 0] } : ab0;
     const c = ab.cost;
     const targets = a.targets || [];
     const specs = this.targetSpecs(ab.effects);
@@ -1032,7 +1106,7 @@ export class Rules {
         case 'draw': this.draw(s, t ? t.player : controller, n); break;
         case 'drawEach': for (const p of s.players) this.draw(s, p.pid, n); break;
         case 'discard': {
-          const who = t ? t.player : e.who === 'opponents' ? other(controller) : controller;
+          const who = t ? t.player : e.ref === 'eventPlayer' && ctx.eventPid != null ? ctx.eventPid : e.who === 'opponents' ? other(controller) : controller;
           const hand = s.players[who].hand;
           if (!hand.length || !n) break;
           if (hand.length <= n) { for (const i of [...hand]) this.move(s, i, 'graveyard'); break; }
@@ -1092,6 +1166,26 @@ export class Rules {
           const k = e.count === 'all' ? options.length : Number(e.count) || 1;
           pause({ kind: 'search', player: controller, n: k, upTo: !!f, to: e.to === 'bf' ? 'battlefield' : 'hand', tapped: false, options: options.map((iid) => ({ iid, cid: s.objects[iid].cid })), dig: top });
           return;
+        }
+        case 'returnSelf': {
+          const ob = s.objects[source];
+          if (!ob || ob.zone !== 'graveyard') break;
+          this.move(s, source, e.to);
+          if (e.to === 'battlefield') { this.enter(s, source, ob.owner); if (e.tapped) ob.tapped = true; }
+          break;
+        }
+        case 'exileUntil': {
+          const src = s.objects[source];
+          if (!subj?.iid || src?.zone !== 'battlefield') break;
+          this.move(s, subj.iid, 'exile');
+          if (s.objects[subj.iid]) src.linked = [...(src.linked || []), subj.iid];
+          break;
+        }
+        case 'impulse': {
+          const lib = s.players[controller].library;
+          for (const i of lib.slice(0, n)) { this.move(s, i, 'exile'); s.objects[i].playable = { pid: controller, until: e.until === 'next' ? s.turn + 2 : s.turn }; }
+          this.log(s, 'impulse', { pid: controller, n });
+          break;
         }
         case 'transform': {
           const ob = s.objects[source];
@@ -1715,6 +1809,7 @@ export class Rules {
     const opp = other(pid);
     const d = s.decision;
     const seen = new Set(d?.player === pid ? (d.kind === 'scry' ? d.iids : d.kind === 'search' ? [...d.options.map((o) => o.iid), ...(d.dig || [])] : []) : []);
+    for (const iid of Object.keys(v.objects)) if (v.objects[iid].faceDown && v.objects[iid].controller !== pid) v.objects[iid] = { ...v.objects[iid], cid: null, token: s.objects[iid].faceDown === 'disguise' ? FACE_DOWN_DISGUISE : FACE_DOWN };
     for (const iid of [...v.players[opp].hand, ...v.players[opp].library, ...v.players[pid].library]) if (!seen.has(iid)) v.objects[iid] = { iid, hidden: true, owner: v.objects[iid].owner, zone: v.objects[iid].zone };
     if (v.decision && v.decision.player !== pid) {
       if (v.decision.kind === 'scry') v.decision.iids = v.decision.iids.map(() => null);

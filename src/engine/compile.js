@@ -40,7 +40,8 @@ export function parseTarget(phrase) {
   if (/graveyard/.test(p)) { spec.zone = 'graveyard'; spec.gyOwner = /your graveyard/.test(p) ? 'you' : /opponent's/.test(p) ? 'opp' : 'any'; }
   const words = p.replace(/^up to one /, '').replace(/^(another )?target /, '');
   const types = new Set();
-  for (const m of words.matchAll(/\b(non-?)?(creature|artifact|enchantment|planeswalker|land|permanent|player|opponent|battle|instant|sorcery|card)\b/g)) {
+  const typeWords = words.replace(/\b(an opponent controls|you don't control|your opponents control|target opponent controls|you control|from an opponent's graveyard)\b/g, '');
+  for (const m of typeWords.matchAll(/\b(non-?)?(creature|artifact|enchantment|planeswalker|land|permanent|player|opponent|battle|instant|sorcery|card)\b/g)) {
     if (m[1]) continue;
     if (m[2] === 'player') spec.player = true;
     else if (m[2] === 'opponent') { spec.player = true; spec.opponent = true; }
@@ -159,6 +160,10 @@ function parseOne(s, N1) {
   if ((m = R('(you may draw a card|draw a card|you create (?:a|one) treasure token|create (?:a|one) treasure token) unless that player pays \\{(\\d+)\\}'))) return [{ op: 'unlessPays', n: Number(m[2]), then: /draw/.test(m[1]) ? [{ op: 'draw', n: 1 }] : [{ op: 'tokenArt', n: 1, kind: 'treasure' }] }];
   if ((m = R(`dig:(\\d+):([a-z -]*):(\\d+|all|up):(hand|bf)`))) return [{ op: 'dig', n: Number(m[1]), filter: m[2].trim(), count: m[3], to: m[4] }];
   if ((m = R('transform ~'))) return [{ op: 'transform' }];
+  if ((m = R('return ~ from your graveyard to (the battlefield|your hand)( tapped)?'))) return [{ op: 'returnSelf', to: /hand/.test(m[1]) ? 'hand' : 'battlefield', tapped: !!m[2] }];
+  if ((m = R(`exile (${TGT}) until ~ leaves the battlefield`))) return [{ op: 'exileUntil', target: parseTarget(m[1]) }];
+  if ((m = R(`impulse:(\\d+):(eot|next)`))) return [{ op: 'impulse', n: Number(m[1]), until: m[2] }];
+  if ((m = R('(that player|target player|target opponent|each opponent) discards (a|one|two) cards?'))) return m[1].toLowerCase() === 'that player' ? [{ op: 'discard', n: num(m[2]), ref: 'eventPlayer' }] : null;
   if ((m = R(`regenerate (${OBJ})`))) return [{ op: 'regenerate', ...obj(m[1]) }];
   if ((m = R(`gain control of (${TGT})(?: until end of turn)?`))) return [{ op: 'gainControl', target: parseTarget(m[1]), eot: /until end of turn/i.test(s) }];
   if ((m = R('untap (?:that creature|it)'))) return [{ op: 'untap', ref: 'event' }];
@@ -255,6 +260,12 @@ function joinDig(text) {
     .replace(/Look at the top (\w+) cards of your library\. Put (one|two) of them into your hand and the rest on the bottom of your library in (?:a random|any) order/gi, (_, n, k) => `DIG:${num(n)}::${num(k)}:hand`)
     .replace(new RegExp(`Look at the top (\\w+) cards of your library\\. You may put an? ${T} card from among them onto the battlefield\\. Put the rest on the bottom of your library in (?:a random|any) order`, 'gi'), (_, n, f) => `DIG:${num(n)}:${f.toLowerCase()}:1:bf`);
 }
+/** "Exile the top card of your library. You may play that card this turn." → una frase sola. */
+function joinImpulse(text) {
+  return text
+    .replace(/Exile the top (card|two cards|three cards) of your library\. (?:Until end of turn, you may play (?:that card|those cards|them)|You may play (?:that card|those cards|them) this turn)/gi, (_, w) => `IMPULSE:${w === 'card' ? 1 : num(w.split(' ')[0])}:eot`)
+    .replace(/Exile the top (card|two cards|three cards) of your library\. Until the end of your next turn, you may play (?:that card|those cards|them)/gi, (_, w) => `IMPULSE:${w === 'card' ? 1 : num(w.split(' ')[0])}:next`);
+}
 /** Unisce "you may <costo>. If you do, <effetto>" in una frase sola che il parser riconosce. */
 function joinIfYouDo(parts) {
   const out = [];
@@ -267,7 +278,7 @@ function joinIfYouDo(parts) {
 }
 /** Più frasi di fila: tutte devono essere riconosciute. */
 export function parseSentences(text) {
-  const parts = joinIfYouDo(joinDig(text.replace(/\s+/g, ' ')).split(/\.\s+(?=[A-Z~•])/).map((x) => x.trim().replace(/^Then,? /i, '')).filter(Boolean));
+  const parts = joinIfYouDo(joinDig(joinImpulse(text.replace(/\s+/g, ' '))).split(/\.\s+(?=[A-Z~•])/).map((x) => x.trim().replace(/^Then,? /i, '')).filter(Boolean));
   const out = [];
   for (const p of parts) {
     let e = parseEffect(p);
@@ -283,7 +294,7 @@ export function parseSentences(text) {
  * Le frasi che dipendono da una parte manuale ("If you do", "Otherwise", "It"...) restano con lei.
  */
 export function parsePartial(text) {
-  const parts = joinIfYouDo(joinDig(text.replace(/\s+/g, ' ')).split(/\.\s+(?=[A-Z~•])/).map((x) => x.trim()).filter(Boolean));
+  const parts = joinIfYouDo(joinDig(joinImpulse(text.replace(/\s+/g, ' '))).split(/\.\s+(?=[A-Z~•])/).map((x) => x.trim()).filter(Boolean));
   const out = [];
   let known = 0;
   for (const p0 of parts) {
@@ -391,6 +402,7 @@ const TRIGGERS = [
   [/^Whenever ~ becomes tapped, (.+)$/i, () => ({ ev: 'becomesTapped' })],
   [/^Whenever ~ becomes blocked, (.+)$/i, () => ({ ev: 'becomesBlocked' })],
   [/^Whenever an opponent casts a spell, (.+)$/i, () => ({ ev: 'oppCast' })],
+  [/^Whenever a player casts a spell, (.+)$/i, () => ({ ev: 'anyCast' })],
 ];
 
 // ----------------------------------------------------------------- statiche
@@ -527,6 +539,9 @@ export function compileCard(card) {
     if ((m = l.match(/^~ can't be blocked by creatures with power (\d+) or less$/i))) { out.minBlockerPower = Number(m[1]) + 1; return; }
     if ((m = l.match(/^~ can't be blocked except by (?:two|three) or more creatures$/i))) { out.keywords.add('menace'); return; }
     if ((m = l.match(/^Kicker ((?:\{[^}]+\})+)$/i))) { out.kicker = m[1]; return; }
+    if ((m = l.match(/^(Morph|Megamorph|Disguise) ((?:\{[^}]+\})+)$/i))) { out.morph = { cost: m[2], mega: /mega/i.test(m[1]), disguise: /disguise/i.test(m[1]) }; return; }
+    if ((m = l.match(/^Evoke ((?:\{[^}]+\})+)$/i))) { out.evoke = m[1]; return; }
+    if (/^Delve$/i.test(l)) { out.keywords.add('delve'); return; }
     if (/^Living weapon$/i.test(l)) { out.triggers.push({ ev: 'etb', effects: [{ op: 'livingWeapon' }], text: line }); return; }
     if (/^As ~ enters(?: the battlefield)?, choose a creature type$/i.test(l)) { out.chooseType = true; return; }
     if ((m = l.match(/^(Other )?creatures you control of the chosen type get ([+-]\d+)\/([+-]\d+)(?: and have (\w+))?$/i))) { out.statics.push({ kind: 'anthem', others: !!m[1], chosenType: true, p: +m[2], t: +m[3], kws: m[4] && KEYWORDS.includes(m[4].toLowerCase()) ? [m[4].toLowerCase()] : [] }); return; }
@@ -622,7 +637,7 @@ export function compileCard(card) {
         if ((mm = eff.match(/^Add \{([WUBRG])\}\{([WUBRG])\}, \{([WUBRG])\}\{([WUBRG])\}, or \{([WUBRG])\}\{([WUBRG])\}$/))) { out.abilities.push({ cost, mana: { pairs: [[mm[1], mm[2]], [mm[3], mm[4]], [mm[5], mm[6]]] }, text: line }); return; }
         const full = parseSentences(eff);
         const effects = full || parsePartial(eff);
-        out.abilities.push({ cost, effects, sorcery, once, text: line, ...cond });
+        out.abilities.push({ cost, effects, sorcery, once, text: line, ...cond, ...(effects?.[0]?.op === 'returnSelf' ? { fromGy: true } : {}) });
         if (!full) out.guided.push(line);
         return;
       }
@@ -641,6 +656,8 @@ export function compileCard(card) {
       else if (cyclingLine(l) || addCostLine(l)) { /* ciclo, costo aggiuntivo */ }
       else if (/^If you control a commander, you may cast ~ without paying its mana cost\.?$/i.test(l)) out.freeIfCommander = true;
       else if (/^Kicker ((?:\{[^}]+\})+)$/i.test(l)) out.kicker = l.match(/^Kicker ((?:\{[^}]+\})+)$/i)[1];
+      else if (/^Delve$/i.test(l)) out.keywords.add('delve');
+      else if (/^(Spectacle|Surge|Prowl|Overload|Buyback|Entwine|Replicate|Splice onto Arcane) /i.test(l)) out.guided.push(l); // costo alternativo/aggiuntivo da gestire a mano
       else if (parseCostLine(l)?.kind === 'selfCost') out.statics.push(parseCostLine(l));
       else rest.push(line);
     }
@@ -654,6 +671,16 @@ export function compileCard(card) {
   } else {
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
+      // abilità attivata modale: "{1}, Sacrifice ~: Choose one —" + punti
+      const am = line.match(/^([^:"“]+?): Choose one —$/);
+      if (am && parseCost(am[1])) {
+        const bullets = [];
+        while (lines[i + 1]?.startsWith('•')) bullets.push(lines[++i].replace(/^•\s*/, ''));
+        const modes = bullets.map((b) => parseSentences(b));
+        if (bullets.length && modes.every(Boolean)) out.abilities.push({ cost: parseCost(am[1]), effects: modes[0], modes, modeTexts: bullets, text: [line, ...bullets.map((b) => `• ${b}`)].join('\n') });
+        else out.guided.push([line, ...bullets].join(' '));
+        continue;
+      }
       // innesco modale: "When ~ enters, choose one —" seguito dai punti "• ..."
       if (/, choose one —$/i.test(line)) {
         const bullets = [];

@@ -224,8 +224,8 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
   // ------------------------------------------------------------- azioni guidate (lancio / attivazione)
   const specsOf = (p) => {
     if (p.kind === 'cast') return R.targetSpecs(R.spellEffects(s, p.iid, p.mode)) ;
-    const ab = info(p.iid).abilities[p.idx];
-    return R.targetSpecs(ab.effects);
+    const ab = R.info(s, p.iid).abilities[p.idx];
+    return R.targetSpecs(ab.modes ? ab.modes[p.mode | 0] : ab.effects);
   };
   const advance = (p) => {
     if (p.modes && p.mode == null) return setPend({ ...p, step: 'mode' });
@@ -239,18 +239,18 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
     if ((p.targets || []).length < specs.length) return setPend({ ...p, specs, targets: p.targets || [], step: 'targets' });
     setPend(null);
     const r = p.kind === 'cast'
-      ? act({ type: 'cast', iid: p.iid, targets: p.targets || [], x: p.x || 0, mode: p.mode, discard: p.discard, sacrifice: p.sacrifice, kicked: p.kicked })
-      : act({ type: 'activate', iid: p.iid, idx: p.idx, targets: p.targets || [], x: p.x || 0, color: p.color, pair: p.pair, discard: p.discard, sacrifice: p.sacrifice, tapCreature: p.tapCreature });
+      ? act({ type: 'cast', iid: p.iid, targets: p.targets || [], x: p.x || 0, mode: p.mode, discard: p.discard, sacrifice: p.sacrifice, kicked: p.kicked, evoke: p.evoke })
+      : act({ type: 'activate', iid: p.iid, idx: p.idx, targets: p.targets || [], x: p.x || 0, color: p.color, pair: p.pair, discard: p.discard, sacrifice: p.sacrifice, tapCreature: p.tapCreature, mode: p.mode });
     if (r && !r.ok) setMsg(r.why);
     return undefined;
   };
-  const startCast = (iid) => {
+  const startCast = (iid, opt = {}) => {
     const inf = info(iid);
     let maxX = null;
     if (inf.xSpell) { maxX = 0; while (maxX < 30 && R.planPayment(s, me, card(iid).mc, maxX + 1, R.castCost(s, me, iid), null, iid)) maxX++; }
     setSel(null);
     const kicker = inf.kicker && R.planPayment(s, me, R.manaCostOf(s, me, iid) + inf.kicker, 0, R.castCost(s, me, iid), null, iid) ? inf.kicker : null;
-    advance({ kind: 'cast', iid, modes: inf.modes, needX: inf.xSpell, maxX, discardN: inf.addCost?.discard || 0, sacWhat: inf.addCost?.sacrifice || null, kicker });
+    advance({ kind: 'cast', iid, modes: inf.modes, needX: inf.xSpell, maxX, discardN: inf.addCost?.discard || 0, sacWhat: inf.addCost?.sacrifice || null, kicker: opt.evoke ? null : kicker, evoke: !!opt.evoke });
   };
   const startActivate = (iid, idx) => {
     const ab = info(iid).abilities[idx];
@@ -260,7 +260,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
       kind: 'activate', iid, idx,
       colors: ab.mana?.choice ? ab.mana.choice : ab.mana?.pairs ? ab.mana.pairs.map((p) => p.join('')) : null,
       needX: c.loyalty === '-X' || c.loyalty === '+X', maxX: c.loyalty === '-X' ? s.objects[iid].loyalty : 20,
-      discardN: c.discard || 0, sacWhat: c.sacrifice || null, tapCre: !!c.tapCreature,
+      discardN: c.discard || 0, sacWhat: c.sacrifice || null, tapCre: !!c.tapCreature, modes: ab.modes || null,
     });
   };
   const nextSpec = pend?.step === 'targets' ? pend.specs[pend.targets.length]
@@ -342,11 +342,11 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
       }
     }
     // azioni normali
-    if ((o.zone === 'hand' || o.zone === 'command') && o.owner === me) {
+    if ((o.zone === 'hand' || o.zone === 'command' || (o.zone === 'exile' && R.playableFromExile(s, me, iid))) && o.owner === me) {
       const landAct = legal.find((a) => a.type === 'playLand' && a.iid === iid);
       const canCast = legal.some((a) => a.type === 'cast' && a.iid === iid);
       // più scelte per la stessa carta (lanciare, ciclare, giocare il retro come terra): si sceglie dall'anteprima
-      if (legal.some((a) => a.type === 'cycle' && a.iid === iid) || (landAct?.face === 1 && canCast)) { setZoom({ iid, right: true, pinned: true }); return; }
+      if (legal.some((a) => a.iid === iid && (a.type === 'cycle' || a.type === 'castFaceDown' || a.evoke)) || (landAct?.face === 1 && canCast)) { setZoom({ iid, right: true, pinned: true }); return; }
       if (landAct) { act(landAct); return; }
       if (legal.some((a) => a.type === 'cast' && a.iid === iid)) { startCast(iid); return; }
       setZoom({ iid, right: true, pinned: true });
@@ -354,6 +354,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
     }
     if (o.zone === 'battlefield' && o.controller === me) { setSel(sel === iid ? null : iid); return; }
     if (o.zone === 'graveyard' && o.owner === me && legal.some((a) => a.type === 'cast' && a.iid === iid)) { startCast(iid); return; } // Flashback
+    if (o.zone === 'graveyard' && o.owner === me) { const ga = legal.find((a) => a.type === 'activate' && a.iid === iid); if (ga) { startActivate(iid, ga.idx); return; } }
     setZoom({ iid, right: true, pinned: true });
   };
   const onPlayer = (pid) => { if (nextSpec) addTarget({ player: pid }); };
@@ -504,9 +505,11 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
           </div>
         )}
         {(inf?.manual.length > 0 || inf?.guided.length > 0) && <p className="oracle small">✎ {t('manualBadge')}: {[...inf.guided, ...inf.manual].join(' · ')}</p>}
-        {pinned && o.zone === 'hand' && legal.some((a) => a.iid === iid && (a.type === 'cycle' || (a.type === 'playLand' && a.face === 1))) && (
+        {pinned && o.zone === 'hand' && legal.some((a) => a.iid === iid && (a.type === 'cycle' || a.type === 'castFaceDown' || a.evoke || (a.type === 'playLand' && a.face === 1))) && (
           <div className="row wrap" onClick={(e) => e.stopPropagation()}>
-            {legal.some((a) => a.type === 'cast' && a.iid === iid) && <button className="btn primary" onClick={() => { setZoom(null); startCast(iid); }}>{t('castIt')}</button>}
+            {legal.some((a) => a.type === 'cast' && a.iid === iid && !a.evoke) && <button className="btn primary" onClick={() => { setZoom(null); startCast(iid); }}>{t('castIt')}</button>}
+            {legal.some((a) => a.type === 'cast' && a.iid === iid && a.evoke) && <button className="btn" onClick={() => { setZoom(null); startCast(iid, { evoke: true }); }}>{t('evokeIt')} <ManaCost cost={inf.evoke} /></button>}
+            {legal.some((a) => a.type === 'castFaceDown' && a.iid === iid) && <button className="btn" onClick={() => { setZoom(null); act({ type: 'castFaceDown', iid }); }}>{t('faceDownIt')} <ManaCost cost="{3}" /></button>}
             {legal.some((a) => a.type === 'cycle' && a.iid === iid) && <button className="btn" onClick={() => { setZoom(null); act({ type: 'cycle', iid }); }}>♻ {t('cycleIt')} <ManaCost cost={inf.cycling.mana} /></button>}
             {legal.some((a) => a.type === 'playLand' && a.face === 1 && a.iid === iid) && <button className="btn" onClick={() => { setZoom(null); act({ type: 'playLand', iid, face: 1 }); }}>⛰ {t('playBackLand', { n: c?.faces?.[1]?.n || '' })}</button>}
           </div>
@@ -763,6 +766,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
         <div className="g-sheet" onClick={(e) => e.target === e.currentTarget && setSel(null)}>
           <div className="panel g-tools">
             <div className="row between"><b>{nameOf(sel)}</b><span className="row"><button className="chip" onClick={() => setZoom({ iid: sel, right: true, pinned: true })}>ⓘ</button><button className="chip" onClick={() => setSel(null)}>✕</button></span></div>
+            {legal.some((a) => a.type === 'unmorph' && a.iid === sel) && <button className="btn primary" onClick={() => { act({ type: 'unmorph', iid: sel }); setSel(null); }}>{t('unmorphIt')} <ManaCost cost={info(sel)?.morph?.cost} /></button>}
             {selInfo.abilities.length > 0 && <div className="g-abilities">
               <small className="muted">{t('abilities')}</small>
               {selInfo.abilities.map((ab, idx) => {
@@ -804,7 +808,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
           </div>
           <div className="g-buttons">{buttons}</div>
         </div>
-        <div className="g-hand mine">{P.hand.map((i) => <Obj key={i} iid={i} />)}</div>
+        <div className="g-hand mine">{[...P.hand, ...P.exile.filter((i) => R.playableFromExile(s, me, i))].map((i) => <Obj key={i} iid={i} />)}</div>
       </div>
     </div>
   );

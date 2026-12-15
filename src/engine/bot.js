@@ -68,7 +68,7 @@ export function botAction(R, s, pid) {
   if (s.stack.length && s.stack[s.stack.length - 1].controller !== pid) {
     const top = s.stack[s.stack.length - 1];
     const topMv = top.kind === 'spell' ? R.card(s, top.iid).mv || 0 : 0;
-    for (const a of legal.filter((x) => x.type === 'cast')) {
+    for (const a of legal.filter((x) => x.type === 'cast' && !x.evoke)) {
       const info = R.info(s, a.iid);
       const modes = modeChoices(R, s, pid, a.iid);
       for (const mode of modes) {
@@ -88,7 +88,7 @@ export function botAction(R, s, pid) {
     const land = legal.find((a) => a.type === 'playLand' && !a.face) || legal.find((a) => a.type === 'playLand');
     if (land) return land;
     // magie: prima la rimozione, poi i permanenti più costosi che si possono pagare
-    const casts = legal.filter((a) => a.type === 'cast').map((a) => {
+    const casts = legal.filter((a) => a.type === 'cast' && !a.evoke).map((a) => {
       const c = R.card(s, a.iid);
       const fx = R.spellEffects(s, a.iid, 0) || [];
       const removal = fx.some((e) => ['destroy', 'exile', 'damage', 'bounce'].includes(e.op));

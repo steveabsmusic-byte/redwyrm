@@ -230,6 +230,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
   const advance = (p) => {
     if (p.modes && p.mode == null) return setPend({ ...p, step: 'mode' });
     if (p.needX && p.x == null) return setPend({ ...p, step: 'x' });
+    if (p.kicker && p.kicked == null) return setPend({ ...p, step: 'kicker' });
     if (p.colors && p.color == null && p.pair == null) return setPend({ ...p, step: 'color' });
     if (p.discardN && (p.discard || []).length < p.discardN) return setPend({ ...p, step: 'discard', discard: p.discard || [] });
     if (p.sacWhat && !p.sacrifice) return setPend({ ...p, step: 'sacrifice' });
@@ -238,7 +239,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
     if ((p.targets || []).length < specs.length) return setPend({ ...p, specs, targets: p.targets || [], step: 'targets' });
     setPend(null);
     const r = p.kind === 'cast'
-      ? act({ type: 'cast', iid: p.iid, targets: p.targets || [], x: p.x || 0, mode: p.mode, discard: p.discard, sacrifice: p.sacrifice })
+      ? act({ type: 'cast', iid: p.iid, targets: p.targets || [], x: p.x || 0, mode: p.mode, discard: p.discard, sacrifice: p.sacrifice, kicked: p.kicked })
       : act({ type: 'activate', iid: p.iid, idx: p.idx, targets: p.targets || [], x: p.x || 0, color: p.color, pair: p.pair, discard: p.discard, sacrifice: p.sacrifice, tapCreature: p.tapCreature });
     if (r && !r.ok) setMsg(r.why);
     return undefined;
@@ -248,7 +249,8 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
     let maxX = null;
     if (inf.xSpell) { maxX = 0; while (maxX < 30 && R.planPayment(s, me, card(iid).mc, maxX + 1, R.castCost(s, me, iid), null, iid)) maxX++; }
     setSel(null);
-    advance({ kind: 'cast', iid, modes: inf.modes, needX: inf.xSpell, maxX, discardN: inf.addCost?.discard || 0, sacWhat: inf.addCost?.sacrifice || null });
+    const kicker = inf.kicker && R.planPayment(s, me, R.manaCostOf(s, me, iid) + inf.kicker, 0, R.castCost(s, me, iid), null, iid) ? inf.kicker : null;
+    advance({ kind: 'cast', iid, modes: inf.modes, needX: inf.xSpell, maxX, discardN: inf.addCost?.discard || 0, sacWhat: inf.addCost?.sacrifice || null, kicker });
   };
   const startActivate = (iid, idx) => {
     const ab = info(iid).abilities[idx];
@@ -312,6 +314,12 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
         if (d.options.some((x) => x.iid === iid)) setPick((p) => (p.includes(iid) ? p.filter((x) => x !== iid) : p.length < d.n ? [...p, iid] : p));
         return;
       }
+      if (d.kind === 'mayCost') {
+        const c = d.cost;
+        if (c.discard && o.zone === 'hand' && o.owner === me) setPick((p) => (p.includes(iid) ? p.filter((x) => x !== iid) : p.length < c.discard ? [...p, iid] : p));
+        if (c.sacrifice && R.sacrificeOptions(s, me, c.sacrifice, d.source).includes(iid)) setPick([iid]);
+        return;
+      }
       if (d.kind === 'sacrifice') {
         if (R.sacrificeOptions(s, me, { what: d.what, another: d.another }, d.except).includes(iid)) setPick((p) => (p.includes(iid) ? p.filter((x) => x !== iid) : p.length < d.n ? [...p, iid] : p));
         return;
@@ -335,9 +343,11 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
     }
     // azioni normali
     if ((o.zone === 'hand' || o.zone === 'command') && o.owner === me) {
-      if (legal.some((a) => a.type === 'playLand' && a.iid === iid)) { act({ type: 'playLand', iid }); return; }
-      // con il Ciclo disponibile si sceglie dall'anteprima: lanciare o ciclare
-      if (legal.some((a) => a.type === 'cycle' && a.iid === iid)) { setZoom({ iid, right: true, pinned: true }); return; }
+      const landAct = legal.find((a) => a.type === 'playLand' && a.iid === iid);
+      const canCast = legal.some((a) => a.type === 'cast' && a.iid === iid);
+      // più scelte per la stessa carta (lanciare, ciclare, giocare il retro come terra): si sceglie dall'anteprima
+      if (legal.some((a) => a.type === 'cycle' && a.iid === iid) || (landAct?.face === 1 && canCast)) { setZoom({ iid, right: true, pinned: true }); return; }
+      if (landAct) { act(landAct); return; }
       if (legal.some((a) => a.type === 'cast' && a.iid === iid)) { startCast(iid); return; }
       setZoom({ iid, right: true, pinned: true });
       return;
@@ -437,6 +447,8 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
       <div className={`g-player ${s.active === p.pid ? 'active' : ''} ${target ? 'pickable' : ''} ${p.pid === me ? 'mine' : 'opp'}`} onClick={() => onPlayer(p.pid)}>
         <span className="g-pname">{p.name}</span>
         <span className="g-life" title={t('life')}>♥ {p.life}</span>
+        {p.poison > 0 && <span className="g-life" title="Poison">☠ {p.poison}</span>}
+        {s.monarch === p.pid && <span className="g-life" title="Monarch">♛</span>}
         <span className="g-stat" title={t('hand')}>✋{p.hand.length}</span>
         <span className="g-stat" title={t('library')}>📚{p.library.length}</span>
         <button className="g-stat link" title={t('graveyard')} onClick={(e) => { e.stopPropagation(); setGy(gy === p.pid ? null : p.pid); }}>⚰{p.graveyard.length}</button>
@@ -492,10 +504,11 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
           </div>
         )}
         {(inf?.manual.length > 0 || inf?.guided.length > 0) && <p className="oracle small">✎ {t('manualBadge')}: {[...inf.guided, ...inf.manual].join(' · ')}</p>}
-        {pinned && o.zone === 'hand' && legal.some((a) => a.type === 'cycle' && a.iid === iid) && (
+        {pinned && o.zone === 'hand' && legal.some((a) => a.iid === iid && (a.type === 'cycle' || (a.type === 'playLand' && a.face === 1))) && (
           <div className="row wrap" onClick={(e) => e.stopPropagation()}>
             {legal.some((a) => a.type === 'cast' && a.iid === iid) && <button className="btn primary" onClick={() => { setZoom(null); startCast(iid); }}>{t('castIt')}</button>}
-            <button className="btn" onClick={() => { setZoom(null); act({ type: 'cycle', iid }); }}>♻ {t('cycleIt')} <ManaCost cost={inf.cycling.mana} /></button>
+            {legal.some((a) => a.type === 'cycle' && a.iid === iid) && <button className="btn" onClick={() => { setZoom(null); act({ type: 'cycle', iid }); }}>♻ {t('cycleIt')} <ManaCost cost={inf.cycling.mana} /></button>}
+            {legal.some((a) => a.type === 'playLand' && a.face === 1 && a.iid === iid) && <button className="btn" onClick={() => { setZoom(null); act({ type: 'playLand', iid, face: 1 }); }}>⛰ {t('playBackLand', { n: c?.faces?.[1]?.n || '' })}</button>}
           </div>
         )}
         {pinned && <span className="hint">✕</span>}
@@ -511,7 +524,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
   const fmtLog = (e) => {
     const p = e.pid != null ? s.players[e.pid]?.name : '';
     const key = `lg_${e.type}`;
-    const data = { p, c: e.name || nameOfCid(e.cid, '?'), to: nameOfCid(e.to, '?'), n: e.type === 'turn' ? e.turn : e.n, op: t(`m_${e.op}`) === `m_${e.op}` ? e.op : t(`m_${e.op}`) };
+    const data = { p, c: e.name || nameOfCid(e.cid, '?'), to: nameOfCid(e.to, '?'), n: e.type === 'turn' ? e.turn : e.n, op: t(`m_${e.op}`) === `m_${e.op}` ? e.op : t(`m_${e.op}`), value: e.value };
     if (e.type === 'start') data.p = s.players[e.first]?.name;
     const v = t(key, data);
     return v === key ? null : v;
@@ -540,10 +553,20 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
       const lines = (ltext?.[s.objects[pend.iid].cid]?.[2] || '').split('\n').filter((l) => /^•/.test(l.trim()));
       const en = (card(pend.iid)?.ot || '').split('\n').filter((l) => /^•/.test(l.trim()));
       prompt = `${nm} · ${t('chooseMode')}`;
+      const rng = R.modeRange(s, me, pend.iid);
+      const multi = rng.max > 1;
+      const sel = pend.modeSel || [];
+      const label = (i) => (lines.length === pend.modes.length ? lines : en)[i]?.replace(/^•\s*/, '') || `#${i + 1}`;
+      if (multi) prompt = `${nm} · ${t('chooseModes', { a: Math.max(1, rng.min), b: rng.max })}`;
       buttons = <div className="g-choices">{pend.modes.map((_, i) => {
         const ok = R.targetSpecs(pend.modes[i]).every((sp) => sp.optional || R.allTargets(s, sp, me, pend.iid).length);
-        return <button key={i} className="btn" disabled={!ok} onClick={() => advance({ ...pend, mode: i })}>{(lines.length === pend.modes.length ? lines : en)[i]?.replace(/^•\s*/, '') || `#${i + 1}`}</button>;
-      })}</div>;
+        if (!multi) return <button key={i} className="btn" disabled={!ok} onClick={() => advance({ ...pend, mode: i })}>{label(i)}</button>;
+        const on = sel.includes(i);
+        return <button key={i} className={`btn ${on ? 'on' : ''}`} disabled={!ok || (!on && sel.length >= rng.max)} onClick={() => setPend({ ...pend, modeSel: on ? sel.filter((x) => x !== i) : [...sel, i].sort((a, b) => a - b) })}>{on ? '✓ ' : ''}{label(i)}</button>;
+      })}{multi && <button className="btn primary" disabled={sel.length < Math.max(1, rng.min)} onClick={() => advance({ ...pend, mode: sel })}>{t('confirm')}</button>}</div>;
+    } else if (pend.step === 'kicker') {
+      prompt = `${nm} · Kicker ${pend.kicker}`;
+      buttons = <div className="g-choices"><button className="btn" onClick={() => advance({ ...pend, kicked: false })}>{t('noKicker')}</button><button className="btn primary" onClick={() => advance({ ...pend, kicked: true })}>{t('withKicker')} <ManaCost cost={pend.kicker} /></button></div>;
     } else if (pend.step === 'x') {
       prompt = `${nm} · ${t('valueX')}`;
       buttons = <div className="x-pick">{Array.from({ length: (pend.maxX ?? 0) + 1 }, (_, x) => <button key={x} className="chip" onClick={() => advance({ ...pend, x })}>{x}</button>)}</div>;
@@ -622,9 +645,24 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
       case 'legend':
         prompt = t('legendQ');
         break;
+      case 'mayCost': {
+        const c = d.cost;
+        const need = c.discard ? pick.length === c.discard : c.sacrifice ? pick.length === 1 : true;
+        prompt = `${nameOfCid(d.cid, d.name)} · ${t('mayCostQ')} ${c.mana || ''}${c.life ? ` ${c.life}♥` : ''}${c.discard ? ` · ${t('discardN', { n: c.discard })}` : ''}${c.sacrifice ? ` · ${t('sacrificeN', { n: 1 })}` : ''}`;
+        buttons = <><button className="btn" onClick={() => { setPick([]); act({ type: 'mayCost', yes: false }); }}>{t('no')}</button><button className="btn primary" disabled={!need} onClick={() => { act({ type: 'mayCost', yes: true, discard: c.discard ? pick : undefined, sacrifice: c.sacrifice ? pick[0] : undefined }); setPick([]); }}>{t('yes')}</button></>;
+        break;
+      }
+      case 'chooseType':
+        prompt = `${nameOfCid(d.cid)} · ${t('chooseTypeQ')}`;
+        buttons = <>{d.options.map((w) => <button key={w} className="btn" onClick={() => act({ type: 'chooseType', value: w })}>{w}</button>)}</>;
+        break;
       case 'chooseColor':
         prompt = `${nameOfCid(d.cid)} · ${t('chooseColorQ')}`;
         buttons = <>{d.options.map((c) => <button key={c} className="btn" onClick={() => act({ type: 'chooseColor', color: c })}><ManaCost cost={`{${c}}`} /></button>)}</>;
+        break;
+      case 'payOrElse':
+        prompt = t('payOrElseQ', { c: nameOfCid(d.cid), n: d.n });
+        buttons = <><button className="btn" onClick={() => act({ type: 'payOrCounter', pay: false })}>{t('dontPay')}</button><button className="btn primary" onClick={() => act({ type: 'payOrCounter', pay: true })}>{t('payN', { n: d.n })}</button></>;
         break;
       case 'payOrCounter':
         prompt = t('payOrCounterQ', { c: nameOfCid(d.cid), n: d.n });
@@ -692,7 +730,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
         {gy != null && <Strip ids={[...s.players[gy].graveyard].reverse()} title={`⚰ ${t('graveyard')} · ${s.players[gy].name}`} onClose={() => setGy(null)} />}
         {gyTargets && <Strip ids={gyTargets} title={t('chooseTarget', { what: pend ? nameOf(pend.iid) : '' })} />}
         {d?.kind === 'scry' && <Strip ids={d.iids} title={t(d.op === 'scry' ? 'scryQ' : 'surveilQ', { n: d.iids.length })} />}
-        {d?.kind === 'search' && <Strip ids={d.options.map((o) => o.iid)} title={t('searchQ', { n: d.n })} />}
+        {d?.kind === 'search' && <Strip ids={d.dig || d.options.map((o) => o.iid)} title={t(d.dig ? 'digQ' : 'searchQ', { n: d.n })} />}
 
         {d?.kind === 'manualResolve' && (
           <div className="panel g-manual-panel">

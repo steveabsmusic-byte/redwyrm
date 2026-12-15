@@ -27,6 +27,18 @@ export function botAction(R, s, pid) {
       case 'manualResolve': return { type: 'done' };
       case 'chooseMode': return { type: 'chooseMode', mode: d.options[0] };
       case 'payOrCounter': return { type: 'payOrCounter', pay: true };
+      case 'payOrElse': return { type: 'payOrCounter', pay: d.n <= 2 };
+      case 'mayCost': {
+        const c = d.cost;
+        if (c.life && s.players[pid].life - c.life < 10) return { type: 'mayCost', yes: false };
+        if (c.sacrifice) {
+          const opts = R.sacrificeOptions(s, pid, c.sacrifice, d.source).sort((x, y) => value(R, s, x) - value(R, s, y));
+          return opts.length && value(R, s, opts[0]) <= 2 ? { type: 'mayCost', yes: true, sacrifice: opts[0] } : { type: 'mayCost', yes: false };
+        }
+        if (c.discard) return { type: 'mayCost', yes: true, discard: s.players[pid].hand.slice().sort((x, y) => value(R, s, x) - value(R, s, y)).slice(0, c.discard) };
+        return { type: 'mayCost', yes: true };
+      }
+      case 'chooseType': return { type: 'chooseType', value: d.options[0] };
       case 'chooseColor': {
         // il colore più presente nei costi delle carte in mano e sul campo
         const count = Object.fromEntries(d.options.map((c) => [c, 0]));
@@ -58,7 +70,7 @@ export function botAction(R, s, pid) {
     const topMv = top.kind === 'spell' ? R.card(s, top.iid).mv || 0 : 0;
     for (const a of legal.filter((x) => x.type === 'cast')) {
       const info = R.info(s, a.iid);
-      const modes = info.modes ? info.modes.map((_, i) => i) : [undefined];
+      const modes = modeChoices(R, s, pid, a.iid);
       for (const mode of modes) {
         const effects = R.spellEffects(s, a.iid, mode) || [];
         if (!effects.some((e) => e.op === 'counter') || topMv < 3) continue;
@@ -73,7 +85,7 @@ export function botAction(R, s, pid) {
   }
 
   if (R.canSorcery(s, pid)) {
-    const land = legal.find((a) => a.type === 'playLand');
+    const land = legal.find((a) => a.type === 'playLand' && !a.face) || legal.find((a) => a.type === 'playLand');
     if (land) return land;
     // magie: prima la rimozione, poi i permanenti più costosi che si possono pagare
     const casts = legal.filter((a) => a.type === 'cast').map((a) => {
@@ -84,7 +96,7 @@ export function botAction(R, s, pid) {
     }).sort((x, y) => y.score - x.score);
     for (const { a } of casts) {
       const info = R.info(s, a.iid);
-      const modes = info.modes ? info.modes.map((_, i) => i) : [undefined];
+      const modes = modeChoices(R, s, pid, a.iid);
       for (const mode of modes) {
         const effects = R.spellEffects(s, a.iid, mode) || [];
         if (effects.some((e) => e.op === 'counter')) continue; // le contromagie si tengono per le risposte
@@ -95,7 +107,9 @@ export function botAction(R, s, pid) {
         if (fx.some((e, i) => HARM.includes(e.op) && targets[i] && mine(s, pid, targets[i]))) continue;
         const extra = addCostChoice(R, s, pid, a.iid);
         if (!extra) continue;
-        return { type: 'cast', iid: a.iid, targets, x: maxX(R, s, pid, a.iid), mode, ...extra };
+        const kinf = R.info(s, a.iid);
+        const kicked = !!kinf.kicker && !kinf.xSpell && !!R.planPayment(s, pid, R.manaCostOf(s, pid, a.iid) + kinf.kicker, 0, R.castCost(s, pid, a.iid), extra.sacrifice || null, a.iid);
+        return { type: 'cast', iid: a.iid, targets, x: maxX(R, s, pid, a.iid, extra.sacrifice), mode, kicked, ...extra };
       }
     }
     // abilità: fedeltà dei planeswalker ed equipaggiamenti
@@ -124,10 +138,19 @@ function targetEffects(effects) {
   }
   return out;
 }
-function maxX(R, s, pid, iid) {
+/** Modi da provare: uno alla volta, oppure (Choose two / one or more) i primi modi con bersagli validi. */
+function modeChoices(R, s, pid, iid) {
+  const info = R.info(s, iid);
+  if (!info.modes) return [undefined];
+  const { min, max } = R.modeRange(s, pid, iid);
+  if (min <= 1 && max === 1) return info.modes.map((_, i) => i);
+  const ok = info.modes.map((_, i) => i).filter((i) => R.targetSpecs(info.modes[i]).every((sp) => sp.optional || R.allTargets(s, sp, pid, iid).length));
+  return ok.length >= Math.max(1, min) ? [ok.slice(0, max)] : [];
+}
+function maxX(R, s, pid, iid, exclude = null) {
   if (!R.info(s, iid).xSpell) return 0;
   let x = 0;
-  while (x < 20 && R.planPayment(s, pid, R.card(s, iid).mc, x + 1, R.castCost(s, pid, iid), null, iid)) x++;
+  while (x < 20 && R.planPayment(s, pid, R.card(s, iid).mc, x + 1, R.castCost(s, pid, iid), exclude, iid)) x++;
   return x;
 }
 /** Costi aggiuntivi di lancio: scarta / sacrifica le carte che valgono meno. null se non conviene o non si può. */
@@ -141,7 +164,8 @@ function addCostChoice(R, s, pid, iid) {
     out.discard = hand.slice(0, ac.discard);
   }
   if (ac.sacrifice) {
-    const opts = R.sacrificeOptions(s, pid, ac.sacrifice, iid).sort((a, b) => value(R, s, a) - value(R, s, b));
+    const mc = s.objects[iid].zone === 'graveyard' ? R.info(s, iid).flashback.mana : R.card(s, iid).mc;
+    const opts = R.sacrificeOptions(s, pid, ac.sacrifice, iid).filter((o) => R.planPayment(s, pid, mc, 0, R.castCost(s, pid, iid), o, iid)).sort((a, b) => value(R, s, a) - value(R, s, b));
     if (!opts.length || value(R, s, opts[0]) > 6) return null;
     out.sacrifice = opts[0];
   }

@@ -56,7 +56,7 @@ export async function commanderRecs(engine, commander, bracket = '') {
     }
     if (items.length) lists.push({ header: l.header, tag: l.tag || l.header, items });
   }
-  const total = j.container?.json_dict?.card?.num_decks ?? j.num_decks_avg ?? null;
+  const total = j.num_decks_avg ?? j.container?.json_dict?.card?.num_decks ?? null;
   return { lists, decks: total, bracketCounts: j.bracket_counts || {} };
 }
 

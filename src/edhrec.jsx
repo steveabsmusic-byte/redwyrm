@@ -48,7 +48,6 @@ export function EdhrecPanel({ engine, commander, ltext, t, onOpen, onCreate, onA
         {BRACKETS.map((b) => (
           <button key={b.id} role="radio" aria-checked={bracket === b.id} className={`chip ${bracket === b.id ? 'on' : ''}`} onClick={() => pick(b.id)}>
             {b.n ? `${b.n} · ${t(`br_${b.n}`)}` : t('br_all')}
-            {(b.n ? counts[b.n] : null) != null && <small className="br-n"> {counts[b.n]}</small>}
           </button>
         ))}
       </div>

@@ -74,7 +74,7 @@ export function PlayView({ engine, decks, ltext, t, onOpen }) {
 }
 
 // ================================================================= partita (locale o online)
-function Match({ R, engine, ltext, t, onOpen, game, onExit }) {
+export function Match({ R, engine, ltext, t, onOpen, game, onExit }) {
   const sRef = useRef(null); // stato vero (bot e host)
   const [view, setView] = useState(null); // vista del giocatore locale
   const [status, setStatus] = useState(game.mode === 'bot' ? 'play' : 'connecting');
@@ -196,6 +196,14 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
   const logRef = useRef(null);
   // all'avvio mostra la tua metà del tavolo e la mano
   useEffect(() => { const id = setTimeout(() => window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' }), 200); return () => clearTimeout(id); }, []);
+  // tavolo a tutto schermo: niente intestazione né barra delle schede durante la partita
+  useEffect(() => { document.body.classList.add('in-match'); return () => document.body.classList.remove('in-match'); }, []);
+  const [portraitTip, setPortraitTip] = useState(true);
+  const goLandscape = async () => {
+    try { await document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }); } catch {}
+    try { await screen.orientation?.lock?.('landscape'); } catch {}
+    setPortraitTip(false);
+  };
 
   const card = (iid) => { const o = s.objects[iid]; return o?.token || (o?.cid ? engine.byId.get(o.cid) : null); };
   const info = (iid) => { const c = card(iid); return c ? compileCard(c) : null; };
@@ -696,7 +704,8 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
   const gyTargets = nextSpec?.zone === 'graveyard' ? s.players.flatMap((p) => p.graveyard).filter((i) => valid(nextSpec, { iid: i })) : null;
 
   return (
-    <div className="game">
+    <div className="game arena">
+      {portraitTip && <div className="g-rotate"><span>⟲ {t('rotateTip')}</span><button className="btn tiny" onClick={goLandscape}>⛶ {t('fullscreen')}</button><button className="btn ghost tiny" onClick={() => setPortraitTip(false)}>✕</button></div>}
       <div className="g-board">
         <div className="g-top">
           <button className="btn ghost tiny" onClick={onExit}>←</button>

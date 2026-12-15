@@ -275,14 +275,11 @@ body {
 
 /* squame di drago (intestazione e barra) */
 .scales {
-  --s1: rgba(0, 0, 0, .45);
-  --s2: rgba(255, 120, 70, .16);
   background-image:
-    radial-gradient(circle at 50% 100%, transparent 58%, var(--s2) 60%, var(--s1) 66%, transparent 68%),
-    radial-gradient(circle at 50% 100%, transparent 58%, var(--s2) 60%, var(--s1) 66%, transparent 68%),
-    linear-gradient(180deg, #5c160f, #3a0c08 55%, #240705);
-  background-size: 26px 18px, 26px 18px, 100% 100%;
-  background-position: 0 0, 13px 9px, 0 0;
+    linear-gradient(180deg, rgba(255, 150, 80, .08), rgba(0, 0, 0, .42)),
+    url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='64' height='44' viewBox='0 0 64 44'><defs><linearGradient id='g' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='%232e0806'/><stop offset='.5' stop-color='%236e1c10'/><stop offset='1' stop-color='%23b03c1c'/></linearGradient></defs><g transform='translate%28-96 48%29'><path d='M32 2 C52 2 62 18 62 32 C62 46 48 56 32 62 C16 56 2 46 2 32 C2 18 12 2 32 2 Z' fill='url%28%23g%29' stroke='%23170403' stroke-width='2.5'/><path d='M10 42 C16 53 26 58 32 60 C38 58 48 53 54 42' fill='none' stroke='%23ffcf7a' stroke-opacity='.5' stroke-width='2.5' stroke-linecap='round'/><path d='M32 30 L32 54' stroke='%23240604' stroke-width='2' opacity='.45'/></g><g transform='translate%28-32 48%29'><path d='M32 2 C52 2 62 18 62 32 C62 46 48 56 32 62 C16 56 2 46 2 32 C2 18 12 2 32 2 Z' fill='url%28%23g%29' stroke='%23170403' stroke-width='2.5'/><path d='M10 42 C16 53 26 58 32 60 C38 58 48 53 54 42' fill='none' stroke='%23ffcf7a' stroke-opacity='.5' stroke-width='2.5' stroke-linecap='round'/><path d='M32 30 L32 54' stroke='%23240604' stroke-width='2' opacity='.45'/></g><g transform='translate%2832 48%29'><path d='M32 2 C52 2 62 18 62 32 C62 46 48 56 32 62 C16 56 2 46 2 32 C2 18 12 2 32 2 Z' fill='url%28%23g%29' stroke='%23170403' stroke-width='2.5'/><path d='M10 42 C16 53 26 58 32 60 C38 58 48 53 54 42' fill='none' stroke='%23ffcf7a' stroke-opacity='.5' stroke-width='2.5' stroke-linecap='round'/><path d='M32 30 L32 54' stroke='%23240604' stroke-width='2' opacity='.45'/></g><g transform='translate%28-64 26%29'><path d='M32 2 C52 2 62 18 62 32 C62 46 48 56 32 62 C16 56 2 46 2 32 C2 18 12 2 32 2 Z' fill='url%28%23g%29' stroke='%23170403' stroke-width='2.5'/><path d='M10 42 C16 53 26 58 32 60 C38 58 48 53 54 42' fill='none' stroke='%23ffcf7a' stroke-opacity='.5' stroke-width='2.5' stroke-linecap='round'/><path d='M32 30 L32 54' stroke='%23240604' stroke-width='2' opacity='.45'/></g><g transform='translate%280 26%29'><path d='M32 2 C52 2 62 18 62 32 C62 46 48 56 32 62 C16 56 2 46 2 32 C2 18 12 2 32 2 Z' fill='url%28%23g%29' stroke='%23170403' stroke-width='2.5'/><path d='M10 42 C16 53 26 58 32 60 C38 58 48 53 54 42' fill='none' stroke='%23ffcf7a' stroke-opacity='.5' stroke-width='2.5' stroke-linecap='round'/><path d='M32 30 L32 54' stroke='%23240604' stroke-width='2' opacity='.45'/></g><g transform='translate%2864 26%29'><path d='M32 2 C52 2 62 18 62 32 C62 46 48 56 32 62 C16 56 2 46 2 32 C2 18 12 2 32 2 Z' fill='url%28%23g%29' stroke='%23170403' stroke-width='2.5'/><path d='M10 42 C16 53 26 58 32 60 C38 58 48 53 54 42' fill='none' stroke='%23ffcf7a' stroke-opacity='.5' stroke-width='2.5' stroke-linecap='round'/><path d='M32 30 L32 54' stroke='%23240604' stroke-width='2' opacity='.45'/></g><g transform='translate%28-96 4%29'><path d='M32 2 C52 2 62 18 62 32 C62 46 48 56 32 62 C16 56 2 46 2 32 C2 18 12 2 32 2 Z' fill='url%28%23g%29' stroke='%23170403' stroke-width='2.5'/><path d='M10 42 C16 53 26 58 32 60 C38 58 48 53 54 42' fill='none' stroke='%23ffcf7a' stroke-opacity='.5' stroke-width='2.5' stroke-linecap='round'/><path d='M32 30 L32 54' stroke='%23240604' stroke-width='2' opacity='.45'/></g><g transform='translate%28-32 4%29'><path d='M32 2 C52 2 62 18 62 32 C62 46 48 56 32 62 C16 56 2 46 2 32 C2 18 12 2 32 2 Z' fill='url%28%23g%29' stroke='%23170403' stroke-width='2.5'/><path d='M10 42 C16 53 26 58 32 60 C38 58 48 53 54 42' fill='none' stroke='%23ffcf7a' stroke-opacity='.5' stroke-width='2.5' stroke-linecap='round'/><path d='M32 30 L32 54' stroke='%23240604' stroke-width='2' opacity='.45'/></g><g transform='translate%2832 4%29'><path d='M32 2 C52 2 62 18 62 32 C62 46 48 56 32 62 C16 56 2 46 2 32 C2 18 12 2 32 2 Z' fill='url%28%23g%29' stroke='%23170403' stroke-width='2.5'/><path d='M10 42 C16 53 26 58 32 60 C38 58 48 53 54 42' fill='none' stroke='%23ffcf7a' stroke-opacity='.5' stroke-width='2.5' stroke-linecap='round'/><path d='M32 30 L32 54' stroke='%23240604' stroke-width='2' opacity='.45'/></g><g transform='translate%28-64 -18%29'><path d='M32 2 C52 2 62 18 62 32 C62 46 48 56 32 62 C16 56 2 46 2 32 C2 18 12 2 32 2 Z' fill='url%28%23g%29' stroke='%23170403' stroke-width='2.5'/><path d='M10 42 C16 53 26 58 32 60 C38 58 48 53 54 42' fill='none' stroke='%23ffcf7a' stroke-opacity='.5' stroke-width='2.5' stroke-linecap='round'/><path d='M32 30 L32 54' stroke='%23240604' stroke-width='2' opacity='.45'/></g><g transform='translate%280 -18%29'><path d='M32 2 C52 2 62 18 62 32 C62 46 48 56 32 62 C16 56 2 46 2 32 C2 18 12 2 32 2 Z' fill='url%28%23g%29' stroke='%23170403' stroke-width='2.5'/><path d='M10 42 C16 53 26 58 32 60 C38 58 48 53 54 42' fill='none' stroke='%23ffcf7a' stroke-opacity='.5' stroke-width='2.5' stroke-linecap='round'/><path d='M32 30 L32 54' stroke='%23240604' stroke-width='2' opacity='.45'/></g><g transform='translate%2864 -18%29'><path d='M32 2 C52 2 62 18 62 32 C62 46 48 56 32 62 C16 56 2 46 2 32 C2 18 12 2 32 2 Z' fill='url%28%23g%29' stroke='%23170403' stroke-width='2.5'/><path d='M10 42 C16 53 26 58 32 60 C38 58 48 53 54 42' fill='none' stroke='%23ffcf7a' stroke-opacity='.5' stroke-width='2.5' stroke-linecap='round'/><path d='M32 30 L32 54' stroke='%23240604' stroke-width='2' opacity='.45'/></g><g transform='translate%28-96 -40%29'><path d='M32 2 C52 2 62 18 62 32 C62 46 48 56 32 62 C16 56 2 46 2 32 C2 18 12 2 32 2 Z' fill='url%28%23g%29' stroke='%23170403' stroke-width='2.5'/><path d='M10 42 C16 53 26 58 32 60 C38 58 48 53 54 42' fill='none' stroke='%23ffcf7a' stroke-opacity='.5' stroke-width='2.5' stroke-linecap='round'/><path d='M32 30 L32 54' stroke='%23240604' stroke-width='2' opacity='.45'/></g><g transform='translate%28-32 -40%29'><path d='M32 2 C52 2 62 18 62 32 C62 46 48 56 32 62 C16 56 2 46 2 32 C2 18 12 2 32 2 Z' fill='url%28%23g%29' stroke='%23170403' stroke-width='2.5'/><path d='M10 42 C16 53 26 58 32 60 C38 58 48 53 54 42' fill='none' stroke='%23ffcf7a' stroke-opacity='.5' stroke-width='2.5' stroke-linecap='round'/><path d='M32 30 L32 54' stroke='%23240604' stroke-width='2' opacity='.45'/></g><g transform='translate%2832 -40%29'><path d='M32 2 C52 2 62 18 62 32 C62 46 48 56 32 62 C16 56 2 46 2 32 C2 18 12 2 32 2 Z' fill='url%28%23g%29' stroke='%23170403' stroke-width='2.5'/><path d='M10 42 C16 53 26 58 32 60 C38 58 48 53 54 42' fill='none' stroke='%23ffcf7a' stroke-opacity='.5' stroke-width='2.5' stroke-linecap='round'/><path d='M32 30 L32 54' stroke='%23240604' stroke-width='2' opacity='.45'/></g><g transform='translate%28-64 -62%29'><path d='M32 2 C52 2 62 18 62 32 C62 46 48 56 32 62 C16 56 2 46 2 32 C2 18 12 2 32 2 Z' fill='url%28%23g%29' stroke='%23170403' stroke-width='2.5'/><path d='M10 42 C16 53 26 58 32 60 C38 58 48 53 54 42' fill='none' stroke='%23ffcf7a' stroke-opacity='.5' stroke-width='2.5' stroke-linecap='round'/><path d='M32 30 L32 54' stroke='%23240604' stroke-width='2' opacity='.45'/></g><g transform='translate%280 -62%29'><path d='M32 2 C52 2 62 18 62 32 C62 46 48 56 32 62 C16 56 2 46 2 32 C2 18 12 2 32 2 Z' fill='url%28%23g%29' stroke='%23170403' stroke-width='2.5'/><path d='M10 42 C16 53 26 58 32 60 C38 58 48 53 54 42' fill='none' stroke='%23ffcf7a' stroke-opacity='.5' stroke-width='2.5' stroke-linecap='round'/><path d='M32 30 L32 54' stroke='%23240604' stroke-width='2' opacity='.45'/></g><g transform='translate%2864 -62%29'><path d='M32 2 C52 2 62 18 62 32 C62 46 48 56 32 62 C16 56 2 46 2 32 C2 18 12 2 32 2 Z' fill='url%28%23g%29' stroke='%23170403' stroke-width='2.5'/><path d='M10 42 C16 53 26 58 32 60 C38 58 48 53 54 42' fill='none' stroke='%23ffcf7a' stroke-opacity='.5' stroke-width='2.5' stroke-linecap='round'/><path d='M32 30 L32 54' stroke='%23240604' stroke-width='2' opacity='.45'/></g></svg>"),
+    linear-gradient(180deg, #5c160f, #240705);
+  background-size: 100% 100%, 28px 19px, 100% 100%;
 }
 .top {
   border-bottom: 2px solid var(--brass);
@@ -713,3 +710,67 @@ a.mkt-row:hover { border-color: rgba(240, 178, 74, .55); }
 .edhrec .group h3 small { color: var(--muted); font-weight: 500; }
 .edhrec .credit a { color: var(--amber); }
 .btn.on { border-color: var(--amber); color: var(--amber); }
+
+/* ===================== tavolo in stile Arena ===================== */
+body.in-match { --tabs-h: 0px; }
+body.in-match .top, body.in-match .tabs { display: none; }
+body.in-match .app { max-width: none; padding-bottom: 0; }
+body.in-match main { padding: 6px 8px; }
+.game.arena {
+  position: relative; border-radius: 18px; padding: 8px;
+  background:
+    radial-gradient(ellipse 70% 55% at 50% 50%, rgba(255, 170, 80, .10), transparent 70%),
+    radial-gradient(ellipse at 50% 50%, #2b1a12 0%, #1b100b 60%, #0e0806 100%);
+  box-shadow: inset 0 0 0 2px rgba(201, 164, 92, .35), inset 0 0 60px rgba(0, 0, 0, .8), 0 10px 40px rgba(0, 0, 0, .6);
+  min-height: calc(100dvh - 12px);
+}
+.game.arena::before { /* venature del legno ai bordi */
+  content: ''; position: absolute; inset: 0; border-radius: 18px; pointer-events: none; opacity: .5;
+  background: repeating-linear-gradient(92deg, rgba(255, 210, 150, .025) 0 2px, transparent 2px 9px);
+}
+.arena .g-field { background: radial-gradient(ellipse at center, rgba(70, 120, 90, .16), rgba(0, 0, 0, .25)); border: 1px solid rgba(201, 164, 92, .22); box-shadow: inset 0 0 30px rgba(0, 0, 0, .55); }
+.arena .g-field.opp { background: radial-gradient(ellipse at center, rgba(120, 50, 40, .18), rgba(0, 0, 0, .25)); }
+.arena .g-card { box-shadow: 0 3px 10px rgba(0, 0, 0, .6); }
+.arena .g-card img { border-radius: 4.5% / 3.5%; }
+.arena .g-player { background: linear-gradient(180deg, rgba(42, 26, 18, .92), rgba(20, 13, 10, .92)); border-color: rgba(201, 164, 92, .35); }
+.arena .g-life { display: inline-grid; place-items: center; min-width: 40px; height: 30px; padding: 0 8px; border-radius: 15px; background: radial-gradient(circle at 50% 35%, #8a2a1c, #3a0c08); border: 1px solid #ffb38a; color: #fff; text-shadow: 0 1px 0 #000; }
+/* mano a ventaglio */
+.arena .g-hand.mine { padding: 6px 10px 4px; justify-content: center; }
+.arena .g-hand.mine > .g-card + .g-card { margin-left: calc(var(--card) * -0.28); }
+.arena .g-hand.mine > .g-card:hover, .arena .g-hand.mine > .g-card.playable { z-index: 3; }
+.g-rotate { display: none; }
+@media (orientation: portrait) and (max-width: 760px) {
+  .g-rotate { display: flex; align-items: center; gap: 6px; padding: 6px 8px; margin-bottom: 6px; border-radius: 12px; background: rgba(240, 178, 74, .12); border: 1px solid rgba(240, 178, 74, .4); font-size: 12px; }
+  .g-rotate span { flex: 1; }
+}
+/* telefono in orizzontale: tutto il tavolo in una schermata, come Arena */
+@media (orientation: landscape) and (max-height: 560px) {
+  body.in-match main { padding: 0; }
+  .game.arena {
+    position: fixed; inset: 0; z-index: 40; border-radius: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+    padding: max(4px, env(safe-area-inset-top)) max(6px, env(safe-area-inset-right)) 0 max(6px, env(safe-area-inset-left));
+    --card: clamp(30px, 9.4dvh, 62px); --rail: 40px; gap: 4px;
+    grid-template-columns: minmax(0, 1fr) var(--rail);
+  }
+  .arena .g-board { gap: 3px; padding-bottom: calc(var(--card) * 1.5 + 54px); }
+  .arena .g-top { position: absolute; top: 2px; left: 8px; z-index: 6; }
+  .arena .g-top .g-turn { display: none; }
+  .arena .g-player { padding: 2px 8px; font-size: 11px; gap: 2px 8px; }
+  .arena .g-life { height: 24px; min-width: 34px; font-size: 14px; }
+  .arena .g-field { padding: 4px; gap: 3px; border-radius: 12px; }
+  .arena .g-row { gap: 4px; }
+  .arena .g-row.cre { min-height: calc(var(--card) * 1.4); }
+  .arena .g-hand.opp { display: none; }
+  .arena .g-rail { top: 4px; max-height: calc(100dvh - 8px); gap: 4px; }
+  .arena .rail-step { min-height: 18px; padding: 1px 4px; }
+  .arena .g-dock { position: fixed; left: max(6px, env(safe-area-inset-left)); right: calc(var(--rail) + 10px + env(safe-area-inset-right)); bottom: 0; gap: 2px; }
+  .arena .g-bar { padding: 4px 8px; border-radius: 12px; gap: 6px; }
+  .arena .g-bar .btn { min-height: 32px; padding: 4px 12px; font-size: 13px; }
+  .arena .g-hint { display: none; }
+  .arena .g-hand.mine { padding: 2px 6px 0; margin-bottom: calc(var(--card) * -0.45); }
+  .arena .g-hand.mine > .g-card { transition: transform .15s, margin .15s; }
+  .arena .g-hand.mine > .g-card:hover, .arena .g-hand.mine > .g-card:active { transform: translateY(calc(var(--card) * -0.5)) scale(1.25); z-index: 4; }
+  .arena .g-hand.mine > .g-card.playable { transform: translateY(calc(var(--card) * -0.38)); }
+  .g-zoom { max-height: 92dvh; }
+  .g-zoom img { max-height: 86dvh; width: auto; }
+}

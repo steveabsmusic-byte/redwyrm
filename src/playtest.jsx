@@ -2,6 +2,8 @@ import React, { useMemo, useReducer, useState } from 'react';
 import * as P from './lib/playtest.js';
 import { isLand } from './lib/deckstats.js';
 import { ManaCost } from './components.jsx';
+import { Match } from './play.jsx';
+import { Rules } from './engine/game.js';
 
 const pct = (x) => `${Math.round(x * 100)}%`;
 
@@ -11,6 +13,8 @@ export function PlaytestView({ engine, deck, ltext, t, onBack, onOpen }) {
   const [, force] = useReducer((x) => x + 1, 0);
   const [sel, setSel] = useState(null); // { key, zone }
   const [bottomSel, setBottomSel] = useState([]);
+  const [arena, setArena] = useState(false);
+  const R = useMemo(() => new Rules(engine), [engine]);
   const [note, setNote] = useState('');
   const [sim, setSim] = useState(null);
 
@@ -70,10 +74,16 @@ export function PlaytestView({ engine, deck, ltext, t, onBack, onOpen }) {
     );
   };
 
+  if (arena) {
+    const d = { cards: deck.cards, commander: deck.commander };
+    return <Match R={R} engine={engine} ltext={ltext} t={t} onOpen={onOpen} onExit={() => setArena(false)}
+      game={{ mode: 'bot', format: deck.format, decks: [d, d], names: [t('youLabel'), `Bot · ${deck.name}`] }} />;
+  }
   return (
     <div className="view playtest">
       <button className="link back" onClick={onBack}>← {t('back')}</button>
       <h1 className="view-title">{t('playtest')} · {deck.name}</h1>
+      <button className="btn primary arena-go" onClick={() => setArena(true)}>⚔ {t('playArena')}</button>
 
       <div className="pt-bar">
         <span>{t('turn')} <b>{g.turn}</b></span>

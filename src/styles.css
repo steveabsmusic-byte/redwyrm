@@ -740,7 +740,7 @@ body.in-match main { padding: 6px 8px; }
 .arena .g-hand.mine > .g-card:hover, .arena .g-hand.mine > .g-card.playable { z-index: 3; }
 .g-rotate { display: none; }
 @media (orientation: portrait) and (max-width: 760px) {
-  .g-rotate { display: flex; align-items: center; gap: 6px; padding: 6px 8px; margin-bottom: 6px; border-radius: 12px; background: rgba(240, 178, 74, .12); border: 1px solid rgba(240, 178, 74, .4); font-size: 12px; }
+  .g-rotate { display: flex; position: fixed; z-index: 60; top: max(6px, env(safe-area-inset-top)); left: 8px; right: 8px; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 12px; background: rgba(30, 18, 10, .95); border: 1px solid rgba(240, 178, 74, .5); font-size: 12px; box-shadow: 0 8px 24px rgba(0, 0, 0, .6); }
   .g-rotate span { flex: 1; }
 }
 /* telefono in orizzontale: tutto il tavolo in una schermata, come Arena */
@@ -749,7 +749,7 @@ body.in-match main { padding: 6px 8px; }
   .game.arena {
     position: fixed; inset: 0; z-index: 40; border-radius: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
     padding: max(4px, env(safe-area-inset-top)) max(6px, env(safe-area-inset-right)) 0 max(6px, env(safe-area-inset-left));
-    --card: clamp(30px, 9.4dvh, 62px); --rail: 40px; gap: 4px;
+    --card: clamp(32px, 11dvh, 70px); --rail: 40px; gap: 4px;
     grid-template-columns: minmax(0, 1fr) var(--rail);
   }
   .arena .g-board { gap: 3px; padding-bottom: calc(var(--card) * 1.5 + 54px); }
@@ -794,4 +794,9 @@ body.in-match main { padding: 6px 8px; }
   .arena .g-command.mine { display: none; }
   .arena .g-cmdslot { display: flex; gap: 4px; margin-right: 10px; padding-right: 8px; border-right: 1px solid rgba(201, 164, 92, .35); }
   .arena .g-cmdslot .g-card { width: calc(var(--card) * 1.5); }
+}
+
+@media (orientation: landscape) and (max-height: 560px) {
+  .arena .g-top .lbl { display: none; }
+  .arena .g-top .btn.tiny { max-width: none; }
 }

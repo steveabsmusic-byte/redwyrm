@@ -710,7 +710,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
         <div className="g-top">
           <button className="btn ghost tiny" onClick={onExit}>←</button>
           <span className="g-turn">{t('turnN', { n: s.turn })} · {t(`st_${s.step}`) === `st_${s.step}` ? '' : t(`st_${s.step}`)}</span>
-          <button className={`btn ghost tiny ${logOpen ? 'on' : ''}`} onClick={() => setLogOpen(!logOpen)}>📜 {t('log')}</button>
+          <button className={`btn ghost tiny ${logOpen ? 'on' : ''}`} onClick={() => setLogOpen(!logOpen)}>📜<span className="lbl"> {t('log')}</span></button>
           {!won && <button className="btn ghost tiny" onClick={() => act({ type: 'concede' })} title={t('concede')}>⚐</button>}
         </div>
 

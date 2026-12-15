@@ -1,0 +1,82 @@
+// Controllo del motore sui dati veri (gira nella build quotidiana):
+//  1) copertura: quante carte sono automatiche, in parte o manuali, e le frasi non capite più frequenti
+//  2) partite casuali bot contro bot con carte vere: qualsiasi errore fa fallire la build (così non si pubblica un motore rotto)
+// Uso: node scripts/engine-report.mjs [--games 1500] [--top 80]
+import fs from 'node:fs';
+import { compileCard, parseEffect } from '../src/engine/compile.js';
+import { Rules } from '../src/engine/game.js';
+import { botAction } from '../src/engine/bot.js';
+import { mergeDaily } from '../src/lib/daily.js';
+
+const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? Number(process.argv[i + 1]) : d; };
+const load = (f) => JSON.parse(fs.readFileSync(new URL(`../public/data/${f}`, import.meta.url)));
+const cards = mergeDaily(load('cards.json'), load('daily.json'));
+const byId = new Map(cards.map((c) => [c.id, c]));
+
+// ---------- copertura
+const pop = cards.filter((c) => !c.fun && !/^Basic Land/.test(c.tl)).sort((a, b) => (a.er ?? 1e9) - (b.er ?? 1e9));
+const tpl = (l) => l.replace(/\{[^}]+\}/g, '{M}').replace(/\b\d+\b/g, 'N').replace(/[+-]N\/[+-]N/g, '±N/±N');
+function coverage(list, collect) {
+  const lv = { full: 0, partial: 0, manual: 0 };
+  const pats = new Map();
+  for (const c of list) {
+    const r = compileCard(c);
+    lv[r.level]++;
+    if (!collect) continue;
+    for (const l of [...r.manual, ...r.guided]) {
+      let body = l, kind = 'S';
+      const tm = l.match(/^((?:When|Whenever|At)\b[^,]+), (.+)$/);
+      const am = l.match(/^([^:"“]+?): (.+)$/);
+      if (tm) { body = tm[2]; kind = 'E'; } else if (am && /\{|Sacrifice|Tap|Discard|Pay|Exile|Remove/.test(am[1])) { body = am[2]; kind = 'E'; }
+      const keys = kind === 'E' ? body.split(/\.\s+(?=[A-Z~•])/).map((x) => x.replace(/\.$/, '')).filter((x) => !parseEffect(x)) : [l];
+      for (const k of keys) { const key = `${kind}: ${tpl(k)}`; const e = pats.get(key) || { n: 0, ex: c.n }; e.n++; pats.set(key, e); }
+    }
+  }
+  return { lv, pats };
+}
+const pct = (lv) => { const t = lv.full + lv.partial + lv.manual; return `automatiche ${(100 * lv.full / t).toFixed(1)}% · in parte ${(100 * lv.partial / t).toFixed(1)}% · manuali ${(100 * lv.manual / t).toFixed(1)}%`; };
+const top3 = coverage(pop.slice(0, 3000), false);
+const all = coverage(pop, true);
+console.log(`COPERTURA top 3000: ${pct(top3.lv)}`);
+console.log(`COPERTURA tutte (${pop.length}): ${pct(all.lv)}`);
+console.log('FRASI NON CAPITE PIÙ FREQUENTI:');
+for (const [k, v] of [...all.pats.entries()].sort((a, b) => b[1].n - a[1].n).slice(0, arg('top', 80))) console.log(`  ${v.n}× ${k.slice(0, 150)} [${v.ex}]`);
+
+// ---------- partite casuali
+const R = new Rules({ byId, cards });
+const games = arg('games', 1500);
+const pool0 = pop.filter((c) => c.er != null && c.er < 4000 && (c.leg || []).includes('commander'));
+const basicId = Object.fromEntries(Object.entries({ W: 'Plains', U: 'Island', B: 'Swamp', R: 'Mountain', G: 'Forest' }).map(([k, n]) => [k, cards.find((c) => c.n === n)?.id]).filter(([, v]) => v));
+let seed = 12345;
+const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+const deck = () => {
+  const cols = Object.keys(basicId).sort(() => rnd() - 0.5).slice(0, 2);
+  const pool = pool0.filter((c) => c.ci.every((x) => cols.includes(x)));
+  const d = { [basicId[cols[0]]]: 12, [basicId[cols[1]]]: 12 };
+  for (let k = 0; k < 36; k++) { const c = pool[Math.floor(rnd() * pool.length)]; d[c.id] = Math.min(4, (d[c.id] || 0) + 1); }
+  return { cards: d, commander: [] };
+};
+const errors = [], rejected = new Map();
+let wins = 0;
+const t0 = Date.now();
+for (let g = 0; g < games; g++) {
+  const s = R.newGame({ decks: [deck(), deck()], format: 'modern' });
+  let guard = 0;
+  try {
+    while (s.winner == null && guard++ < 4000 && s.turn <= 40) {
+      const pid = s.decision ? s.decision.player : s.priority;
+      const a = botAction(R, s, pid) || { type: 'pass' };
+      const r = R.act(s, pid, a);
+      if (!r.ok) {
+        const k = `${a.type}:${r.why}`; rejected.set(k, (rejected.get(k) || 0) + 1);
+        if (!R.act(s, pid, s.decision ? { type: 'done' } : { type: 'pass' }).ok) { errors.push(`partita bloccata: ${JSON.stringify(a).slice(0, 120)} -> ${r.why} (decisione ${s.decision?.kind})`); break; }
+      }
+    }
+    JSON.stringify(s);
+    if (s.winner != null) wins++;
+  } catch (e) { errors.push(`${e.message} @ ${(e.stack || '').split('\n')[1]?.trim()} (passo ${s.step}, decisione ${s.decision?.kind})`); }
+}
+console.log(`PARTITE: ${games}, finite con un vincitore ${wins}, ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+if (rejected.size) console.log('AZIONI DEL BOT RIFIUTATE:', [...rejected.entries()].map(([k, v]) => `${k}×${v}`).join(', '));
+if (errors.length) { console.log('ERRORI:'); for (const e of [...new Set(errors)].slice(0, 20)) console.log('  ' + e); process.exit(1); }
+console.log('NESSUN ERRORE');

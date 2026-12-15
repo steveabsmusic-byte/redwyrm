@@ -41,6 +41,8 @@ jobs:
         env:
           # facoltativo: token personale CardTrader (Impostazioni del profilo CardTrader → API)
           CARDTRADER_TOKEN: ${{ secrets.CARDTRADER_TOKEN }}
+      - name: Controllo del motore sulle carte vere (copertura e partite casuali)
+        run: node scripts/engine-report.mjs --games 1500 --top 80
       - name: Build app
         run: npm run build
       - uses: actions/upload-pages-artifact@v3

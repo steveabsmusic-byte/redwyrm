@@ -220,7 +220,7 @@ export class Rules {
     o.diedCounters = wasBattlefield ? o.counters : 0;
     if (zone !== 'stack') o.faceDown = false;
     o.evoked = false;
-    Object.assign(o, { zone, tapped: false, damage: 0, counters: 0, regen: 0, monstrous: false, kicked: false, loyalty: 0, mods: [], attacking: false, blocking: null, deathtouched: false, attachedTo: null, controller: o.owner, used: {}, kwCounters: [], face: zone === 'battlefield' ? o.face : 0, chosenColor: null });
+    Object.assign(o, { zone, tapped: false, damage: 0, counters: 0, regen: 0, lore: 0, monstrous: false, kicked: false, loyalty: 0, mods: [], attacking: false, blocking: null, deathtouched: false, attachedTo: null, controller: o.owner, used: {}, kwCounters: [], face: zone === 'battlefield' ? o.face : 0, chosenColor: null });
     if (zone === 'battlefield') { s.battlefield.push(iid); o.sick = true; }
     else { const arr = s.players[o.owner][zone]; if (top) arr.push(iid); else arr.unshift(iid); }
   }
@@ -412,6 +412,7 @@ export class Rules {
     if (this.is(s, iid, 'Planeswalker')) o.loyalty = Number.parseInt(this.card(s, iid)?.l, 10) || 0;
     if (info.shock && !tapped) { o.tapped = true; this.pushDecision(s, { kind: 'shock', player: controller, iid, n: info.shock, cid: o.cid }); }
     for (const tr of info.triggers) if (tr.ev === 'etb' || tr.ev === 'etbOrAttack') this.queue(s, iid, tr, controller, { eventIid: iid });
+    if (info.chapters) this.addLore(s, iid);
     if (o.evoked) this.queue(s, iid, { ev: 'etb', effects: [{ op: 'sacSelf' }], text: 'Evoke' }, controller, { eventIid: iid });
     if (this.is(s, iid, 'Creature')) this.fire(s, 'creatureEnters', { iid, pid: controller, token: !!o.token });
     if (this.is(s, iid, 'Land')) this.fire(s, 'landfall', { iid, pid: controller });
@@ -718,6 +719,29 @@ export class Rules {
     return Math.max(0, Math.min(s.players[pid].graveyard.filter((i) => i !== iid).length, g));
   }
   landsFromGy(s, pid) { return s.battlefield.some((i) => s.objects[i].controller === pid && this.info(s, i).statics.some((st) => st.kind === 'landsFromGy')); }
+  /** Saga (714): un segnalino sapere e il capitolo corrispondente. */
+  addLore(s, iid) {
+    const o = s.objects[iid];
+    o.lore = (o.lore || 0) + 1;
+    const ch = this.info(s, iid).chapters?.[o.lore];
+    if (ch?.effects) this.queue(s, iid, { ev: 'chapter', effects: ch.effects, text: ch.text }, o.controller, { eventIid: iid });
+    else if (ch) this.queue(s, iid, { ev: 'chapter', effects: [{ op: 'manualStep', text: ch.text }], text: ch.text }, o.controller, { eventIid: iid });
+  }
+  /** Segnalini +1/+1 in arrivo dopo le sostituzioni (Hardened Scales, Doubling Season...). */
+  plusCounters(s, iid, n) {
+    if (n <= 0) return n;
+    const pid = s.objects[iid].controller;
+    let out = n;
+    for (const i of s.battlefield) if (s.objects[i].controller === pid) for (const st of this.info(s, i).statics) { if (st.kind === 'counterPlus' && this.is(s, iid, 'Creature')) out += st.n; }
+    for (const i of s.battlefield) if (s.objects[i].controller === pid) for (const st of this.info(s, i).statics) { if (st.kind === 'counterDouble') out *= 2; }
+    return out;
+  }
+  /** Moltiplicatore delle pedine (Doubling Season, Anointed Procession, Parallel Lives...). */
+  tokenMult(s, pid) {
+    let m = 1;
+    for (const i of s.battlefield) if (s.objects[i].controller === pid) for (const st of this.info(s, i).statics) if (st.kind === 'tokenDouble') m *= 2;
+    return m;
+  }
   /** Rigenerazione (701.15): se c'è uno scudo, il permanente invece di essere distrutto si tappa e si cura. */
   useRegen(s, iid) {
     const o = s.objects[iid];
@@ -1124,7 +1148,7 @@ export class Rules {
         case 'loseLifeSelf': s.players[controller].life -= n; break;
         case 'loseLifeAll': for (const p of s.players) p.life -= n; break;
         case 'pump': if (subj?.iid) s.objects[subj.iid].mods.push({ p: signed(e.p, x), t: signed(e.t, x), kw: e.kw, kw2: e.kw2, eot: true }); break;
-        case 'pumpAll': for (const iid of this.creatures(s, e.theirs ? other(controller) : controller)) s.objects[iid].mods.push({ p: signed(e.p, x), t: signed(e.t, x), kw: e.kw, kw2: e.kw2, eot: true }); break;
+        case 'pumpAll': for (const iid of this.creatures(s, e.theirs ? other(controller) : controller)) if (!(e.subtype && !this.matchesWord(s, iid, e.subtype)) && !(e.other && iid === source)) s.objects[iid].mods.push({ p: signed(e.p, x), t: signed(e.t, x), kw: e.kw, kw2: e.kw2, eot: true }); break;
         case 'grant': if (subj?.iid) s.objects[subj.iid].mods.push({ kw: e.kw, kw2: e.kw2, eot: true }); break;
         case 'counter': {
           const it = s.stack.find((z) => z.sid === t.stack);
@@ -1143,10 +1167,10 @@ export class Rules {
         case 'untap': if (subj?.iid) s.objects[subj.iid].tapped = false; break;
         case 'untapAll': for (const iid of s.battlefield) if (s.objects[iid].controller === controller && (e.what === 'permanents' || this.is(s, iid, e.what === 'lands' ? 'Land' : 'Creature'))) s.objects[iid].tapped = false; break;
         case 'tapAll': for (const iid of this.creatures(s, other(controller))) s.objects[iid].tapped = true; break;
-        case 'counters': if (subj?.iid && s.objects[subj.iid]?.zone === 'battlefield') s.objects[subj.iid].counters += e.minus ? -Math.abs(n) : n; break;
-        case 'countersAll': for (const iid of this.creatures(s, controller)) if (!(e.other && iid === source)) s.objects[iid].counters += n; break;
-        case 'token': for (let k2 = 0; k2 < n; k2++) this.makeToken(s, controller, e); break;
-        case 'tokenArt': for (let k2 = 0; k2 < n; k2++) this.makeArtifactToken(s, controller, e.kind, e.tapped); break;
+        case 'counters': if (subj?.iid && s.objects[subj.iid]?.zone === 'battlefield') s.objects[subj.iid].counters += e.minus ? -Math.abs(n) : this.plusCounters(s, subj.iid, n); break;
+        case 'countersAll': for (const iid of this.creatures(s, controller)) if (!(e.other && iid === source)) s.objects[iid].counters += this.plusCounters(s, iid, n); break;
+        case 'token': for (let k2 = 0; k2 < n * this.tokenMult(s, controller); k2++) this.makeToken(s, controller, e); break;
+        case 'tokenArt': for (let k2 = 0; k2 < n * this.tokenMult(s, controller); k2++) this.makeArtifactToken(s, controller, e.kind, e.tapped); break;
         case 'unlessPays': {
           // "... a meno che quel giocatore paghi {N}": decide l'avversario (Rhystic Study, Smothering Tithe)
           const payer = ctx.eventPid != null && ctx.eventPid !== controller ? ctx.eventPid : other(controller);
@@ -1358,6 +1382,10 @@ export class Rules {
             this.log(s, 'dies', { cid: o.cid, name: o.token?.n }); this.move(s, iid, 'graveyard'); changed = true; continue;
           }
         }
+        const chs = this.info(s, iid).chapters;
+        if (chs && (o.lore || 0) >= Math.max(...Object.keys(chs).map(Number)) && !s.stack.some((it) => it.source === iid) && !s.trigQueue.some((q) => q.source === iid) && s.decision?.q?.source !== iid) {
+          this.move(s, iid, 'graveyard'); changed = true; continue;
+        }
         if (this.is(s, iid, 'Planeswalker') && !this.is(s, iid, 'Creature') && (o.loyalty || 0) <= 0) { this.log(s, 'dies', { cid: o.cid }); this.move(s, iid, 'graveyard'); changed = true; continue; }
         // Aura non attaccata a niente → cimitero (704.5m)
         if (this.is(s, iid, 'Aura')) {
@@ -1437,7 +1465,10 @@ export class Rules {
       case 'draw':
         if (s.turn === 1) return true; // 103.7a: in una partita a due chi inizia salta la pescata del primo turno
         this.draw(s, act, 1); this.fire(s, 'drawStep', { pid: act }); return false;
-      case 'main1': this.fire(s, 'main1', { pid: act }); return false;
+      case 'main1':
+        for (const i of [...s.battlefield]) if (s.objects[i].controller === act && this.info(s, i).chapters) this.addLore(s, i);
+        this.fire(s, 'main1', { pid: act });
+        return false;
       case 'combat_begin': this.fire(s, 'beginCombat', { pid: act }); return false;
       case 'attackers': {
         if (!this.creatures(s, act).some((i) => this.canAttack(s, i))) { s.combat = null; s.step = 'combat_end'; return false; }

@@ -181,6 +181,7 @@ function parseOne(s, N1) {
   if ((m = R('creatures you control get ([+-]\\d+|[+-]X)\\/([+-]\\d+|[+-]X) until end of turn'))) return [{ op: 'pumpAll', p: m[1], t: m[2] }];
   if ((m = R(`creatures you control get ([+-]\\d+)\\/([+-]\\d+) and gain (${KW_RE})(?: and (${KW_RE}))? until end of turn`))) return [{ op: 'pumpAll', p: m[1], t: m[2], kw: m[3].toLowerCase(), kw2: m[4]?.toLowerCase() }];
   if ((m = R(`creatures you control gain (${KW_RE})(?: and (${KW_RE}))? until end of turn`))) return [{ op: 'pumpAll', p: '+0', t: '+0', kw: m[1].toLowerCase(), kw2: m[2]?.toLowerCase() }];
+  if ((m = R('(other )?([A-Z][a-z]+?)s? you control get ([+-]\\d+)\\/([+-]\\d+) until end of turn', ''))) return [{ op: 'pumpAll', p: m[3], t: m[4], subtype: m[2], other: !!m[1] }];
   if ((m = R('creatures your opponents control get ([+-]\\d+)\\/([+-]\\d+) until end of turn'))) return [{ op: 'pumpAll', p: m[1], t: m[2], theirs: true }];
   // pila
   if ((m = R(`counter (${TGT})`))) return [{ op: 'counter', target: parseTarget(m[1]) }];
@@ -542,6 +543,18 @@ export function compileCard(card) {
     if ((m = l.match(/^(Morph|Megamorph|Disguise) ((?:\{[^}]+\})+)$/i))) { out.morph = { cost: m[2], mega: /mega/i.test(m[1]), disguise: /disguise/i.test(m[1]) }; return; }
     if ((m = l.match(/^Evoke ((?:\{[^}]+\})+)$/i))) { out.evoke = m[1]; return; }
     if (/^Delve$/i.test(l)) { out.keywords.add('delve'); return; }
+    if (/^If one or more \+1\/\+1 counters would be put on a creature you control, that many plus one \+1\/\+1 counters are put on it instead$/i.test(l)) { out.statics.push({ kind: 'counterPlus', n: 1 }); return; }
+    if (/^If (?:one or more tokens would be created under your control|an effect would create one or more tokens under your control), (?:twice that many of those tokens are created instead|it creates twice that many of those tokens instead)$/i.test(l)) { out.statics.push({ kind: 'tokenDouble' }); return; }
+    if (/^If an effect would put one or more counters on a permanent you control, it puts twice that many of those counters on that permanent instead$/i.test(l)) { out.statics.push({ kind: 'counterDouble' }); return; }
+    if (/^If one or more \+1\/\+1 counters would be put on a creature you control, twice that many \+1\/\+1 counters are put on it instead$/i.test(l)) { out.statics.push({ kind: 'counterDouble' }); return; }
+    // Saghe: "I — ...", "II, III — ..."
+    if ((m = l.match(/^((?:I|II|III|IV|V|VI)(?:, (?:I|II|III|IV|V|VI))*) — (.+)$/))) {
+      const R2 = { I: 1, II: 2, III: 3, IV: 4, V: 5, VI: 6 };
+      const fx = parseSentences(m[2]) || parsePartial(m[2]);
+      for (const ch of m[1].split(', ')) (out.chapters ||= {})[R2[ch]] = { effects: fx, text: line };
+      if (!parseSentences(m[2])) out.guided.push(line);
+      return;
+    }
     if (/^Living weapon$/i.test(l)) { out.triggers.push({ ev: 'etb', effects: [{ op: 'livingWeapon' }], text: line }); return; }
     if (/^As ~ enters(?: the battlefield)?, choose a creature type$/i.test(l)) { out.chooseType = true; return; }
     if ((m = l.match(/^(Other )?creatures you control of the chosen type get ([+-]\d+)\/([+-]\d+)(?: and have (\w+))?$/i))) { out.statics.push({ kind: 'anthem', others: !!m[1], chosenType: true, p: +m[2], t: +m[3], kws: m[4] && KEYWORDS.includes(m[4].toLowerCase()) ? [m[4].toLowerCase()] : [] }); return; }

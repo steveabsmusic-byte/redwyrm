@@ -774,3 +774,24 @@ body.in-match main { padding: 6px 8px; }
   .g-zoom { max-height: 92dvh; }
   .g-zoom img { max-height: 86dvh; width: auto; }
 }
+
+.g-cmdslot { display: none; }
+@media (orientation: landscape) and (max-height: 560px) {
+  .arena .g-player.opp { padding-left: 112px; }
+  .arena .g-top .btn.tiny { min-height: 24px; padding: 0 8px; font-size: 12px; max-width: 34px; overflow: hidden; white-space: nowrap; }
+  .arena .g-top { top: 5px; }
+  .arena .g-field { min-height: 0; }
+  .arena .g-row.cre { min-height: calc(var(--card) * 1.2); }
+  .arena .g-hand.mine .g-card, .arena .g-hand.mine .g-card.big { width: calc(var(--card) * 1.5); }
+  .arena .g-hand.mine > .g-card + .g-card { margin-left: calc(var(--card) * -0.45); }
+  .arena .g-hand.mine { margin-bottom: calc(var(--card) * -0.75); }
+  .arena .g-board { padding-bottom: calc(var(--card) * 0.85 + 46px); }
+  .arena .g-mid { position: fixed; z-index: 7; right: calc(var(--rail) + 14px); top: 34%; width: min(44%, 360px); }
+  .arena .g-stack { padding: 4px 6px; gap: 2px; font-size: 12px; }
+  .arena .g-stack-item { padding: 3px 8px; font-size: 12px; }
+  .arena .g-combat { font-size: 11px; padding: 3px 8px; }
+  .arena .g-prompt { font-size: 12px; }
+  .arena .g-command.mine { display: none; }
+  .arena .g-cmdslot { display: flex; gap: 4px; margin-right: 10px; padding-right: 8px; border-right: 1px solid rgba(201, 164, 92, .35); }
+  .arena .g-cmdslot .g-card { width: calc(var(--card) * 1.5); }
+}

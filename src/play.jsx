@@ -817,7 +817,10 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
           </div>
           <div className="g-buttons">{buttons}</div>
         </div>
-        <div className="g-hand mine">{[...P.hand, ...P.exile.filter((i) => R.playableFromExile(s, me, i))].map((i) => <Obj key={i} iid={i} />)}</div>
+        <div className="g-hand mine">
+          {P.command.length > 0 && <div className="g-cmdslot">{P.command.map((i) => <Obj key={i} iid={i} />)}</div>}
+          {[...P.hand, ...P.exile.filter((i) => R.playableFromExile(s, me, i))].map((i) => <Obj key={i} iid={i} />)}
+        </div>
       </div>
     </div>
   );

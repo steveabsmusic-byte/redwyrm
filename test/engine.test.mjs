@@ -297,4 +297,197 @@ t('vista per giocatore: mano avversaria nascosta', () => {
   assert.ok(v.players[1].hand.every((i) => v.objects[i].hidden));
   assert.ok(v.players[0].hand.every((i) => !v.objects[i].hidden));
 });
+// ---------- meccaniche: eco, mantenimento cumulativo, dissotterrare, energia, prevenzione, sete di sangue, modulare...
+// carte sintetiche (testo Oracle vero) aggiunte solo al database di questi test
+const addCard = (c) => { const card = { mv: 0, c: [], ci: [], kw: [], lay: 'normal', leg: ['modern'], ...c, id: `t-${c.n}` }; eng.cards.push(card); eng.byId.set(card.id, card); return card; };
+addCard({ n: 'Mogg War Marshal', mc: '{1}{R}', mv: 2, tl: 'Creature — Goblin Warrior', ot: 'Echo {1}{R} (At the beginning of your upkeep, if this came under your control since the beginning of your last upkeep, sacrifice it unless you pay its echo cost.)\nWhen this creature enters or dies, create a 1/1 red Goblin creature token.', p: '1', t: '1', c: ['R'] });
+addCard({ n: 'Hellspark Elemental', mc: '{1}{R}', mv: 2, tl: 'Creature — Elemental', ot: 'Trample, haste\nAt the beginning of the end step, sacrifice Hellspark Elemental.\nUnearth {1}{R} ({1}{R}: Return this card from your graveyard to the battlefield. It gains haste. Exile it at the beginning of the next end step or if it would leave the battlefield. Unearth only as a sorcery.)', p: '3', t: '1', c: ['R'] });
+addCard({ n: 'Unearth Test Zombie', mc: '{1}{R}', mv: 2, tl: 'Creature — Zombie', ot: 'Unearth {R} ({R}: Return this card from your graveyard to the battlefield. It gains haste. Exile it at the beginning of the next end step or if it would leave the battlefield. Unearth only as a sorcery.)', p: '2', t: '1', c: ['B'] });
+addCard({ n: 'Bloodlord of Vaasgoth', mc: '{3}{B}{B}', mv: 5, tl: 'Creature — Vampire Warrior', ot: 'Bloodthirst 3 (If an opponent was dealt damage this turn, this creature enters with three +1/+1 counters on it.)\nFlying', p: '3', t: '3', c: ['B'] });
+addCard({ n: 'Arcbound Worker', mc: '{1}', mv: 1, tl: 'Artifact Creature — Construct', ot: 'Modular 1 (This creature enters with a +1/+1 counter on it. When it dies, you may put its +1/+1 counters on target artifact creature.)', p: '0', t: '0' });
+addCard({ n: 'Aether Hub Test', mc: '{1}{G}', mv: 2, tl: 'Creature — Elf', ot: 'When this creature enters, you get {E}{E} (two energy counters).\nWhenever this creature attacks, you may pay {E}. If you do, draw a card.', p: '1', t: '1', c: ['G'] });
+addCard({ n: 'Spark Maker Test', mc: '{R}', mv: 1, tl: 'Sorcery', ot: 'Create a 3/1 red Elemental creature token with haste. Sacrifice it at the beginning of the next end step.', c: ['R'] });
+addCard({ n: 'Rebel Blade Test', mc: '{1}{W}', mv: 2, tl: 'Artifact — Equipment', ot: 'For Mirrodin! (When this Equipment enters, create a 2/2 red Rebel creature token, then attach this to it.)\nEquipped creature gets +1/+0.\nEquip {2}', c: ['W'] });
+addCard({ n: 'Dandân', mc: '{U}{U}', mv: 2, tl: 'Creature — Fish', ot: 'Dandân can\'t attack unless defending player controls an Island.\nWhen you control no Islands, sacrifice Dandân.', p: '4', t: '1', c: ['U'] });
+addCard({ n: 'Cavalry Test', mc: '{1}{W}', mv: 2, tl: 'Creature — Human Knight', ot: 'Flanking (Whenever a creature without flanking blocks this creature, the blocking creature gets -1/-1 until end of turn.)', p: '2', t: '2', c: ['W'] });
+addCard({ n: 'Embercleave', mc: '{4}{R}{R}', mv: 6, tl: 'Legendary Artifact — Equipment', ot: 'Flash\nThis spell costs {1} less to cast for each attacking creature you control.\nWhen Embercleave enters, attach it to target creature you control.\nEquipped creature gets +1/+1 and has double strike and trample.\nEquip {3}', c: ['R'] });
+// avanza fino al passo indicato del giocatore pid; le decisioni di combattimento vengono saltate
+function advance(s, pid, step, guard = 400) {
+  while (!(s.active === pid && s.step === step && !s.decision) && guard-- > 0) {
+    const d = s.decision;
+    if (d?.kind === 'declareAttackers') R.act(s, d.player, { type: 'declareAttackers', attackers: [] });
+    else if (d?.kind === 'declareBlockers') R.act(s, d.player, { type: 'declareBlockers', blocks: {} });
+    else if (d?.kind === 'discard') R.act(s, d.player, botAction(R, s, d.player));
+    else if (d) return d; // decisione da verificare nel test
+    else R.act(s, s.priority, { type: 'pass' });
+  }
+  return s.decision;
+}
+const resolveStack = (s) => { let g = 50; while (s.stack.length && !s.decision && g--) passBoth(s); };
+t('lettura: eco, mantenimento cumulativo, dissotterrare, sete di sangue, modulare, spostamento d\'anima, energia', () => {
+  const echo = compileCard(C('Mogg War Marshal'));
+  assert.equal(echo.level, 'full');
+  assert.equal(echo.echo, '{1}{R}');
+  assert.deepEqual(echo.triggers.map((x) => x.ev).sort(), ['dies', 'etb', 'upkeep'], 'eco + "enters or dies" = due inneschi');
+  assert.deepEqual(compileCard(C('Mystic Remora')).triggers[0].effects, [{ op: 'cumulativeUpkeep', mana: '{1}' }]);
+  const un = compileCard(C('Unearth Test Zombie'));
+  assert.equal(un.level, 'full'); assert.ok(un.abilities[0].fromGy && un.abilities[0].sorcery);
+  assert.equal(compileCard(C('Bloodlord of Vaasgoth')).bloodthirst, 3);
+  const mod = compileCard(C('Arcbound Worker'));
+  assert.equal(mod.entersCounters, 1);
+  assert.deepEqual(mod.triggers[0].effects[0].target.allTypes, ['Artifact', 'Creature']);
+  const soul = compileCard(C('Thief of Hope')).triggers.find((x) => x.ev === 'dies');
+  assert.deepEqual(soul.effects[0].target.subtypes, ['Spirit']); assert.equal(soul.effects[0].target.maxMv, 2);
+  const en = compileCard(C('Aether Hub Test'));
+  assert.equal(en.level, 'full', 'il promemoria tolto non lascia spazi prima del punto');
+  assert.deepEqual(en.triggers[0].effects, [{ op: 'energy', n: 2 }]);
+  assert.deepEqual(en.triggers[1].effects[0].cost, { energy: 1 });
+  assert.equal(compileCard(C('Dandân')).level, 'full');
+  assert.equal(compileCard(C('Embercleave')).triggers[0].effects[0].op, 'attach');
+  assert.ok(compileCard(C('Cavalry Test')).keywords.has('flanking'));
+  // "target artifact creature": servono entrambi i tipi; con "or" la frase resta manuale
+  assert.deepEqual(parseEffect('Destroy target artifact creature')[0].target.allTypes, ['Artifact', 'Creature']);
+  assert.equal(parseEffect('Destroy target artifact creature or planeswalker'), null);
+  assert.equal(parseEffect('Prevent the next 3 damage that would be dealt to any target this turn')[0].op, 'prevent');
+  // il pronome "it" vale solo subito dopo aver creato la pedina: altrimenti resta un passo manuale
+  const fake = (ot) => compileCard({ id: Math.random().toString(), n: 'Testspell', tl: 'Sorcery', ot });
+  assert.deepEqual(fake('Create a 3/1 red Elemental creature token with haste. Sacrifice it at the beginning of the next end step.').spell[1], { op: 'atEndStep', fate: 'sacrifice' });
+  assert.equal(fake('Gain control of target creature until end of turn. Sacrifice it at the beginning of the next end step.').spell[1].op, 'manualStep');
+  const cost = compileCard({ id: 'pfb', n: 'Face-Breaker', tl: 'Creature — Human', ot: 'Sacrifice a Treasure: Exile the top card of your library. You may play that card this turn.' });
+  assert.equal(cost.level, 'full'); assert.equal(cost.abilities[0].cost.sacrifice.what, 'treasure');
+  const up = compileCard({ id: 'hc', n: 'Caretaker', tl: 'Creature — Horror', ot: '{T}, Sacrifice a creature: Return target creature card from your graveyard to the battlefield. Activate only during your upkeep.' });
+  assert.equal(up.level, 'full'); assert.equal(up.abilities[0].upkeepOnly, true);
+});
+t('mantenimento cumulativo: un segnalino età in più a ogni mantenimento, paga o sacrifica', () => {
+  const s = game({ [id('Island')]: 30, [id('Mystic Remora')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s);
+  advance(s, 0, 'main1');
+  const rem = toBattlefield(s, 0, 'Mystic Remora');
+  for (let k = 0; k < 3; k++) toBattlefield(s, 0, 'Island');
+  advance(s, 0, 'upkeep');
+  resolveStack(s);
+  assert.equal(s.decision?.kind, 'mayCost'); assert.equal(s.decision.cost.mana, '{1}');
+  assert.ok(R.act(s, 0, { type: 'mayCost', yes: true }).ok);
+  assert.equal(s.objects[rem].age, 1); assert.equal(s.objects[rem].zone, 'battlefield');
+  advance(s, 1, 'main1'); advance(s, 0, 'upkeep'); resolveStack(s);
+  assert.equal(s.decision?.cost.mana, '{1}{1}', 'due segnalini: {1} due volte');
+  assert.ok(R.act(s, 0, { type: 'mayCost', yes: false }).ok);
+  assert.equal(s.objects[rem].zone, 'graveyard', 'non pagato: sacrificato');
+});
+t('eco: si paga solo al primo mantenimento dopo l\'entrata', () => {
+  const s = game({ [id('Mountain')]: 30, [id('Mogg War Marshal')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s);
+  advance(s, 0, 'main1');
+  for (let k = 0; k < 2; k++) toBattlefield(s, 0, 'Mountain');
+  const m = toHand(s, 0, 'Mogg War Marshal');
+  assert.ok(R.act(s, 0, { type: 'cast', iid: m }).ok);
+  resolveStack(s);
+  assert.equal(s.objects[m].zone, 'battlefield');
+  advance(s, 0, 'upkeep'); resolveStack(s);
+  assert.equal(s.decision?.kind, 'mayCost');
+  assert.ok(R.act(s, 0, { type: 'mayCost', yes: true }).ok);
+  assert.equal(s.objects[m].zone, 'battlefield');
+  advance(s, 1, 'main1'); advance(s, 0, 'upkeep');
+  assert.ok(!s.stack.length && s.decision?.kind !== 'mayCost', 'al mantenimento successivo l\'eco non si innesca più');
+});
+t('dissotterrare: torna con rapidità, esiliata alla sottofase finale o se lascerebbe il campo', () => {
+  const s = game({ [id('Mountain')]: 30, [id('Hellspark Elemental')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s);
+  advance(s, 0, 'main1');
+  for (let k = 0; k < 2; k++) toBattlefield(s, 0, 'Mountain');
+  const z = toHand(s, 0, 'Hellspark Elemental'); R.move(s, z, 'graveyard');
+  const idx = R.info(s, z).abilities.findIndex((a) => a.unearth);
+  assert.ok(R.legal(s, 0).some((a) => a.type === 'activate' && a.iid === z), 'attivabile dal cimitero');
+  assert.ok(R.act(s, 0, { type: 'activate', iid: z, idx }).ok);
+  resolveStack(s);
+  assert.equal(s.objects[z].zone, 'battlefield'); assert.ok(R.canAttack(s, z), 'ha rapidità');
+  R.move(s, z, 'graveyard');
+  assert.equal(s.objects[z].zone, 'exile', 'invece del cimitero va in esilio');
+  // seconda prova: esilio alla sottofase finale
+  const s2 = game({ [id('Mountain')]: 30, [id('Unearth Test Zombie')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s2);
+  advance(s2, 0, 'main1');
+  toBattlefield(s2, 0, 'Mountain');
+  const d = toHand(s2, 0, 'Unearth Test Zombie'); R.move(s2, d, 'graveyard');
+  assert.ok(R.act(s2, 0, { type: 'activate', iid: d, idx: 0 }).ok);
+  resolveStack(s2);
+  assert.equal(s2.objects[d].zone, 'battlefield');
+  advance(s2, 0, 'end'); resolveStack(s2);
+  assert.equal(s2.objects[d].zone, 'exile');
+});
+t('energia, prevenzione e sete di sangue', () => {
+  const s = game({ [id('Forest')]: 30, [id('Aether Hub Test')]: 1, [id('Bloodlord of Vaasgoth')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s);
+  advance(s, 0, 'main1');
+  for (let k = 0; k < 2; k++) toBattlefield(s, 0, 'Forest');
+  const e = toHand(s, 0, 'Aether Hub Test');
+  assert.ok(R.act(s, 0, { type: 'cast', iid: e }).ok);
+  resolveStack(s);
+  assert.equal(s.players[0].energy, 2);
+  // scudo: i prossimi 2 danni al giocatore 1 sono prevenuti
+  R.applyEffects(s, [{ op: 'prevent', n: 2, target: { any: true } }], [{ player: 1 }], 0, e);
+  const life = s.players[1].life;
+  R.dealDamage(s, e, { player: 1 }, 3);
+  assert.equal(s.players[1].life, life - 1);
+  // l'avversario ha subito danno in questo turno: Sete di sangue 3
+  Object.assign(s.players[0].pool, { B: 2, C: 3 });
+  const b = toHand(s, 0, 'Bloodlord of Vaasgoth');
+  assert.ok(R.act(s, 0, { type: 'cast', iid: b }).ok);
+  resolveStack(s);
+  assert.equal(s.objects[b].counters, 3);
+  assert.equal(R.power(s, b), 6);
+});
+t('pedina sacrificata alla sottofase finale, modulare e Per Mirrodin!', () => {
+  const s = game({ [id('Mountain')]: 20, [id('Plains')]: 20, [id('Spark Maker Test')]: 1, [id('Rebel Blade Test')]: 1, [id('Arcbound Worker')]: 1, [id('Walking Ballista')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s);
+  advance(s, 0, 'main1');
+  for (let k = 0; k < 2; k++) toBattlefield(s, 0, 'Mountain');
+  const sp = toHand(s, 0, 'Spark Maker Test');
+  assert.ok(R.act(s, 0, { type: 'cast', iid: sp }).ok);
+  resolveStack(s);
+  const tok = s.battlefield.find((i) => s.objects[i].token?.n === 'Elemental');
+  assert.ok(tok && R.canAttack(s, tok));
+  for (let k = 0; k < 2; k++) toBattlefield(s, 0, 'Plains');
+  const kemba = toHand(s, 0, 'Rebel Blade Test');
+  assert.ok(R.act(s, 0, { type: 'cast', iid: kemba }).ok);
+  resolveStack(s);
+  const rebel = s.battlefield.find((i) => s.objects[i].token?.n === 'Rebel');
+  assert.equal(s.objects[kemba].attachedTo, rebel, 'si attacca alla pedina Ribelle');
+  // modulare: i segnalini passano a una creatura artefatto bersaglio
+  const w = toBattlefield(s, 0, 'Arcbound Worker'); R.enter(s, w, 0);
+  const ball = toBattlefield(s, 0, 'Walking Ballista'); s.objects[ball].counters = 2;
+  assert.equal(s.objects[w].counters, 1);
+  R.move(s, w, 'graveyard'); R.sba(s);
+  assert.equal(s.decision?.kind, 'chooseTargets');
+  assert.ok(R.act(s, 0, { type: 'chooseTargets', targets: [{ iid: ball }] }).ok);
+  passBoth(s);
+  assert.equal(s.decision?.kind, 'may');
+  assert.ok(R.act(s, 0, { type: 'may', yes: true }).ok);
+  assert.equal(s.objects[ball].counters, 3);
+  advance(s, 0, 'end'); resolveStack(s);
+  assert.ok(!s.objects[tok], 'la pedina è stata sacrificata');
+});
+t('Dandân non attacca senza Isole avversarie e si sacrifica senza Isole; fiancheggiamento', () => {
+  const s = game({ [id('Island')]: 30, [id('Dandân')]: 1, [id('Cavalry Test')]: 1 }, { [id('Plains')]: 29, [id('Island')]: 1, [id('Grizzly Bears')]: 1 });
+  keepBoth(s);
+  advance(s, 0, 'main1');
+  toBattlefield(s, 0, 'Island');
+  const dd = toBattlefield(s, 0, 'Dandân');
+  assert.ok(!R.canAttack(s, dd), 'il difensore non controlla Isole');
+  const isl = toBattlefield(s, 1, 'Island');
+  assert.ok(R.canAttack(s, dd));
+  R.move(s, isl, 'graveyard');
+  R.move(s, s.battlefield.find((i) => s.objects[i].controller === 0 && R.is(s, i, 'Land')), 'graveyard');
+  R.sba(s); resolveStack(s);
+  assert.equal(s.objects[dd].zone, 'graveyard', 'nessuna Isola: sacrificato');
+  // fiancheggiamento: l'Orso che blocca prende -1/-1
+  const cav = toBattlefield(s, 0, 'Cavalry Test');
+  const bear = toBattlefield(s, 1, 'Grizzly Bears');
+  s.combat = { attackers: [cav], blocks: {}, targets: { [cav]: { player: 1 } }, firstDone: false };
+  s.objects[cav].attacking = true;
+  s.decision = { kind: 'declareBlockers', player: 1 };
+  assert.ok(R.act(s, 1, { type: 'declareBlockers', blocks: { [bear]: cav } }).ok);
+  resolveStack(s);
+  assert.equal(R.toughness(s, bear), 1);
+});
 console.log(`\n${pass} test superati`);

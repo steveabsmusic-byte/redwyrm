@@ -457,6 +457,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
         <span className="g-pname">{p.name}</span>
         <span className="g-life" title={t('life')}>♥ {p.life}</span>
         {p.poison > 0 && <span className="g-life" title="Poison">☠ {p.poison}</span>}
+        {p.energy > 0 && <span className="g-stat" title={t('energy')}>⚡{p.energy}</span>}
         {s.monarch === p.pid && <span className="g-life" title="Monarch">♛</span>}
         <span className="g-stat" title={t('hand')}>✋{p.hand.length}</span>
         <span className="g-stat" title={t('library')}>📚{p.library.length}</span>
@@ -507,6 +508,9 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
             {o.damage > 0 && <span>✹ {o.damage}</span>}
             {o.counters !== 0 && <span>{o.counters > 0 ? '+' : ''}{o.counters}/{o.counters > 0 ? '+' : ''}{o.counters}</span>}
             {R.is(s, iid, 'Planeswalker') && <span>⟡ {o.loyalty || 0}</span>}
+            {o.age > 0 && <span title={t('ageCounters')}>⏳ {o.age}</span>}
+            {o.prevent?.turn === s.turn && o.prevent.n > 0 && <span title={t('preventShield')}>🛡 {o.prevent.n}</span>}
+            {o.unearthed && <span title="Unearth">⚱</span>}
             {god && <span>✦ {t('devotion')} {R.devotion(s, o.controller, god.colors)}/{god.n}{creature ? '' : ` · ${t('notCreatureShort')}`}</span>}
             {o.tapped && <span>↷</span>}
             {o.sick && creature && <span>💤</span>}
@@ -659,7 +663,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
       case 'mayCost': {
         const c = d.cost;
         const need = c.discard ? pick.length === c.discard : c.sacrifice ? pick.length === 1 : true;
-        prompt = `${nameOfCid(d.cid, d.name)} · ${t('mayCostQ')} ${c.mana || ''}${c.life ? ` ${c.life}♥` : ''}${c.discard ? ` · ${t('discardN', { n: c.discard })}` : ''}${c.sacrifice ? ` · ${t('sacrificeN', { n: 1 })}` : ''}`;
+        prompt = `${nameOfCid(d.cid, d.name)} · ${t('mayCostQ')} ${c.mana || ''}${c.energy ? ` ${'⚡'.repeat(c.energy)}` : ''}${c.life ? ` ${c.life}♥` : ''}${c.discard ? ` · ${t('discardN', { n: c.discard })}` : ''}${c.sacrifice ? ` · ${t('sacrificeN', { n: 1 })}` : ''}${d.otherwise?.some((e) => e.op === 'sacSelf') ? ` · ${t('orSacrifice')}` : ''}`;
         buttons = <><button className="btn" onClick={() => { setPick([]); act({ type: 'mayCost', yes: false }); }}>{t('no')}</button><button className="btn primary" disabled={!need} onClick={() => { act({ type: 'mayCost', yes: true, discard: c.discard ? pick : undefined, sacrifice: c.sacrifice ? pick[0] : undefined }); setPick([]); }}>{t('yes')}</button></>;
         break;
       }

@@ -6,7 +6,7 @@
 export const KEYWORDS = ['flying', 'reach', 'vigilance', 'haste', 'defender', 'first strike', 'double strike', 'deathtouch', 'lifelink', 'trample', 'menace', 'indestructible', 'flash', 'hexproof', 'prowess', 'shroud'];
 // parole chiave che il motore conosce ma che non sono "evergreen": di mazzo (partner), di colore (devoid) o di costo (convoke, improvise, affinity)
 export const EXTRA_KW = ['changeling', 'devoid', 'partner', 'convoke', 'improvise', 'affinity for artifacts', 'choose a background', 'friends forever', 'doctor\'s companion', 'infect', 'split second', 'wither',
-  'shadow', 'fear', 'intimidate', 'horsemanship', 'swampwalk', 'islandwalk', 'forestwalk', 'mountainwalk', 'plainswalk', 'exalted', 'persist', 'undying', 'storm', 'skulk'];
+  'shadow', 'fear', 'intimidate', 'horsemanship', 'swampwalk', 'islandwalk', 'forestwalk', 'mountainwalk', 'plainswalk', 'exalted', 'persist', 'undying', 'storm', 'skulk', 'flanking'];
 const NUM = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
 const num = (s) => (s == null ? null : /^\d+$/.test(s) ? Number(s) : s.toLowerCase() === 'x' ? 'X' : NUM[s.toLowerCase()] ?? null);
 const COLOR = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G', colorless: 'C' };
@@ -16,7 +16,7 @@ const N = '(a|an|one|two|three|four|five|six|seven|eight|nine|ten|\\d+|X)';
 
 // ----------------------------------------------------------------- bersagli
 const TYPEW = 'creature|artifact|enchantment|planeswalker|land|permanent|player|opponent|spell|battle|instant|sorcery|card|nonland permanent';
-const ADJ = '(?:non-?[a-z]+|attacking|blocking|tapped|untapped|legendary|other|white|blue|black|red|green|colorless|multicolored|basic|token|nontoken)';
+const ADJ = '(?:non-?[a-z]+|attacking|blocking|tapped|untapped|legendary|other|white|blue|black|red|green|colorless|multicolored|basic|token|nontoken|(?:artifact|enchantment)(?= creature(?! or|,| and)))';
 const OWN = '(?: (?:you control|an opponent controls|you don\'t control|your opponents control|target opponent controls|from your graveyard|from a graveyard|from an opponent\'s graveyard|in your graveyard|with (?:power|mana value) \\d+ or (?:less|greater)|with flying|without flying))*';
 export const TGT = `(?:any (?:other )?target|(?:up to one )?(?:another )?target (?:${ADJ} )*(?:${TYPEW})(?:(?:,|,? or|,? and/or) (?:${ADJ} )*(?:${TYPEW}))*(?: spell| card)?${OWN})`;
 const OBJ = `(?:${TGT}|~|it|that creature|enchanted creature|equipped creature|that player)`;
@@ -50,6 +50,9 @@ export function parseTarget(phrase) {
   }
   if (/\bnonland permanent\b/.test(words)) spec.nonland = true;
   if (types.size) spec.types = [...types];
+  // "artifact creature", "enchantment creature": deve avere entrambi i tipi (non uno dei due)
+  let mt;
+  if ((mt = typeWords.match(/\b(artifact|enchantment) (creature|land)\b/)) && !/,| or |and\/or/.test(typeWords)) spec.allTypes = [CAP(mt[1]), CAP(mt[2])];
   if (spec.zone === 'graveyard' && !spec.types) spec.types = null; // "target card from a graveyard"
   const non = [...words.matchAll(/\bnon-?(creature|artifact|land|enchantment|legendary|token|basic)\b/g)].map((m) => m[1]);
   if (non.includes('land')) spec.nonland = true;
@@ -106,7 +109,7 @@ function withX(s) {
 
 /** Una frase → lista di effetti, o null se non riconosciuta. */
 export function parseEffect(sentence) {
-  let raw = sentence.trim().replace(/\.$/, '').replace(/\s+/g, ' ');
+  let raw = sentence.trim().replace(/\.$/, '').replace(/\s+/g, ' ').trim();
   // costo facoltativo + effetto ("you may pay {1} THEN draw a card")
   const mc = raw.match(/^(you may [^.⟹]+?) ⟹ (.+)$/i);
   if (mc) {
@@ -238,17 +241,32 @@ function parseOne(s, N1) {
   if ((m = R(`put an? (indestructible|flying|first strike|deathtouch|lifelink|trample|hexproof|vigilance|reach|menace|haste) counter on (${OBJ})`))) return [{ op: 'kwCounter', kw: m[1].toLowerCase(), ...obj(m[2]) }];
   if ((m = R(`search your library for up to two basic land cards, reveal those cards, put one onto the battlefield tapped and the other into your hand, then shuffle`))) return [{ op: 'search', n: 2, upTo: true, filter: { basic: true, types: ['Land'] }, to: 'split', tapped: true }];
   if ((m = R('return (a|an|another) (land|creature|artifact|enchantment|permanent|nonland permanent) you control to its owner\'s hand'))) return [{ op: 'sacrifice', who: 'you', n: 1, what: m[2].toLowerCase(), dest: 'hand', another: m[1].toLowerCase() === 'another' }];
+  // energia (107.14): "you get {E}{E}"
+  if ((m = R('you get ((?:\\{E\\})+)'))) return [{ op: 'energy', n: (m[1].match(/\{E\}/g) || []).length }];
+  // prevenzione (615.7): scudo per i prossimi N danni in questo turno
+  if ((m = R(`prevent the next (\\d+|X) damage that would be dealt to (${OBJ}) this turn`))) return [{ op: 'prevent', n: N1(m[1]), ...obj(m[2]) }];
+  // Equipaggiamento che si attacca entrando ("attach it to target creature you control", trasformato in "~" dal compilatore)
+  if ((m = R(`attach ~ to (${TGT})`))) return [{ op: 'attach', target: parseTarget(m[1]) }];
+  if ((m = R('attach ~ to (?:it|that token)'))) return [{ op: 'attach', ref: 'created' }];
+  // "Sacrifica/Esilia quella pedina all'inizio della prossima sottofase finale" (vale solo subito dopo averla creata o riportata: vedi checkRefs)
+  if ((m = R('(sacrifice|exile) (?:it|them|that token|those tokens|that creature) at the beginning of the next end step'))) return [{ op: 'atEndStep', fate: m[1].toLowerCase() === 'exile' ? 'exile' : 'sacrifice' }];
   void lc;
   return null;
+}
+/** "Sacrifica/esilia (pronome) alla prossima sottofase finale" ha senso solo dopo un effetto che crea o riporta quell'oggetto. */
+const REF_OK = new Set(['token', 'reanimate', 'returnSelf']);
+function checkRefs(list) {
+  return list.every((e, i) => (e.op !== 'atEndStep' || REF_OK.has(list[i - 1]?.op)) && !(e.op === 'attach' && e.ref === 'created' && list[i - 1]?.op !== 'token'));
 }
 
 /** "you may pay {1}" / "you may sacrifice another creature" / "you may discard a card": costo facoltativo. */
 function parseMayCost(p) {
   let m;
   const t = p.replace(/^you may /i, '');
-  if ((m = t.match(/^pay ((?:\{[^}]+\})+)$/i))) return { mana: m[1] };
+  if ((m = t.match(/^pay ((?:\{E\})+)$/i))) return { energy: (m[1].match(/\{E\}/g) || []).length };
+  if ((m = t.match(/^pay ((?:\{[^}]+\})+)$/i))) return /\{E\}/.test(m[1]) ? null : { mana: m[1] };
   if ((m = t.match(/^pay (\d+) life$/i))) return { life: Number(m[1]) };
-  if ((m = t.match(/^sacrifice (a|an|another) (creature|artifact|land|permanent|enchantment|nonland permanent)$/i))) return { sacrifice: { what: m[2].toLowerCase(), another: m[1].toLowerCase() === 'another' } };
+  if ((m = t.match(/^sacrifice (a|an|another) (creature|artifact|land|permanent|enchantment|nonland permanent|nontoken creature|(?:Treasure|Food|Clue|Blood|[A-Z][a-z]+))$/))) return { sacrifice: { what: m[2].toLowerCase(), another: m[1].toLowerCase() === 'another' } };
   if ((m = t.match(/^discard a card$/i))) return { discard: 1 };
   if ((m = t.match(/^exile a card from your graveyard$/i))) return { exileGy: 1 };
   return null;
@@ -287,7 +305,7 @@ export function parseSentences(text) {
     if (!e) return null;
     out.push(...e);
   }
-  return out.length ? out : null;
+  return out.length && checkRefs(out) ? out : null;
 }
 /**
  * Come parseSentences, ma le frasi non riconosciute diventano passi manuali ("manualStep") nel punto giusto:
@@ -302,7 +320,8 @@ export function parsePartial(text) {
     const p = p0.replace(/^Then,? /i, '');
     const last = out[out.length - 1];
     if (last?.op === 'manualStep' && /^(If|Otherwise|It|They|That|Those|This way|Each of them|Then if)\b/i.test(p0)) { last.text += ` ${p0}`; continue; }
-    const e = parseEffect(p) || splitParse(p);
+    let e = parseEffect(p) || splitParse(p);
+    if (e && !checkRefs([...out.slice(-1), ...e])) e = null; // il pronome rimanda a una parte non eseguita (o manuale)
     if (e) { out.push(...e); known++; } else if (last?.op === 'manualStep') last.text += ` ${p0}`; else out.push({ op: 'manualStep', text: p0 });
   }
   return known ? out : null;
@@ -325,7 +344,7 @@ function splitParse(p) {
 }
 
 function normalize(text, name) {
-  let t = (text || '').replace(/\([^)]*\)/g, '').replace(/[ \t]+/g, ' ');
+  let t = (text || '').replace(/\([^)]*\)/g, '').replace(/[ \t]+/g, ' ').replace(/ +([.,:])/g, '$1');
   const names = [name, name.split(',')[0], name.split(' of ')[0]].filter((n) => n && n.length > 2 && n.split(' ').length <= 6).sort((a, b) => b.length - a.length);
   for (const n of [...new Set(names)]) t = t.split(n).join('~');
   t = t.replace(/\bthis (creature|spell|enchantment|artifact|land|permanent|token|equipment|aura|vehicle|planeswalker|card)\b/gi, '~');
@@ -342,13 +361,14 @@ function parseCost(cost) {
     else if (/^(\{[^}]+\})+$/.test(p) && !/\{T\}|\{Q\}|\{E\}/.test(p)) c.mana += p;
     else if (/^Sacrifice ~$/i.test(p)) c.sacSelf = true;
     else if ((m = p.match(/^Pay (\d+) life$/i))) c.life = Number(m[1]);
+    else if ((m = p.match(/^Pay ((?:\{E\})+)$/i))) c.energy = (m[1].match(/\{E\}/g) || []).length;
     else if ((m = p.match(/^Remove (a|one|two|three|\d+) \+1\/\+1 counters? from ~$/i))) c.removeCounters = num(m[1]);
     else if ((m = p.match(/^Discard (a|one|two|\d+) cards?$/i))) c.discard = num(m[1]);
-    else if ((m = p.match(/^Sacrifice (a|an|another) (creature|artifact|land|permanent|enchantment)$/i))) c.sacrifice = { what: m[2].toLowerCase(), another: m[1].toLowerCase() === 'another' };
+    else if ((m = p.match(/^Sacrifice (a|an|another) (creature|artifact|land|permanent|enchantment|nontoken creature|[A-Z][a-z]+)$/))) c.sacrifice = { what: m[2].toLowerCase(), another: m[1].toLowerCase() === 'another' };
     else if ((m = p.match(/^Tap an untapped creature you control$/i))) c.tapCreature = true;
-    else if ((m = p.match(/^Tap (an|one|two|three|four|five|\d+) untapped (artifacts?|creatures?|lands?|permanents?|enchantments?|[A-Z][a-z]+s?) you control$/i))) {
-      const w = m[2].replace(/s$/, '');
-      c.tapOther = { type: CAP(w.toLowerCase()), n: num(m[1]) };
+    else if ((m = p.match(/^Tap (an|one|two|three|four|five|\d+) untapped ((?:legendary |nontoken |artifact )?(?:artifacts?|creatures?|lands?|permanents?|enchantments?)|[A-Z][a-z]+s?) you control$/))) {
+      const w = m[2].replace(/([lr])ves$/, '$1f').replace(/s$/, '');
+      c.tapOther = { type: w, n: num(m[1]) };
     }
     else return null;
   }
@@ -357,6 +377,7 @@ function parseCost(cost) {
 
 // ----------------------------------------------------------------- inneschi
 const TRIGGERS = [
+  [/^When(?:ever)? ~ enters(?: the battlefield)? or dies, (.+)$/i, () => ({ ev: 'etb', alsoDies: true })],
   [/^When(?:ever)? ~ enters(?: the battlefield)?(?: or attacks)?, (.+)$/i, (m, l) => ({ ev: /or attacks/i.test(l) ? 'etbOrAttack' : 'etb' })],
   [/^When(?:ever)? ~ dies, (.+)$/i, () => ({ ev: 'dies' })],
   [/^When(?:ever)? ~ attacks, (.+)$/i, () => ({ ev: 'attacks' })],
@@ -547,6 +568,28 @@ export function compileCard(card) {
     if (/^If (?:one or more tokens would be created under your control|an effect would create one or more tokens under your control), (?:twice that many of those tokens are created instead|it creates twice that many of those tokens instead)$/i.test(l)) { out.statics.push({ kind: 'tokenDouble' }); return; }
     if (/^If an effect would put one or more counters on a permanent you control, it puts twice that many of those counters on that permanent instead$/i.test(l)) { out.statics.push({ kind: 'counterDouble' }); return; }
     if (/^If one or more \+1\/\+1 counters would be put on a creature you control, twice that many \+1\/\+1 counters are put on it instead$/i.test(l)) { out.statics.push({ kind: 'counterDouble' }); return; }
+    // Eco (702.31) e mantenimento cumulativo (702.24): solo costi in mana
+    if ((m = l.match(/^Echo ((?:\{[^}]+\})+)$/i))) { out.echo = m[1]; out.triggers.push({ ev: 'upkeep', yours: true, echo: true, effects: [{ op: 'echo', mana: m[1] }], text: line }); return; }
+    if ((m = l.match(/^Cumulative upkeep ((?:\{[^}]+\})+)$/i))) { out.triggers.push({ ev: 'upkeep', yours: true, effects: [{ op: 'cumulativeUpkeep', mana: m[1] }], text: line }); return; }
+    // Dissotterrare (702.84): dal cimitero, con rapidità, esiliata alla prossima sottofase finale o se lascerebbe il campo
+    if ((m = l.match(/^Unearth ((?:\{[^}]+\})+)$/i))) { out.abilities.push({ cost: { mana: m[1], tap: false }, effects: [{ op: 'unearth' }], sorcery: true, fromGy: true, unearth: true, text: line }); return; }
+    // Sete di sangue (702.54), Modulare (702.43), Spostamento d'anima (702.46)
+    if ((m = l.match(/^Bloodthirst (\d+)$/i))) { out.bloodthirst = Number(m[1]); return; }
+    if ((m = l.match(/^Modular (\d+)$/i))) {
+      out.entersCounters = (typeof out.entersCounters === 'number' ? out.entersCounters : 0) + Number(m[1]);
+      out.triggers.push({ ev: 'dies', effects: [{ op: 'modular', target: parseTarget('target artifact creature'), optional: true }], text: line });
+      return;
+    }
+    if ((m = l.match(/^Soulshift (\d+)$/i))) {
+      const spec = { label: `target Spirit card with mana value ${m[1]} or less from your graveyard`, zone: 'graveyard', gyOwner: 'you', types: null, subtypes: ['Spirit'], maxMv: Number(m[1]) };
+      out.triggers.push({ ev: 'dies', effects: [{ op: 'toHand', target: spec, optional: true }], text: line });
+      return;
+    }
+    // Per Mirrodin! (702.163): pedina Ribelle 2/2 rossa, poi l'Equipaggiamento le si attacca
+    if (/^For Mirrodin!$/i.test(l)) { out.triggers.push({ ev: 'etb', effects: [{ op: 'token', n: 1, p: 2, t: 2, colors: ['R'], subtypes: 'Rebel', kws: [], artifact: false, tapped: false }, { op: 'attach', ref: 'created' }], text: line }); return; }
+    if ((m = l.match(/^~ can't attack unless defending player controls an? (Plains|Island|Swamp|Mountain|Forest)$/i))) { out.attackUnless = CAP(m[1].toLowerCase()); return; }
+    // innesco di stato (603.8): "When you control no Islands, sacrifice ~"
+    if ((m = l.match(/^When you control no (Plains|Islands|Swamps|Mountains|Forests), sacrifice ~$/i))) { out.stateSac = { type: CAP(m[1].toLowerCase()).replace(/s$/, '').replace(/^Plain$/, 'Plains'), text: line }; return; }
     // Saghe: "I — ...", "II, III — ..."
     if ((m = l.match(/^((?:I|II|III|IV|V|VI)(?:, (?:I|II|III|IV|V|VI))*) — (.+)$/))) {
       const R2 = { I: 1, II: 2, III: 3, IV: 4, V: 5, VI: 6 };
@@ -600,12 +643,15 @@ export function compileCard(card) {
       const base = mk(tm, line);
       if (!base) break;
       let effText = tm[tm.length - 1];
+      // "When this Equipment enters, attach it to target creature you control": "it" è l'Equipaggiamento stesso
+      if (base.ev === 'etb' && /\bEquipment\b/.test(front)) effText = effText.replace(/^(you may )?attach it to /i, '$1attach ~ to ');
       const oncePerTurn = /\.? ?This ability triggers only once each turn\.?$/i.test(effText);
       effText = effText.replace(/\.? ?This ability triggers only once each turn\.?$/i, '');
       if (oncePerTurn) base.oncePerTurn = true;
       const full = parseSentences(effText);
       const effects = full || parsePartial(effText);
       out.triggers.push({ ...base, effects, text: line });
+      if (base.alsoDies) out.triggers.push({ ...base, ev: 'dies', effects, text: line }); // "enters or dies": due inneschi
       if (base.ev === 'etb' && effects) out.etb = effects;
       if (!full) out.guided.push(line);
       return;
@@ -622,6 +668,9 @@ export function compileCard(card) {
       const cost = parseCost(m[1]);
       if (cost) {
         let eff = m[2].replace(/\.$/, '');
+        const upkeepOnly = /Activate only during your upkeep\.?/i.test(eff);
+        const beforeAttackers = /Activate only during your turn, before attackers are declared\.?/i.test(eff);
+        eff = eff.replace(/\.? ?Activate only during your upkeep\.?/i, '').replace(/\.? ?Activate only during your turn, before attackers are declared\.?/i, '').trim();
         const sorcery = /Activate only as a sorcery\.?/i.test(eff);
         const once = /Activate only once each turn\.?/i.test(eff);
         const yourTurn = /Activate only during your turn\.?/i.test(eff);
@@ -635,9 +684,9 @@ export function compileCard(card) {
         const tapOnly = cost.tapOther && cost.tapOther.n === 1 && !cost.tap && !cost.mana && !cost.life && !cost.sacrifice && !cost.sacSelf && !cost.discard && !cost.removeCounters;
         if (tapOnly && (mm = eff.match(/^Add ((?:\{[WUBRGC]\})+)$/))) out.manaTapOther.push({ ...cost.tapOther, produce: [...mm[1].matchAll(/\{(\w)\}/g)].map((x) => x[1]) });
         if (tapOnly && /^Add one mana of any color$/.test(eff)) out.manaTapOther.push({ ...cost.tapOther, choice: ['W', 'U', 'B', 'R', 'G'] });
-        const cond = { ...(yourTurn ? { yourTurn: true } : {}), ...(ifControl ? { ifControl } : {}), ...(ifCount ? { ifCount } : {}) };
+        const cond = { ...(upkeepOnly ? { upkeepOnly: true } : {}), ...(beforeAttackers ? { beforeAttackers: true } : {}), ...(yourTurn ? { yourTurn: true } : {}), ...(ifControl ? { ifControl } : {}), ...(ifCount ? { ifCount } : {}) };
         // {T}: Add ... senza altri costi né condizioni → fonte di mana normale (anche col promemoria sul mana)
-        const plainTap = cost.tap && !cost.mana && !cost.life && !cost.sacrifice && !cost.sacSelf && !cost.discard && !cost.removeCounters && !cost.tapOther && !cost.tapCreature && !yourTurn && !ifControl && !ifCount;
+        const plainTap = cost.tap && !cost.mana && !cost.life && !cost.sacrifice && !cost.sacSelf && !cost.discard && !cost.removeCounters && !cost.tapOther && !cost.tapCreature && !cost.energy && !yourTurn && !ifControl && !ifCount && !upkeepOnly && !beforeAttackers;
         if (plainTap && (mm = eff.match(/^Add ((?:\{[WUBRGC]\})+)$/))) { out.mana.push({ produce: [...mm[1].matchAll(/\{(\w)\}/g)].map((x) => x[1]) }); return; }
         if (plainTap && /^Add one mana of any color$/.test(eff)) { out.mana.push({ choice: ['W', 'U', 'B', 'R', 'G'] }); return; }
         if (plainTap && (mm = eff.match(/^Add \{([WUBRGC])\} or \{([WUBRGC])\}$/))) { out.mana.push({ choice: [mm[1], mm[2]] }); return; }
@@ -730,7 +779,7 @@ export function compileCard(card) {
     if (['split', 'flip', 'aftermath'].includes(layout)) out.manual.push('(altra faccia)'); else out.guided.push('(altra faccia)');
   }
   out.landBack = landBack;
-  const anyAuto = out.spell || out.modes || out.keywords.size || out.mana.length || out.abilities.length || out.triggers.length || out.statics.length || out.aura || out.entersTapped || out.tappedUnless || out.shock;
+  const anyAuto = out.spell || out.modes || out.keywords.size || out.mana.length || out.abilities.length || out.triggers.length || out.statics.length || out.aura || out.entersTapped || out.tappedUnless || out.shock || out.attackUnless || out.bloodthirst || out.stateSac;
   out.level = !out.manual.length && !out.guided.length ? 'full' : anyAuto ? 'partial' : 'manual';
   cache.set(card.id, out);
   return out;

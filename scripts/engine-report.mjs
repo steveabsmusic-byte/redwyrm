@@ -15,6 +15,8 @@ const byId = new Map(cards.map((c) => [c.id, c]));
 
 // ---------- copertura
 const pop = cards.filter((c) => !c.fun && !/^Basic Land/.test(c.tl)).sort((a, b) => (a.er ?? 1e9) - (b.er ?? 1e9));
+// restrizioni che il compilatore capisce già: non sono frasi "non capite"
+const HANDLED = /^(Activate only (as a sorcery|once each turn|during your turn(, before attackers are declared)?|during your upkeep|if you control .+)|This ability triggers only once each turn|Spend this mana only .+)$/i;
 const tpl = (l) => l.replace(/\{[^}]+\}/g, '{M}').replace(/\b\d+\b/g, 'N').replace(/[+-]N\/[+-]N/g, '±N/±N');
 function coverage(list, collect) {
   const lv = { full: 0, partial: 0, manual: 0 };
@@ -27,8 +29,11 @@ function coverage(list, collect) {
       let body = l, kind = 'S';
       const tm = l.match(/^((?:When|Whenever|At)\b[^,]+), (.+)$/);
       const am = l.match(/^([^:"“]+?): (.+)$/);
-      if (tm) { body = tm[2]; kind = 'E'; } else if (am && /\{|Sacrifice|Tap|Discard|Pay|Exile|Remove/.test(am[1])) { body = am[2]; kind = 'E'; }
-      const keys = kind === 'E' ? body.split(/\.\s+(?=[A-Z~•])/).map((x) => x.replace(/\.$/, '')).filter((x) => !parseEffect(x)) : [l];
+      const isManual = r.manual.includes(l);
+      // riga manuale con innesco o costo: è il "quando" (T) o il costo (C) a non essere capito, non l'effetto
+      if (isManual && tm) { body = tm[1]; kind = 'T'; } else if (isManual && am && /\{|Sacrifice|Tap|Discard|Pay|Exile|Remove|Put/.test(am[1])) { body = am[1]; kind = 'C'; }
+      else if (tm) { body = tm[2]; kind = 'E'; } else if (am && /\{|Sacrifice|Tap|Discard|Pay|Exile|Remove/.test(am[1])) { body = am[2]; kind = 'E'; }
+      const keys = kind === 'E' ? body.split(/\.\s+(?=[A-Z~•])/).map((x) => x.replace(/\.$/, '').trim()).filter((x) => x && !HANDLED.test(x) && !parseEffect(x)) : kind === 'S' ? [l] : [body];
       for (const k of keys) { const key = `${kind}: ${tpl(k)}`; const e = pats.get(key) || { n: 0, ex: c.n }; e.n++; pats.set(key, e); }
     }
   }
@@ -39,7 +44,7 @@ const top3 = coverage(pop.slice(0, 3000), false);
 const all = coverage(pop, true);
 console.log(`COPERTURA top 3000: ${pct(top3.lv)}`);
 console.log(`COPERTURA tutte (${pop.length}): ${pct(all.lv)}`);
-console.log('FRASI NON CAPITE PIÙ FREQUENTI:');
+console.log('FRASI NON CAPITE PIÙ FREQUENTI (S = riga, E = effetto, T = innesco sconosciuto, C = costo sconosciuto):');
 for (const [k, v] of [...all.pats.entries()].sort((a, b) => b[1].n - a[1].n).slice(0, arg('top', 80))) console.log(`  ${v.n}× ${k.slice(0, 150)} [${v.ex}]`);
 
 // ---------- partite casuali

@@ -118,7 +118,7 @@ export function botAction(R, s, pid) {
       if (!ab.effects || ab.cost.discard || ab.cost.sacrifice || ab.cost.tapCreature || ab.cost.sacSelf) continue;
       if (ab.loyalty && !(typeof ab.cost.loyalty === 'number' && ab.cost.loyalty >= 0)) continue;
       if (ab.equip && s.objects[a.iid].attachedTo) continue;
-      if (!ab.loyalty && !ab.equip) continue;
+      if (!ab.loyalty && !ab.equip && !ab.unearth) continue;
       const specs = R.targetSpecs(ab.effects);
       const fx = targetEffects(ab.effects);
       const targets = specs.map((sp, i) => pickTarget(R, s, pid, sp, fx[i], a.iid));

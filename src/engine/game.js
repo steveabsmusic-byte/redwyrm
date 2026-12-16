@@ -15,7 +15,6 @@ const rnd = (n) => {
 const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = rnd(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const other = (pid) => (pid === 0 ? 1 : 0);
 const signed = (v, x) => parseInt(String(v).replace('X', x ?? 0), 10) || 0;
-const CAPW = (w) => (w === 'nonland permanent' ? 'Permanent' : w.charAt(0).toUpperCase() + w.slice(1));
 
 // Creatura a faccia in giù (708): 2/2 senza nome, testo né colore. Travestimento: con Ward {2}.
 const FACE_DOWN = { id: 'facedown', n: 'Faccia in giù', tl: 'Creature', p: '2', t: '2', ot: '', mc: '', c: [] };
@@ -195,13 +194,15 @@ export class Rules {
   move(s, iid, zone, { top = true } = {}) {
     const o = s.objects[iid];
     if (!o) return;
+    // Dissotterrare (702.84): se lascerebbe il campo, viene esiliata invece
+    if (o.zone === 'battlefield' && o.unearthed && zone !== 'exile') zone = 'exile';
     const wasBattlefield = o.zone === 'battlefield';
     const wasCreature = wasBattlefield && this.is(s, iid, 'Creature');
     const controller = o.controller;
     // inneschi "quando muore / lascia il campo": guardano indietro (603.10)
     if (wasBattlefield) {
       for (const tr of this.info(s, iid).triggers) {
-        if ((tr.ev === 'dies' && zone === 'graveyard' && wasCreature) || tr.ev === 'leaves') this.queue(s, iid, tr, controller, { eventIid: iid });
+        if ((tr.ev === 'dies' && zone === 'graveyard' && wasCreature) || tr.ev === 'leaves') this.queue(s, iid, tr, controller, { eventIid: iid, lki: { counters: o.counters } });
       }
       if (zone === 'graveyard' && wasCreature) this.fire(s, 'creatureDies', { iid, pid: controller, token: !!o.token });
     }
@@ -220,6 +221,8 @@ export class Rules {
     o.diedCounters = wasBattlefield ? o.counters : 0;
     if (zone !== 'stack') o.faceDown = false;
     o.evoked = false;
+    o.zc = (o.zc || 0) + 1; // nuovo oggetto a ogni cambio di zona (400.7)
+    Object.assign(o, { age: 0, echoDue: false, unearthed: false, prevent: null });
     Object.assign(o, { zone, tapped: false, damage: 0, counters: 0, regen: 0, lore: 0, monstrous: false, kicked: false, loyalty: 0, mods: [], attacking: false, blocking: null, deathtouched: false, attachedTo: null, controller: o.owner, used: {}, kwCounters: [], face: zone === 'battlefield' ? o.face : 0, chosenColor: null });
     if (zone === 'battlefield') { s.battlefield.push(iid); o.sick = true; }
     else { const arr = s.players[o.owner][zone]; if (top) arr.push(iid); else arr.unshift(iid); }
@@ -260,7 +263,7 @@ export class Rules {
   /** Fonti di mana disponibili: terre e permanenti con abilità di mana {T} senza altri costi. */
   sources(s, pid) {
     const rules = this.tapOtherRules(s, pid);
-    return s.battlefield.filter((i) => s.objects[i].controller === pid && ((this.info(s, i).mana.length && this.canTap(s, i)) || (!s.objects[i].tapped && rules.some((r) => this.matchesWord(s, i, r.type)))));
+    return s.battlefield.filter((i) => s.objects[i].controller === pid && ((this.info(s, i).mana.length && this.canTap(s, i)) || (!s.objects[i].tapped && rules.some((r) => this.spellMatches(s, i, r.type)))));
   }
   /** Abilità di mana "tappa un tuo X: aggiungi..." dei permanenti di pid (es. Urza, Lord High Artificer). */
   tapOtherRules(s, pid) {
@@ -285,7 +288,7 @@ export class Rules {
   manaOptions(s, iid, pid) {
     const out = [];
     for (const r of this.tapOtherRules(s, pid)) {
-      if (s.objects[iid].tapped || !this.matchesWord(s, iid, r.type)) continue;
+      if (s.objects[iid].tapped || !this.spellMatches(s, iid, r.type)) continue;
       if (r.produce) out.push({ mana: r.produce, pain: 0 }); else for (const c of r.choice) out.push({ mana: [c], pain: 0 });
     }
     if (!this.canTap(s, iid)) return out;
@@ -408,7 +411,11 @@ export class Rules {
     }
     if (info.chooseColor) this.pushDecision(s, { kind: 'chooseColor', player: controller, iid, cid: o.cid, options: ['W', 'U', 'B', 'R', 'G'].filter((c) => c !== info.chooseColor.except) });
     o.tapped = tapped;
-    if (info.entersCounters) o.counters += info.entersCounters === 'X' ? x : info.entersCounters;
+    // segnalini all'entrata: le sostituzioni (Hardened Scales, Doubling Season) valgono anche qui (614.1c)
+    if (info.entersCounters) o.counters += this.plusCounters(s, iid, info.entersCounters === 'X' ? x : info.entersCounters);
+    // Sete di sangue (702.54): se un avversario ha subito danno in questo turno
+    if (info.bloodthirst && s.players.some((p) => p.pid !== controller && p.damagedTurn === s.turn)) o.counters += this.plusCounters(s, iid, info.bloodthirst);
+    if (info.echo) o.echoDue = true; // Eco: va pagata al prossimo mantenimento di chi lo controlla
     if (this.is(s, iid, 'Planeswalker')) o.loyalty = Number.parseInt(this.card(s, iid)?.l, 10) || 0;
     if (info.shock && !tapped) { o.tapped = true; this.pushDecision(s, { kind: 'shock', player: controller, iid, n: info.shock, cid: o.cid }); }
     for (const tr of info.triggers) if (tr.ev === 'etb' || tr.ev === 'etbOrAttack') this.queue(s, iid, tr, controller, { eventIid: iid });
@@ -446,7 +453,7 @@ export class Rules {
     const mine = d.pid === o.controller;
     switch (tr.ev) {
       case 'upkeep': case 'endstep': case 'beginCombat': case 'main1': case 'main2': case 'drawStep':
-        return ev === tr.ev && (!tr.yours || mine) && (!tr.opp || !mine);
+        return ev === tr.ev && (!tr.yours || mine) && (!tr.opp || !mine) && (!tr.echo || !!o.echoDue);
       case 'gainLife': case 'youAttack': return ev === tr.ev && mine;
       case 'drawCard': return ev === 'drawCard' && (tr.opp ? !mine : mine);
       case 'creatureEnters': return ev === 'creatureEnters' && (!tr.yours || mine) && !(tr.other && d.iid === iid) && !(tr.nontoken && d.token)
@@ -490,7 +497,7 @@ export class Rules {
         break;
       }
       const effects = q.mode != null ? q.trig.modes[q.mode] : q.trig.effects;
-      const item = { sid: s.nextStack++, kind: 'ability', source: q.source, cid: q.cid, tokenName: q.tokenName, controller: q.controller, effects, text: q.trig.text, targets: [], eventIid: q.eventIid, eventPid: q.eventPid, optional: !!effects?.[0]?.optional };
+      const item = { sid: s.nextStack++, kind: 'ability', source: q.source, cid: q.cid, tokenName: q.tokenName, controller: q.controller, effects, text: q.trig.text, targets: [], eventIid: q.eventIid, eventPid: q.eventPid, lki: q.lki, optional: !!effects?.[0]?.optional };
       const specs = this.targetSpecs(effects);
       if (!specs.length) { s.stack.push(item); this.log(s, 'trigger', { pid: q.controller, cid: q.cid, name: q.tokenName }); continue; }
       const can = specs.map((sp) => this.allTargets(s, sp, q.controller, q.source));
@@ -543,6 +550,8 @@ export class Rules {
     const o = s.objects[iid];
     const c = this.card(s, iid);
     if (spec.nonland && this.is(s, iid, 'Land')) return false;
+    if (spec.allTypes && !spec.allTypes.every((ty) => this.is(s, iid, ty))) return false;
+    if (spec.subtypes && !spec.subtypes.some((st) => this.matchesWord(s, iid, st))) return false;
     if (spec.nonTypes && spec.nonTypes.some((ty) => this.is(s, iid, ty))) return false;
     if (spec.attacking && !o.attacking) return false;
     if (spec.blocking && !o.blocking) return false;
@@ -680,6 +689,9 @@ export class Rules {
     if (c.tapCreature && !this.creatures(s, pid).some((i) => i !== iid && !s.objects[i].tapped)) return false;
     if (c.tapOther && this.tapOtherChoice(s, pid, c, iid).length < (c.tapOther.n || 1)) return false;
     if (ab.yourTurn && s.active !== pid) return false;
+    if (ab.upkeepOnly && (s.active !== pid || s.step !== 'upkeep')) return false;
+    if (ab.beforeAttackers && (s.active !== pid || STEPS.indexOf(s.step) >= STEPS.indexOf('attackers'))) return false;
+    if (c.energy && (s.players[pid].energy || 0) < c.energy) return false;
     if (ab.ifCount && this.countType(s, pid, ab.ifCount.type) < ab.ifCount.min) return false;
     if (ab.ifControl && !s.battlefield.some((i) => s.objects[i].controller === pid && this.matchesWord(s, i, ab.ifControl))) return false;
     if (c.crew && this.crewChoice(s, pid, iid, c.crew) == null) return false;
@@ -761,7 +773,7 @@ export class Rules {
   splitSecond(s) { return s.stack.some((it) => it.kind === 'spell' && this.info(s, it.iid).keywords.has('split second')); }
   /** Permanenti da tappare per un costo "Tap N untapped X you control": prima quelli che servono meno. */
   tapOtherChoice(s, pid, c, source) {
-    return s.battlefield.filter((i) => s.objects[i].controller === pid && !s.objects[i].tapped && !(c.tap && i === source) && this.matchesWord(s, i, c.tapOther.type))
+    return s.battlefield.filter((i) => s.objects[i].controller === pid && !s.objects[i].tapped && !(c.tap && i === source) && this.spellMatches(s, i, c.tapOther.type))
       .sort((a, b) => (this.info(s, a).mana.length ? 1 : 0) - (this.info(s, b).mana.length ? 1 : 0) || (this.is(s, a, 'Creature') ? 1 : 0) - (this.is(s, b, 'Creature') ? 1 : 0));
   }
   /** Ciclo (702.29): dalla mano, in qualsiasi momento in cui si ha priorità. */
@@ -782,7 +794,7 @@ export class Rules {
   }
   sacrificeOptions(s, pid, what, except) {
     return s.battlefield.filter((i) => s.objects[i].controller === pid && !(what.another && i === except)
-      && (what.what === 'permanent' || (what.what === 'nonland permanent' ? !this.is(s, i, 'Land') : this.is(s, i, CAPW(what.what)))));
+      && (what.what === 'permanent' || (what.what === 'nonland permanent' ? !this.is(s, i, 'Land') : this.spellMatches(s, i, what.what))));
   }
   legal(s, pid) {
     if (s.winner != null) return [];
@@ -958,6 +970,7 @@ export class Rules {
     this.pay(s, pid, plan);
     if (c.tap) o.tapped = true;
     if (c.life) s.players[pid].life -= c.life;
+    if (c.energy) s.players[pid].energy -= c.energy;
     if (c.removeCounters) o.counters -= c.removeCounters;
     if (c.tapCreature) s.objects[a.tapCreature].tapped = true;
     if (c.crew) for (const i of this.crewChoice(s, pid, a.iid, c.crew) || []) s.objects[i].tapped = true;
@@ -1033,8 +1046,8 @@ export class Rules {
     if (allIllegal) { this.log(s, 'fizzle', { cid: it.cid }); return; }
     this.log(s, 'resolveAbility', { cid: it.cid, name: it.tokenName });
     if (!it.effects) { this.pushDecision(s, { kind: 'manualResolve', player: it.controller, cid: it.cid, text: [it.text], ability: true }); return; }
-    if (it.optional) { this.pushDecision(s, { kind: 'may', player: it.controller, cid: it.cid, text: it.text, rest: { effects: it.effects, targets: it.targets, controller: it.controller, source: it.source, x: it.x, ctx: { eventIid: it.eventIid, eventPid: it.eventPid } } }); return; }
-    this.applyEffects(s, it.effects, it.targets, it.controller, it.source, it.x, { eventIid: it.eventIid, eventPid: it.eventPid });
+    if (it.optional) { this.pushDecision(s, { kind: 'may', player: it.controller, cid: it.cid, text: it.text, rest: { effects: it.effects, targets: it.targets, controller: it.controller, source: it.source, x: it.x, ctx: { eventIid: it.eventIid, eventPid: it.eventPid, lki: it.lki } } }); return; }
+    this.applyEffects(s, it.effects, it.targets, it.controller, it.source, it.x, { eventIid: it.eventIid, eventPid: it.eventPid, lki: it.lki });
   }
   toOwnerZone(s, iid, zone) {
     const o = s.objects[iid];
@@ -1050,6 +1063,7 @@ export class Rules {
     if (e.ref === 'event' && !ctx.eventIid && ctx.last?.iid) return s.objects[ctx.last.iid]?.zone === 'battlefield' ? ctx.last : null;
     if (e.ref === 'event') return ctx.eventIid && s.objects[ctx.eventIid]?.zone === 'battlefield' ? { iid: ctx.eventIid } : null;
     if (e.ref === 'attached') { const a = s.objects[source]?.attachedTo; return a ? { iid: a } : null; }
+    if (e.ref === 'created') { const c = ctx.created?.find((i) => s.objects[i]?.zone === 'battlefield'); return c ? { iid: c } : null; }
     return null;
   }
   applyEffects(s, effects, targets, controller, source, x, ctx = {}) {
@@ -1090,6 +1104,7 @@ export class Rules {
           const ob = s.objects[subj.iid];
           if (e.eot) ob.mods.push({ controlBack: ob.controller, eot: true });
           ob.controller = controller; ob.sick = true;
+          if (this.info(s, subj.iid).echo) ob.echoDue = true;
           this.log(s, 'gainControl', { pid: controller, cid: ob.cid });
         } break;
         case 'delayed': (s.delayed ||= []).push({ when: e.when, turn: s.turn + 1, controller, source, effects: e.effects }); break;
@@ -1126,7 +1141,7 @@ export class Rules {
           }
           break;
         case 'toHand': if (subj?.iid) this.move(s, subj.iid, 'hand'); break;
-        case 'reanimate': if (subj?.iid) { this.move(s, subj.iid, 'battlefield'); this.enter(s, subj.iid, controller); if (e.tapped) s.objects[subj.iid].tapped = true; } break;
+        case 'reanimate': if (subj?.iid) { this.move(s, subj.iid, 'battlefield'); this.enter(s, subj.iid, controller); if (e.tapped) s.objects[subj.iid].tapped = true; ctx.created = [subj.iid]; } break;
         case 'draw': this.draw(s, t ? t.player : controller, n); break;
         case 'drawEach': for (const p of s.players) this.draw(s, p.pid, n); break;
         case 'discard': {
@@ -1169,8 +1184,8 @@ export class Rules {
         case 'tapAll': for (const iid of this.creatures(s, other(controller))) s.objects[iid].tapped = true; break;
         case 'counters': if (subj?.iid && s.objects[subj.iid]?.zone === 'battlefield') s.objects[subj.iid].counters += e.minus ? -Math.abs(n) : this.plusCounters(s, subj.iid, n); break;
         case 'countersAll': for (const iid of this.creatures(s, controller)) if (!(e.other && iid === source)) s.objects[iid].counters += this.plusCounters(s, iid, n); break;
-        case 'token': for (let k2 = 0; k2 < n * this.tokenMult(s, controller); k2++) this.makeToken(s, controller, e); break;
-        case 'tokenArt': for (let k2 = 0; k2 < n * this.tokenMult(s, controller); k2++) this.makeArtifactToken(s, controller, e.kind, e.tapped); break;
+        case 'token': ctx.created = []; for (let k2 = 0; k2 < n * this.tokenMult(s, controller); k2++) ctx.created.push(this.makeToken(s, controller, e)); break;
+        case 'tokenArt': ctx.created = []; for (let k2 = 0; k2 < n * this.tokenMult(s, controller); k2++) ctx.created.push(this.makeArtifactToken(s, controller, e.kind, e.tapped)); break;
         case 'unlessPays': {
           // "... a meno che quel giocatore paghi {N}": decide l'avversario (Rhystic Study, Smothering Tithe)
           const payer = ctx.eventPid != null && ctx.eventPid !== controller ? ctx.eventPid : other(controller);
@@ -1195,7 +1210,7 @@ export class Rules {
           const ob = s.objects[source];
           if (!ob || ob.zone !== 'graveyard') break;
           this.move(s, source, e.to);
-          if (e.to === 'battlefield') { this.enter(s, source, ob.owner); if (e.tapped) ob.tapped = true; }
+          if (e.to === 'battlefield') { this.enter(s, source, ob.owner); if (e.tapped) ob.tapped = true; ctx.created = [source]; }
           break;
         }
         case 'exileUntil': {
@@ -1254,7 +1269,7 @@ export class Rules {
           const c = e.cost;
           const can = (c.mana ? !!this.planPayment(s, controller, c.mana) : true) && (c.life ? s.players[controller].life >= c.life : true)
             && (c.sacrifice ? this.sacrificeOptions(s, controller, c.sacrifice, source).length > 0 : true) && (c.discard ? s.players[controller].hand.length >= c.discard : true)
-            && (c.exileGy ? s.players[controller].graveyard.length >= 1 : true);
+            && (c.exileGy ? s.players[controller].graveyard.length >= 1 : true) && (c.energy ? (s.players[controller].energy || 0) >= c.energy : true);
           if (!can) break;
           pause({ kind: 'mayCost', player: controller, cid: s.objects[source]?.cid ?? null, name: s.objects[source]?.token?.n, cost: c, then: e.then, source });
           return;
@@ -1304,9 +1319,53 @@ export class Rules {
           return;
         }
         case 'sacSelf': if (s.objects[source]?.zone === 'battlefield') this.move(s, source, 'graveyard'); break;
+        case 'stateSac': if (s.objects[source]?.zone === 'battlefield' && s.objects[source].controller === controller) this.move(s, source, 'graveyard'); break;
         case 'attach': {
           const src = s.objects[source];
           if (subj?.iid && src?.zone === 'battlefield') { src.attachedTo = subj.iid; this.log(s, 'attach', { cid: src.cid, to: s.objects[subj.iid].cid }); }
+          break;
+        }
+        case 'energy': s.players[controller].energy = (s.players[controller].energy || 0) + n; this.log(s, 'energy', { pid: controller, n }); break;
+        case 'prevent': {
+          const h = subj?.player != null ? s.players[subj.player] : subj?.iid && s.objects[subj.iid]?.zone === 'battlefield' ? s.objects[subj.iid] : null;
+          if (h && n > 0) h.prevent = { n: (h.prevent?.turn === s.turn ? h.prevent.n : 0) + n, turn: s.turn };
+          break;
+        }
+        case 'echo': case 'cumulativeUpkeep': {
+          // Eco: paga o sacrifica. Mantenimento cumulativo: un segnalino età, poi paga il costo per ogni segnalino o sacrifica
+          const ob = s.objects[source];
+          if (ob?.zone !== 'battlefield') break;
+          let cost = e.mana;
+          if (e.op === 'cumulativeUpkeep') { ob.age = (ob.age || 0) + 1; cost = e.mana.repeat(ob.age); }
+          if (!this.planPayment(s, controller, cost)) { this.move(s, source, 'graveyard'); this.log(s, 'sacrificed', { pid: controller, n: 1 }); break; }
+          pause({ kind: 'mayCost', player: controller, cid: ob.cid, name: ob.token?.n, cost: { mana: cost }, then: [], otherwise: [{ op: 'sacSelf' }], source });
+          return;
+        }
+        case 'unearth': {
+          const ob = s.objects[source];
+          if (!ob || ob.zone !== 'graveyard') break;
+          this.move(s, source, 'battlefield');
+          this.enter(s, source, controller);
+          ob.unearthed = true;
+          ob.mods.push({ kw: 'haste' }); // senza scadenza: finché resta sul campo
+          this.log(s, 'unearth', { pid: controller, cid: ob.cid });
+          (s.delayed ||= []).push({ when: 'end', turn: s.step === 'end' || s.step === 'cleanup' ? s.turn + 1 : s.turn, controller, source, cid: ob.cid, text: 'Unearth', effects: [{ op: 'endFate', fate: 'exile', objs: [{ iid: source, zc: ob.zc }] }] });
+          break;
+        }
+        case 'atEndStep': {
+          const objs = (ctx.created || []).filter((i) => s.objects[i]?.zone === 'battlefield').map((i) => ({ iid: i, zc: s.objects[i].zc || 0 }));
+          if (objs.length) (s.delayed ||= []).push({ when: 'end', turn: s.step === 'end' || s.step === 'cleanup' ? s.turn + 1 : s.turn, controller, source, cid: s.objects[source]?.cid ?? null, text: e.fate === 'exile' ? 'Exile' : 'Sacrifice', effects: [{ op: 'endFate', fate: e.fate, objs }] });
+          break;
+        }
+        case 'endFate': for (const r of e.objs) {
+          const ob = s.objects[r.iid];
+          if (ob?.zone !== 'battlefield' || (ob.zc || 0) !== r.zc) continue; // è già un altro oggetto (400.7)
+          if (e.fate === 'sacrifice' && ob.controller !== controller) continue; // si sacrificano solo i propri permanenti
+          this.move(s, r.iid, e.fate === 'exile' ? 'exile' : 'graveyard');
+        } break;
+        case 'modular': {
+          const k = ctx.lki?.counters || 0;
+          if (subj?.iid && k > 0 && s.objects[subj.iid]?.zone === 'battlefield') s.objects[subj.iid].counters += this.plusCounters(s, subj.iid, k);
           break;
         }
         default: break;
@@ -1332,6 +1391,7 @@ export class Rules {
     s.objects[iid] = { iid, cid: null, token, owner: pid, controller: pid, zone: 'battlefield', tapped: !!e.tapped, sick: true, damage: 0, counters: 0, mods: [], used: {} };
     s.battlefield.push(iid);
     this.fire(s, 'creatureEnters', { iid, pid, token: true });
+    return iid;
   }
   makeArtifactToken(s, pid, kind, tapped) {
     const token = tokenCard(kind);
@@ -1339,10 +1399,19 @@ export class Rules {
     const iid = `o${s.nextId++}`;
     s.objects[iid] = { iid, cid: null, token, owner: pid, controller: pid, zone: 'battlefield', tapped: !!tapped, sick: true, damage: 0, counters: 0, mods: [], used: {} };
     s.battlefield.push(iid);
+    return iid;
   }
   dealDamage(s, source, t, n, { combat = false } = {}) {
     if (!t || n <= 0) return 0;
     if (t.iid && this.protectedFrom(s, t.iid, source)) return 0; // la protezione previene il danno
+    // scudi di prevenzione "i prossimi N danni in questo turno" (615.7)
+    const holder = t.player != null ? s.players[t.player] : s.objects[t.iid];
+    if (holder?.prevent && holder.prevent.turn === s.turn && holder.prevent.n > 0) {
+      const stop = Math.min(n, holder.prevent.n);
+      holder.prevent.n -= stop; n -= stop;
+      this.log(s, 'prevented', { n: stop, cid: t.iid ? s.objects[t.iid].cid : undefined, pid: t.player });
+      if (n <= 0) return 0;
+    }
     const src = source && s.objects[source];
     const lifelink = src && src.zone === 'battlefield' && this.kw(s, source, 'lifelink');
     const ctrl = src ? src.controller : null;
@@ -1350,6 +1419,7 @@ export class Rules {
     if (t.player != null) {
       const pl = s.players[t.player];
       if (infect) pl.poison = (pl.poison || 0) + n; else pl.life -= n;
+      pl.damagedTurn = s.turn; // per Sete di sangue
       const toxic = combat && src ? this.info(s, source).toxic : 0;
       if (toxic) pl.poison = (pl.poison || 0) + toxic;
       if (combat && src && s.monarch === t.player && src.controller !== t.player) { s.monarch = src.controller; this.log(s, 'monarch', { pid: src.controller }); }
@@ -1397,6 +1467,15 @@ export class Rules {
           const to = s.objects[o.attachedTo];
           if (!to || to.zone !== 'battlefield' || !this.is(s, o.attachedTo, 'Creature')) { o.attachedTo = null; changed = true; }
         }
+      }
+      // inneschi di stato (603.8): "When you control no Islands, sacrifice ~"; non si innescano di nuovo finché il precedente è in attesa
+      for (const iid of s.battlefield) {
+        const st = this.info(s, iid).stateSac;
+        if (!st) continue;
+        const ctl = s.objects[iid].controller;
+        if (s.battlefield.some((i) => s.objects[i].controller === ctl && this.matchesWord(s, i, st.type))) continue;
+        if (s.stack.some((it) => it.source === iid && it.effects?.[0]?.op === 'stateSac') || s.trigQueue.some((q) => q.source === iid && q.trig.ev === 'state')) continue;
+        this.queue(s, iid, { ev: 'state', effects: [{ op: 'stateSac' }], text: st.text }, ctl, { eventIid: iid });
       }
       // regola delle leggende (704.5j): il giocatore sceglie quale tenere
       if (!s.decision) {
@@ -1460,6 +1539,7 @@ export class Rules {
     switch (s.step) {
       case 'upkeep':
         this.fire(s, 'upkeep', { pid: act });
+        for (const i of s.battlefield) if (s.objects[i].controller === act) s.objects[i].echoDue = false; // da qui in poi non è più "arrivato dall'ultimo mantenimento"
         for (const dl of (s.delayed || []).filter((x) => x.when === 'upkeep' && x.turn <= s.turn)) { s.delayed.splice(s.delayed.indexOf(dl), 1); this.applyEffects(s, dl.effects, [], dl.controller, dl.source, 0, {}); }
         return false;
       case 'draw':
@@ -1492,6 +1572,11 @@ export class Rules {
         s.combat = null; return false;
       case 'end':
         this.fire(s, 'endstep', { pid: act });
+        // inneschi ritardati "all'inizio della prossima sottofase finale" (603.7): vanno in pila
+        for (const dl of (s.delayed || []).filter((z) => z.when === 'end' && z.turn <= s.turn)) {
+          s.delayed.splice(s.delayed.indexOf(dl), 1);
+          s.trigQueue.push({ source: dl.source, cid: dl.cid, tokenName: dl.tokenName, controller: dl.controller, trig: { ev: 'delayed', effects: dl.effects, text: dl.text } });
+        }
         if (s.monarch === act) { this.draw(s, act, 1); this.log(s, 'monarchDraw', { pid: act }); } // il monarca pesca alla fine del suo turno
         return false;
       case 'cleanup': {
@@ -1514,6 +1599,8 @@ export class Rules {
   }
   canAttack(s, iid) {
     const o = s.objects[iid];
+    const au = this.info(s, iid).attackUnless; // "can't attack unless defending player controls an Island"
+    if (au && !s.battlefield.some((i) => s.objects[i].controller !== o.controller && this.matchesWord(s, i, au))) return false;
     return this.is(s, iid, 'Creature') && !o.tapped && (!o.sick || this.kw(s, iid, 'haste')) && !this.kw(s, iid, 'defender') && !this.kw(s, iid, 'cantAttack');
   }
   canBlock(s, blocker, attacker) {
@@ -1637,6 +1724,8 @@ export class Rules {
         s.decision = null;
         this.log(s, 'block', { pid, n: Object.keys(blocks).length });
         for (const b of Object.keys(blocks)) this.fire(s, 'blocks', { iid: b, pid });
+        // Fiancheggiamento (702.25): ogni creatura senza fiancheggiamento che la blocca prende -1/-1
+        for (const [b, att] of Object.entries(blocks)) if (this.kw(s, att, 'flanking') && !this.kw(s, b, 'flanking')) this.queue(s, att, { ev: 'flanking', effects: [{ op: 'pump', p: '-1', t: '-1', ref: 'event' }], text: 'Flanking' }, s.objects[att].controller, { eventIid: b });
         for (const att of Object.keys(byAtt)) this.fire(s, 'becomesBlocked', { iid: att, pid: s.active });
         s.priority = s.active; s.passes = 0;
         return { ok: true };
@@ -1649,8 +1738,10 @@ export class Rules {
           if (c.sacrifice && !this.sacrificeOptions(s, pid, c.sacrifice, d.source).includes(a.sacrifice)) return { ok: false, why: 'choose_sacrifice' };
           const plan = c.mana ? this.planPayment(s, pid, c.mana) : null;
           if (c.mana && !plan) return { ok: false, why: 'cant_pay' };
+          if (c.energy && (s.players[pid].energy || 0) < c.energy) return { ok: false, why: 'cant_pay' };
           this.closeDecision(s);
           if (plan) this.pay(s, pid, plan);
+          if (c.energy) s.players[pid].energy -= c.energy;
           if (c.life) s.players[pid].life -= c.life;
           for (const i of a.discard || []) this.move(s, i, 'graveyard');
           if (c.sacrifice) this.move(s, a.sacrifice, 'graveyard');
@@ -1660,6 +1751,7 @@ export class Rules {
           return { ok: true };
         }
         this.closeDecision(s);
+        if (d.otherwise?.length) { const r = d.rest; this.applyEffects(s, [...d.otherwise, ...(r?.effects || [])], r?.targets || [], r?.controller ?? pid, r?.source ?? d.source, r?.x || 0, r?.ctx || {}); return { ok: true }; }
         this.continueRest(s, d.rest);
         return { ok: true };
       }

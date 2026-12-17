@@ -104,3 +104,32 @@ begin
 end $$;
 revoke execute on function public.delete_my_account() from public, anon;
 grant execute on function public.delete_my_account() to authenticated;
+
+-- Collezione personale: una riga per carta + edizione + lingua + foil. Ognuno vede e modifica solo la propria.
+-- "updated" (millisecondi) serve a unire le modifiche fatte su più dispositivi: vince la più recente.
+-- Le righe con qty = 0 sono cancellazioni (così non ricompaiono da un altro dispositivo).
+create table if not exists public.collection_items (
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  key text not null check (char_length(key) <= 120),
+  oid text not null check (char_length(oid) <= 40),
+  pid text not null default '' check (char_length(pid) <= 40),
+  set_code text not null default '' check (char_length(set_code) <= 10),
+  cn text not null default '' check (char_length(cn) <= 12),
+  lang text not null default '' check (char_length(lang) <= 5),
+  foil boolean not null default false,
+  qty integer not null check (qty between 0 and 9999),
+  eur numeric(10, 2),
+  added bigint not null default 0,
+  updated bigint not null default 0,
+  primary key (user_id, key)
+);
+alter table public.collection_items enable row level security;
+drop policy if exists "leggi la tua collezione" on public.collection_items;
+create policy "leggi la tua collezione" on public.collection_items for select to authenticated using (user_id = auth.uid());
+drop policy if exists "aggiungi alla tua collezione" on public.collection_items;
+create policy "aggiungi alla tua collezione" on public.collection_items for insert to authenticated with check (user_id = auth.uid());
+drop policy if exists "modifica la tua collezione" on public.collection_items;
+create policy "modifica la tua collezione" on public.collection_items for update to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
+drop policy if exists "togli dalla tua collezione" on public.collection_items;
+create policy "togli dalla tua collezione" on public.collection_items for delete to authenticated using (user_id = auth.uid());
+grant select, insert, update, delete on public.collection_items to authenticated;

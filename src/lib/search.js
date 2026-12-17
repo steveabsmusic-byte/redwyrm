@@ -35,6 +35,7 @@ export class SearchEngine {
     this.cards = cards;
     this.byId = new Map(cards.map((c) => [c.id, c]));
     this.ltext = ltext;
+    this.lnames = lnames; // nomi tradotti per lingua: [it, es, fr, de, pt, ja]
     // campi normalizzati pre-calcolati
     for (const c of cards) {
       c._n = norm(c.n);

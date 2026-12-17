@@ -8,7 +8,7 @@ import { SearchView, AssistantView, InfoView } from './views.jsx';
 import { DecksView, AddToDeck } from './decks.jsx';
 import { PlayView } from './play.jsx';
 import { CommunityView } from './community.jsx';
-import { CollectionView, AddToCollection } from './collection.jsx';
+import { CollectionView, AddToCollection, runSync } from './collection.jsx';
 import { listDecks, saveDeck, fromShareCode } from './lib/decks.js';
 
 const svg = (d) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{d}</svg>;
@@ -59,6 +59,7 @@ export default function App() {
   const [toast, setToast] = useState('');
   const refreshDecks = useCallback(async () => setDecks(await listDecks().catch(() => [])), []);
   useEffect(() => { refreshDecks(); }, [refreshDecks]);
+  useEffect(() => { runSync().catch(() => {}); }, []); // collezione: unione con il cloud all'avvio (se c'è un account)
 
   const setLang = (l) => { setLangState(l); try { localStorage.setItem('pw.lang', l); } catch {} };
   useEffect(() => { document.documentElement.lang = lang; }, [lang]);
@@ -195,7 +196,7 @@ export default function App() {
       {open && (
         <CardSheet card={open} ltext={ltext} lang={lang} t={t} onClose={onClose} onAdvise={onAdvise} prices={engine?.prices}
           comboCount={assistant?.comboByCard.get(open.id)?.length || 0}
-          addSlot={<><AddToDeck card={open} decks={decks} refresh={refreshDecks} t={t} ltext={ltext} /><AddToCollection card={open} t={t} /></>} />
+          addSlot={<><AddToDeck card={open} decks={decks} refresh={refreshDecks} t={t} ltext={ltext} /><AddToCollection card={open} t={t} ltext={ltext} /></>} />
       )}
     </div>
   );

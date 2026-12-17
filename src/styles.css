@@ -831,3 +831,13 @@ body.in-match main { padding: 6px 8px; }
 
 /* sette schede: etichette più strette sui telefoni */
 @media (max-width: 460px) { .tabs { width: calc(100% - 10px); } .tabs button { font-size: 9.5px; letter-spacing: -.03em; } .tabs .ico { font-size: 20px; } }
+
+/* edizioni */
+.edition-pick { display: flex; flex-direction: column; gap: 10px; }
+.edition-pick .ed-lang { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.scan-cand.on { border-color: var(--amber); box-shadow: 0 0 0 2px rgba(240, 178, 74, .35); }
+.note.warn { color: var(--amber); }
+.co-pick { flex-basis: 100%; }
+.co-qty .qty[title] { font-size: 15px; }
+
+.collection textarea { width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace; font-size: 13px; }

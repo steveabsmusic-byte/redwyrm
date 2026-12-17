@@ -8,22 +8,27 @@ export function normName(s) {
     .replace(/[’`']/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 }
 
-/** Indice dei nomi (una volta per motore): [nome normalizzato, id, bigrammi]. */
+const LN_LANGS = ['it', 'es', 'fr', 'de', 'pt', 'ja']; // ordine di lnames.json
+/** Indice dei nomi (una volta per motore): [nome normalizzato, id, bigrammi, lingua]. */
 function nameList(engine) {
   if (engine._scanNames) return engine._scanNames;
-  const seen = new Set();
+  const seen = new Map();
   const out = [];
-  const add = (name, id) => {
+  const add = (name, id, lang) => {
     const n = normName(name);
-    if (n.length < 2 || seen.has(`${n}|${id}`)) return;
-    seen.add(`${n}|${id}`);
-    out.push([n, id, grams(n)]);
+    if (n.length < 2) return;
+    const k = seen.get(`${n}|${id}`);
+    if (k != null) { if (out[k][3] !== lang) out[k][3] = ''; return; } // stesso nome in più lingue: lingua non deducibile
+    seen.set(`${n}|${id}`, out.length);
+    out.push([n, id, grams(n), lang]);
   };
   for (const c of engine.cards) {
     if (c.fun) continue;
-    add(c.n, c.id);
-    for (const f of c.faces || []) add(f.n, c.id);
-    for (const ln of c._lnRaw || []) add(ln, c.id);
+    add(c.n, c.id, 'en');
+    for (const f of c.faces || []) add(f.n, c.id, 'en');
+    const ln = engine.lnames?.[c.id];
+    if (ln) ln.forEach((x, i) => x && add(x, c.id, LN_LANGS[i]));
+    else for (const x of c._lnRaw || []) add(x, c.id, '');
   }
   engine._scanNames = out;
   return out;
@@ -64,24 +69,24 @@ export function cleanOcr(text) {
 
 /**
  * Carte il cui nome somiglia di più al testo letto.
- * @returns {{card:object, score:number, name:string}[]} al massimo `max`, dal più simile; score 0..1
+ * @returns {{card:object, score:number, name:string, lang:string}[]} al massimo `max`, dal più simile; score 0..1; lang = lingua del nome letto
  */
 export function matchName(engine, text, max = 5) {
   const q = cleanOcr(text);
   if (q.length < 3) return [];
   const qg = grams(q);
   const best = new Map();
-  for (const [n, id, g] of nameList(engine)) {
+  for (const [n, id, g, lang] of nameList(engine)) {
     if (n.length < q.length * 0.5 || n.length > q.length * 1.8 + 4) continue;
     if (dice(qg, g) < 0.25) continue;
     // il testo letto può avere caratteri in più alla fine (simboli di mana): si confronta anche con la parte iniziale
     let sc = ratio(q, n);
     if (q.length > n.length) sc = Math.max(sc, ratio(q.slice(0, n.length), n) - 0.05 * Math.min(1, (q.length - n.length) / 4));
     const old = best.get(id);
-    if (!old || sc > old.score) best.set(id, { id, score: sc, name: n });
+    if (!old || sc > old.score) best.set(id, { id, score: sc, name: n, lang });
   }
   return [...best.values()].sort((a, b) => b.score - a.score).slice(0, max)
-    .map((x) => ({ card: engine.byId.get(x.id), score: x.score, name: x.name })).filter((x) => x.card);
+    .map((x) => ({ card: engine.byId.get(x.id), score: x.score, name: x.name, lang: x.lang })).filter((x) => x.card);
 }
 
 // ---------- lettore (tesseract.js), caricato solo alla prima foto ----------

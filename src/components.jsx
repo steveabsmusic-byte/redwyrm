@@ -69,13 +69,13 @@ export function ColorDots({ colors }) {
 }
 
 // ---------- tessera carta ----------
-export function CardTile({ card, ltext, onOpen, badges, missing, onAdd }) {
+export function CardTile({ card, ltext, onOpen, badges, missing, onAdd, imgUrl, price }) {
   const local = ltext?.[card.id]?.[0];
   const [broken, setBroken] = useState(false);
   return (
     <button className={`tile ${missing ? 'tile-missing' : ''}`} onClick={() => onOpen(card)}>
       {card.img?.n && !broken ? (
-        <img src={cardImg(card)} alt={card.n} loading="lazy" decoding="async" onError={() => setBroken(true)} />
+        <img src={imgUrl || cardImg(card)} alt={card.n} loading="lazy" decoding="async" onError={() => setBroken(true)} />
       ) : (
         <div className="tile-text">
           <strong>{local || card.n}</strong>
@@ -86,7 +86,7 @@ export function CardTile({ card, ltext, onOpen, badges, missing, onAdd }) {
       )}
       <div className="tile-foot">
         <span className="tile-name">{local || card.n}</span>
-        {card.eur != null && <span className="tile-price">€{card.eur.toFixed(2)}</span>}
+        {(price ?? card.eur) != null && <span className="tile-price">€{(price ?? card.eur).toFixed(2)}</span>}
         {onAdd && (
           <span role="button" tabIndex={0} className="tile-add" aria-label="+"
             onClick={(e) => { e.stopPropagation(); onAdd(card); }}

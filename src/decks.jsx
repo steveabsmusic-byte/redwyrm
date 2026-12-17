@@ -8,7 +8,7 @@ import { generateDeck } from './lib/autobuild.js';
 import { buildForCommander, readBudget, saveBudget, withinBudget } from './lib/budgetbuild.js';
 import { EdhrecPanel } from './edhrec.jsx';
 import { Scanner } from './scanner.jsx';
-import { useCollection } from './collection.jsx';
+import { useOwned } from './collection.jsx';
 import { PlaytestView } from './playtest.jsx';
 
 const TYPE_ORDER = ['Creature', 'Planeswalker', 'Battle', 'Instant', 'Sorcery', 'Artifact', 'Enchantment', 'Land', 'Other'];
@@ -88,7 +88,7 @@ function DeckEditor({ engine, assistant, ltext, t, lang, deck: initial, refresh,
   const [budget, setBudgetState] = useState(readBudget);
   const setBudget = (b) => { setBudgetState(b); saveBudget(b); };
   const [scan, setScan] = useState(false);
-  const [coll] = useCollection();
+  const coll = useOwned(); // copie possedute per carta
   const r = rulesFor(deck.format);
   useEffect(() => setDeck(initial), [initial.id]);
 
@@ -154,7 +154,7 @@ function DeckEditor({ engine, assistant, ltext, t, lang, deck: initial, refresh,
   };
   const ownedCount = useMemo(() => {
     let n = 0, tot = 0;
-    for (const [id, q] of [...deck.commander.map((id) => [id, 1]), ...Object.entries(deck.cards)]) { tot += q; n += Math.min(q, coll.get(id)?.qty || 0); }
+    for (const [id, q] of [...deck.commander.map((id) => [id, 1]), ...Object.entries(deck.cards)]) { tot += q; n += Math.min(q, coll.get(id) || 0); }
     return { n, tot };
   }, [deck, coll]);
 

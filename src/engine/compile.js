@@ -446,7 +446,8 @@ const TRIGGERS = [
   [/^Whenever ~ is dealt damage, (.+)$/i, () => ({ ev: 'dealtDamage' })],
   [/^Whenever ~ deals damage to an opponent, (.+)$/i, () => ({ ev: 'dealsDamagePlayer', opp: true })],
   [/^Whenever ~ deals damage to a player, (.+)$/i, () => ({ ev: 'dealsDamagePlayer' })],
-  [/^Whenever ~ deals combat damage to a creature, (.+)$/i, () => ({ ev: 'combatDamageCreature' })],
+  // "deals combat damage to a creature": nessuna fonte ufficiale su quante volte si innesca con più creature colpite → resta manuale
+  [/^Whenever ~ deals combat damage to a creature, (.+)$/i, () => null],
   [/^Whenever one or more creatures you control deal combat damage to a player, (.+)$/i, () => ({ ev: 'creatureCombatDamage', batch: true })],
   // combattimento
   [/^Whenever ~ attacks and isn't blocked, (.+)$/i, () => ({ ev: 'unblocked' })],

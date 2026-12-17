@@ -491,28 +491,28 @@ t('Dandân non attacca senza Isole avversarie e si sacrifica senza Isole; fianch
   assert.equal(R.toughness(s, bear), 1);
 });
 // ---------- inneschi: cimitero dal campo, creatura incantata che muore, pescate e magie del turno, tipi che entrano, danni, battaglione, ciclo
-addCard({ n: 'Rancor', mc: '{G}', mv: 1, tl: 'Enchantment — Aura', ot: 'Enchant creature\nEnchanted creature gets +2/+0 and has trample.\nWhen Rancor is put into a graveyard from the battlefield, return Rancor to its owner\'s hand.', c: ['G'] });
+addCard({ n: 'Rancor', mc: '{G}', mv: 1, tl: 'Enchantment — Aura', ot: 'Enchant creature\nEnchanted creature gets +2/+0 and has trample.\nWhen this Aura is put into a graveyard from the battlefield, return it to its owner\'s hand.', c: ['G'] });
 addCard({ n: 'Destiny Aura Test', mc: '{2}{W}{W}', mv: 4, tl: 'Enchantment — Aura', ot: 'Enchant creature\nEnchanted creature gets +4/+4.\nWhen enchanted creature dies, return this Aura to its owner\'s hand.', c: ['W'] });
-addCard({ n: 'Homunculus Horde', mc: '{3}{U}', mv: 4, tl: 'Creature — Homunculus', ot: 'Whenever you draw your second card each turn, create a 2/2 blue Homunculus creature token.', p: '2', t: '2', c: ['U'] });
-addCard({ n: 'Reckless Fireweaver', mc: '{1}{R}', mv: 2, tl: 'Creature — Human Artificer', ot: 'Whenever an artifact you control enters, Reckless Fireweaver deals 1 damage to each opponent.', p: '1', t: '3', c: ['R'] });
-addCard({ n: 'Professional Face-Breaker', mc: '{2}{R}', mv: 3, tl: 'Creature — Human Warrior', ot: 'Menace\nWhenever one or more creatures you control deal combat damage to a player, create a Treasure token.\nSacrifice a Treasure: Exile the top card of your library. You may play that card this turn.', p: '2', t: '3', c: ['R'] });
-addCard({ n: 'Frontline Medic', mc: '{2}{W}', mv: 3, tl: 'Creature — Human Cleric', ot: 'Battalion — Whenever Frontline Medic and at least two other creatures attack, creatures you control gain indestructible until end of turn.', p: '3', t: '3', c: ['W'] });
+addCard({ n: 'Second Draw Test', mc: '{3}{U}', mv: 4, tl: 'Creature — Homunculus', ot: 'Whenever you draw your second card each turn, create a 2/2 blue Homunculus creature token.', p: '2', t: '2', c: ['U'] });
+addCard({ n: 'Reckless Fireweaver Test', mc: '{1}{R}', mv: 2, tl: 'Creature — Human Artificer', ot: 'Whenever an artifact you control enters, this creature deals 1 damage to each opponent.', p: '1', t: '3', c: ['R'] });
+addCard({ n: 'Professional Face-Breaker Test', mc: '{2}{R}', mv: 3, tl: 'Creature — Human Warrior', ot: 'Menace\nWhenever one or more creatures you control deal combat damage to a player, create a Treasure token.\nSacrifice a Treasure: Exile the top card of your library. You may play that card this turn.', p: '2', t: '3', c: ['R'] });
+addCard({ n: 'Frontline Medic Test', mc: '{2}{W}', mv: 3, tl: 'Creature — Human Cleric', ot: 'Battalion — Whenever this creature and at least two other creatures attack, creatures you control gain indestructible until end of turn.', p: '3', t: '3', c: ['W'] });
 addCard({ n: 'Discard Striker Test', mc: '{2}{B}', mv: 3, tl: 'Creature — Human Rogue', ot: 'Whenever this creature deals combat damage to a player, that player discards a card.', p: '1', t: '1', c: ['B'] });
-addCard({ n: 'Krosan Tusker', mc: '{5}{G}{G}', mv: 7, tl: 'Creature — Boar Beast', ot: 'Cycling {2}{G} ({2}{G}, Discard this card: Draw a card.)\nWhen you cycle Krosan Tusker, you may search your library for a basic land card, reveal that card, put it into your hand, then shuffle.', p: '6', t: '5', c: ['G'] });
+addCard({ n: 'Krosan Tusker Test', mc: '{5}{G}{G}', mv: 7, tl: 'Creature — Boar Beast', ot: 'Cycling {2}{G} ({2}{G}, Discard this card: Draw a card.)\nWhen you cycle this card, you may search your library for a basic land card, reveal that card, put it into your hand, then shuffle.', p: '6', t: '5', c: ['G'] });
 addCard({ n: 'Phalanx Leader', mc: '{W}{W}', mv: 2, tl: 'Creature — Human Soldier', ot: 'Heroic — Whenever you cast a spell that targets Phalanx Leader, put a +1/+1 counter on each creature you control.', p: '1', t: '1', c: ['W'] });
 addCard({ n: 'Giant Growth', mc: '{G}', mv: 1, tl: 'Instant', ot: 'Target creature gets +3/+3 until end of turn.', c: ['G'] });
-addCard({ n: 'Eidolon of Blossoms', mc: '{2}{G}{G}', mv: 4, tl: 'Enchantment Creature — Spirit', ot: 'Constellation — Whenever Eidolon of Blossoms or another enchantment you control enters, draw a card.', p: '2', t: '2', c: ['G'] });
+addCard({ n: 'Eidolon of Blossoms Test', mc: '{2}{G}{G}', mv: 4, tl: 'Enchantment Creature — Spirit', ot: 'Constellation — Whenever this creature or another enchantment you control enters, draw a card.', p: '2', t: '2', c: ['G'] });
 t('lettura dei nuovi inneschi', () => {
   const ev = (n) => compileCard(C(n)).triggers.map((x) => x.ev);
   assert.deepEqual(ev('Rancor'), ['toGy']); assert.equal(compileCard(C('Rancor')).triggers[0].effects[0].op, 'returnSelf', 'torna dal cimitero');
   assert.deepEqual(ev('Destiny Aura Test'), ['attachedDies']);
-  const hh = compileCard(C('Homunculus Horde')).triggers[0]; assert.equal(hh.nth, 2); assert.equal(compileCard(C('Homunculus Horde')).level, 'full');
-  const fw = compileCard(C('Reckless Fireweaver')).triggers[0]; assert.equal(fw.ev, 'permanentEnters'); assert.equal(fw.type, 'artifact'); assert.ok(fw.yours);
-  assert.ok(compileCard(C('Professional Face-Breaker')).triggers[0].batch);
-  assert.equal(compileCard(C('Frontline Medic')).triggers[0].minAttackers, 3);
-  assert.deepEqual(ev('Krosan Tusker'), ['cycleSelf']);
+  const hh = compileCard(C('Second Draw Test')).triggers[0]; assert.equal(hh.nth, 2); assert.equal(compileCard(C('Second Draw Test')).level, 'full');
+  const fw = compileCard(C('Reckless Fireweaver Test')).triggers[0]; assert.equal(fw.ev, 'permanentEnters'); assert.equal(fw.type, 'artifact'); assert.ok(fw.yours);
+  assert.ok(compileCard(C('Professional Face-Breaker Test')).triggers[0].batch);
+  assert.equal(compileCard(C('Frontline Medic Test')).triggers[0].minAttackers, 3);
+  assert.deepEqual(ev('Krosan Tusker Test'), ['cycleSelf']);
   assert.ok(compileCard(C('Phalanx Leader')).triggers[0].targetsSelf);
-  const eid = compileCard(C('Eidolon of Blossoms')); assert.equal(eid.level, 'full'); assert.ok(eid.triggers[0].orSelf);
+  const eid = compileCard(C('Eidolon of Blossoms Test')); assert.equal(eid.level, 'full'); assert.ok(eid.triggers[0].orSelf);
   const fake = (ot, tl = 'Enchantment') => compileCard({ id: Math.random().toString(), n: 'Fake', tl, ot });
   assert.equal(fake('At the beginning of each player\'s upkeep, you gain 1 life.').triggers[0].ev, 'upkeep');
   assert.equal(fake('At the beginning of the end step, sacrifice this enchantment.').triggers[0].ev, 'endstep');
@@ -521,6 +521,12 @@ t('lettura dei nuovi inneschi', () => {
   assert.equal(fake('Whenever you cast a kicked spell, draw a card.').triggers.length, 0, 'frase non capita: resta manuale');
   assert.equal(fake('Whenever one or more Elves you control enter, draw a card.').triggers[0].type, 'Elf');
   assert.equal(fake('Whenever a creature an opponent controls dies, you gain 1 life.').triggers[0].opp, true);
+  // testo Oracle vero di Homunculus Horde (Scryfall): copia di sé stessa, non capita → resta guidata, mai approssimata
+  const horde = fake('Whenever you draw your second card each turn, create a token that\'s a copy of this creature.', 'Creature — Homunculus');
+  assert.equal(horde.triggers[0].nth, 2); assert.equal(horde.level, 'partial'); assert.equal(horde.triggers[0].effects, null, 'effetto da applicare a mano');
+  // "deals combat damage to a creature": nessuna fonte ufficiale sul numero di inneschi → manuale
+  assert.equal(fake('Flying\nWhenever this creature deals combat damage to a creature, destroy that creature.', 'Creature — Imp').level, 'partial');
+  assert.equal(fake('Whenever this creature deals combat damage to a creature, destroy that creature.', 'Creature — Imp').triggers.length, 0);
 });
 t('Rancor torna in mano dal cimitero; l\'Aura torna quando la creatura incantata muore', () => {
   const s = game({ [id('Forest')]: 20, [id('Rancor')]: 1, [id('Destiny Aura Test')]: 1, [id('Grizzly Bears')]: 2 }, { [id('Plains')]: 30 });
@@ -539,10 +545,10 @@ t('Rancor torna in mano dal cimitero; l\'Aura torna quando la creatura incantata
   assert.equal(s.objects[aura].zone, 'hand', 'l\'Aura torna in mano dal cimitero');
 });
 t('seconda carta pescata nel turno; artefatto che entra (anche un Tesoro)', () => {
-  const s = game({ [id('Island')]: 30, [id('Homunculus Horde')]: 1, [id('Reckless Fireweaver')]: 1 }, { [id('Plains')]: 30 });
+  const s = game({ [id('Island')]: 30, [id('Second Draw Test')]: 1, [id('Reckless Fireweaver Test')]: 1 }, { [id('Plains')]: 30 });
   keepBoth(s);
   advance(s, 0, 'main1');
-  toBattlefield(s, 0, 'Homunculus Horde');
+  toBattlefield(s, 0, 'Second Draw Test');
   const homs = () => s.battlefield.filter((i) => s.objects[i].token?.n === 'Homunculus').length;
   R.draw(s, 0, 1); R.sba(s); resolveStack(s);
   assert.equal(homs(), 0, 'la prima carta non conta');
@@ -550,16 +556,16 @@ t('seconda carta pescata nel turno; artefatto che entra (anche un Tesoro)', () =
   assert.equal(homs(), 1, 'la seconda sì');
   R.draw(s, 0, 1); R.sba(s); resolveStack(s);
   assert.equal(homs(), 1, 'la terza no');
-  toBattlefield(s, 0, 'Reckless Fireweaver');
+  toBattlefield(s, 0, 'Reckless Fireweaver Test');
   const life = s.players[1].life;
   R.applyEffects(s, [{ op: 'tokenArt', n: 1, kind: 'treasure' }], [], 0, null); R.sba(s); resolveStack(s);
   assert.equal(s.players[1].life, life - 1, 'il Tesoro è un artefatto che entra');
 });
 t('battaglione, "that player" del danno da combattimento, una o più creature (un solo innesco)', () => {
-  const s = game({ [id('Mountain')]: 20, [id('Frontline Medic')]: 1, [id('Professional Face-Breaker')]: 1, [id('Discard Striker Test')]: 1, [id('Grizzly Bears')]: 1 }, { [id('Plains')]: 30 });
+  const s = game({ [id('Mountain')]: 20, [id('Frontline Medic Test')]: 1, [id('Professional Face-Breaker Test')]: 1, [id('Discard Striker Test')]: 1, [id('Grizzly Bears')]: 1 }, { [id('Plains')]: 30 });
   keepBoth(s);
   advance(s, 0, 'combat_begin');
-  const att = ['Frontline Medic', 'Professional Face-Breaker', 'Discard Striker Test', 'Grizzly Bears'].map((n) => toBattlefield(s, 0, n));
+  const att = ['Frontline Medic Test', 'Professional Face-Breaker Test', 'Discard Striker Test', 'Grizzly Bears'].map((n) => toBattlefield(s, 0, n));
   passBoth(s);
   assert.equal(s.decision?.kind, 'declareAttackers');
   const h0 = s.players[0].hand.length, h1 = s.players[1].hand.length;
@@ -572,11 +578,11 @@ t('battaglione, "that player" del danno da combattimento, una o più creature (u
   assert.equal(s.battlefield.filter((i) => s.objects[i].token?.n === 'Treasure').length, 1, 'un solo Tesoro per quattro creature');
 });
 t('ciclo: l\'innesco va in pila sopra l\'abilità di ciclo; eroico', () => {
-  const s = game({ [id('Forest')]: 20, [id('Plains')]: 5, [id('Krosan Tusker')]: 1, [id('Phalanx Leader')]: 1, [id('Giant Growth')]: 1, [id('Grizzly Bears')]: 1 }, { [id('Plains')]: 30 });
+  const s = game({ [id('Forest')]: 20, [id('Plains')]: 5, [id('Krosan Tusker Test')]: 1, [id('Phalanx Leader')]: 1, [id('Giant Growth')]: 1, [id('Grizzly Bears')]: 1 }, { [id('Plains')]: 30 });
   keepBoth(s);
   advance(s, 0, 'main1');
   for (let k = 0; k < 4; k++) toBattlefield(s, 0, 'Forest');
-  const kt = toHand(s, 0, 'Krosan Tusker');
+  const kt = toHand(s, 0, 'Krosan Tusker Test');
   assert.ok(R.act(s, 0, { type: 'cycle', iid: kt }).ok);
   assert.equal(s.stack.length, 2);
   assert.equal(s.stack[1].source, kt); assert.notEqual(s.stack[1].text, 'Cycling', 'in cima c\'è l\'innesco');

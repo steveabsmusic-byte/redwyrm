@@ -480,7 +480,6 @@ export class Rules {
         && ((tr.orSelf && d.iid === iid) || (!(tr.other && d.iid === iid) && this.matchesWord(s, d.iid, tr.type)));
       case 'dealtDamage': return ev === 'dealtDamage' && d.iid === iid;
       case 'dealsDamagePlayer': return ev === 'dealsDamagePlayer' && d.src === iid && (!tr.opp || d.pid !== o.controller);
-      case 'combatDamageCreature': return ev === 'combatDamageCreature' && d.src === iid;
       case 'unblocked': return ev === 'unblocked' && d.iid === iid;
       case 'cast': {
         if (ev !== 'cast' || !mine) return false;
@@ -1469,13 +1468,12 @@ export class Rules {
     if (!combat) this.damageEvents(s, [{ src: source, t }]); // il danno da combattimento è un solo evento: lo gestisce combatDamage
     return n;
   }
-  /** Inneschi "is dealt damage", "deals damage to a player/an opponent", "deals combat damage to a creature". */
-  damageEvents(s, list, combat = false) {
+  /** Inneschi "is dealt damage" (una volta sola anche con più fonti insieme: ruling di Boros Reckoner) e "deals damage to a player/an opponent". */
+  damageEvents(s, list) {
     const seen = new Set();
     for (const { src, t } of list) {
       if (t.player != null) { if (src && !seen.has(`p${src}`)) { seen.add(`p${src}`); this.fire(s, 'dealsDamagePlayer', { src, pid: t.player }); } continue; }
       if (!seen.has(`v${t.iid}`)) { seen.add(`v${t.iid}`); this.fire(s, 'dealtDamage', { iid: t.iid }); }
-      if (combat && src && this.is(s, t.iid, 'Creature')) this.fire(s, 'combatDamageCreature', { src, iid: t.iid });
     }
   }
 
@@ -1699,7 +1697,7 @@ export class Rules {
     }
     // "that player" è il giocatore che ha subito il danno (il difensore), non chi attacca
     for (const a of hitPlayer) this.fire(s, 'combatDamagePlayer', { iid: a, pid: def });
-    this.damageEvents(s, dealt, true);
+    this.damageEvents(s, dealt);
     this.sba(s);
   }
 

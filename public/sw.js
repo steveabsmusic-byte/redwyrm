@@ -1,6 +1,6 @@
 // Service worker: guscio dell'app sempre disponibile offline + cache delle immagini già viste.
 // Il database delle carte vive in IndexedDB (vedi src/lib/db.js), non qui.
-const SHELL = 'pw-shell-v8';
+const SHELL = 'pw-shell-v9';
 const IMAGES = 'pw-img-v2';
 const MAX_IMAGES = 1500;
 

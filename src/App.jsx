@@ -8,6 +8,7 @@ import { SearchView, AssistantView, InfoView } from './views.jsx';
 import { DecksView, AddToDeck } from './decks.jsx';
 import { PlayView } from './play.jsx';
 import { CommunityView } from './community.jsx';
+import { CollectionView, AddToCollection } from './collection.jsx';
 import { listDecks, saveDeck, fromShareCode } from './lib/decks.js';
 
 const svg = (d) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{d}</svg>;
@@ -16,6 +17,8 @@ const TABS = [
   ['search', svg(<><circle cx="10" cy="10" r="6" /><path d="M14.5 14.5 20 20" /><path d="M10 7v6M7 10h6" opacity=".6" /></>)],
   // baule dei mazzi
   ['decks', svg(<><rect x="3.5" y="8" width="17" height="11" rx="1.5" /><path d="M3.5 12h17" /><path d="M5 8a7 4 0 0 1 14 0" /><path d="M11 12v2.5h2V12" /></>)],
+  // scrigno della collezione
+  ['collection', svg(<><rect x="4" y="5" width="11" height="15" rx="1.5" /><path d="M8 3.5h10.5A1.5 1.5 0 0 1 20 5v13" /><path d="M7 9h5M7 12h5" opacity=".6" /></>)],
   // spade incrociate
   ['play', svg(<><path d="M5 4l9.5 9.5M4 5l1-1" /><path d="M19 4 9.5 13.5M20 5l-1-1" /><path d="M7.5 14.5l2 2M14.5 14.5l-2 2" /><path d="M6 16l2 2-2.5 2.5L3.5 18.5 6 16ZM18 16l-2 2 2.5 2.5 2-2L18 16Z" /></>)],
   // boccale della locanda
@@ -166,6 +169,8 @@ export default function App() {
           <SearchView engine={engine} ltext={ltext} t={t} onOpen={onOpen} />
         ) : tab === 'decks' ? (
           <DecksView engine={engine} assistant={assistant} ltext={ltext} lang={lang} t={t} decks={decks} refresh={refreshDecks} openId={openDeck} setOpenId={setOpenDeck} onOpen={onOpen} />
+        ) : tab === 'collection' ? (
+          <CollectionView engine={engine} ltext={ltext} t={t} onOpen={onOpen} />
         ) : tab === 'play' ? (
           <PlayView engine={engine} decks={decks} ltext={ltext} t={t} onOpen={onOpen} />
         ) : tab === 'community' ? (
@@ -182,7 +187,7 @@ export default function App() {
         {TABS.map(([id, ico]) => (
           <button key={id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>
             <span className="ico">{ico}</span>
-            <span>{t(id === 'community' ? 'communityTab' : id === 'assistant' ? 'assistantTab' : id)}</span>
+            <span>{t(id === 'community' ? 'communityTab' : id === 'assistant' ? 'assistantTab' : id === 'collection' ? 'collectionTab' : id)}</span>
           </button>
         ))}
       </nav>
@@ -190,7 +195,7 @@ export default function App() {
       {open && (
         <CardSheet card={open} ltext={ltext} lang={lang} t={t} onClose={onClose} onAdvise={onAdvise} prices={engine?.prices}
           comboCount={assistant?.comboByCard.get(open.id)?.length || 0}
-          addSlot={<AddToDeck card={open} decks={decks} refresh={refreshDecks} t={t} ltext={ltext} />} />
+          addSlot={<><AddToDeck card={open} decks={decks} refresh={refreshDecks} t={t} ltext={ltext} /><AddToCollection card={open} t={t} /></>} />
       )}
     </div>
   );

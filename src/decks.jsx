@@ -5,8 +5,10 @@ import { CardTile, ManaCost, ColorDots, MAIN_FORMATS, fmtName } from './componen
 import { saveDeck, deleteDeck, newDeck, setQty, addCard, deckCount, importText, exportText, shareCode } from './lib/decks.js';
 import { validate, deckStats, rulesFor, canBeCommander, isLand } from './lib/deckstats.js';
 import { generateDeck } from './lib/autobuild.js';
-import { averageDeck } from './lib/edhrec.js';
+import { buildForCommander, readBudget, saveBudget, withinBudget } from './lib/budgetbuild.js';
 import { EdhrecPanel } from './edhrec.jsx';
+import { Scanner } from './scanner.jsx';
+import { useCollection } from './collection.jsx';
 import { PlaytestView } from './playtest.jsx';
 
 const TYPE_ORDER = ['Creature', 'Planeswalker', 'Battle', 'Instant', 'Sorcery', 'Artifact', 'Enchantment', 'Land', 'Other'];
@@ -83,11 +85,15 @@ function DeckEditor({ engine, assistant, ltext, t, lang, deck: initial, refresh,
   const [onlyValid, setOnlyValid] = useState(true);
   const [advice, setAdvice] = useState(null);
   const [msg, setMsg] = useState('');
+  const [budget, setBudgetState] = useState(readBudget);
+  const setBudget = (b) => { setBudgetState(b); saveBudget(b); };
+  const [scan, setScan] = useState(false);
+  const [coll] = useCollection();
   const r = rulesFor(deck.format);
   useEffect(() => setDeck(initial), [initial.id]);
 
   const update = async (d) => { setDeck(d); await saveDeck(d); refresh(); };
-  const flash = (m) => { setMsg(m); setTimeout(() => setMsg(''), 1800); };
+  const flash = (m, ms = 1800) => { setMsg(m); setTimeout(() => setMsg(''), ms); };
 
   const identity = useMemo(() => new Set(deck.commander.flatMap((id) => engine.byId.get(id)?.ci || [])), [deck.commander, engine]);
   const issues = useMemo(() => validate(engine, deck), [deck, engine]);
@@ -119,22 +125,38 @@ function DeckEditor({ engine, assistant, ltext, t, lang, deck: initial, refresh,
 
   const [showEh, setShowEh] = useState(false);
   const inDeck = useMemo(() => new Set(Object.keys(deck.cards)), [deck.cards]);
-  const runAdvice = () => setAdvice(assistant.advise({ seeds: deck.commander, deck: [...deck.commander, ...Object.keys(deck.cards)], format: deck.format, limit: 12 }));
-  const runGenerate = async () => {
-    // Commander: prima il mazzo medio di EDHREC per il bracket scelto; senza rete, il generatore locale.
+  const owned = budget.preferOwned ? coll : null;
+  const fits = (c) => withinBudget(c, budget, owned);
+  const runAdvice = () => {
+    const a = assistant.advise({ seeds: deck.commander, deck: [...deck.commander, ...Object.keys(deck.cards)], format: deck.format, limit: 40 });
+    for (const k of Object.keys(a.picks)) a.picks[k] = a.picks[k].filter((x) => fits(x.card)).slice(0, 12);
+    setAdvice(a);
+  };
+  const runGenerate = async (bracketArg) => {
+    // Commander: le carte più giocate su EDHREC (mazzo medio del bracket), poi budget e novità; senza rete, il generatore locale.
     const cmd = r.commander && deck.commander[0] && engine.byId.get(deck.commander[0]);
+    const bracket = typeof bracketArg === 'string' ? bracketArg : localStorage.getItem('rw.bracket') ?? '';
     if (cmd) {
       try {
-        const { deck: avg } = await averageDeck(engine, cmd, localStorage.getItem('rw.bracket') ?? '');
-        await update({ ...deck, commander: avg.commander, cards: avg.cards });
-        flash(t('eh_filled'));
+        const res = await buildForCommander(engine, cmd, { bracket, maxCard: budget.card, maxTotal: budget.total, includeNew: budget.includeNew, owned, name: deck.name });
+        await update({ ...deck, commander: res.deck.commander, cards: res.deck.cards });
+        const parts = [t('bu_result', { eur: res.total.toFixed(2), swaps: res.swaps })];
+        if (res.newAdded) parts.push(t('gen_newAdded', { n: res.newAdded }));
+        if (res.over > 0) parts.push(t('bu_over', { eur: res.over.toFixed(2) }));
+        if (res.overCards > 0) parts.push(t('bu_overCards', { n: res.overCards }));
+        flash(parts.join(' · '), 6000);
         return;
-      } catch {}
+      } catch { /* EDHREC non raggiungibile: generatore locale */ }
     }
-    const { deck: gen, reason } = generateDeck(assistant, { commanderId: deck.commander[0], format: deck.format, name: deck.name });
+    const { deck: gen } = generateDeck(assistant, { commanderId: deck.commander[0], format: deck.format, name: deck.name, maxEur: budget.card });
     if (!gen) { flash(t('I_no_commander')); return; }
     await update({ ...deck, commander: gen.commander, cards: gen.cards });
   };
+  const ownedCount = useMemo(() => {
+    let n = 0, tot = 0;
+    for (const [id, q] of [...deck.commander.map((id) => [id, 1]), ...Object.entries(deck.cards)]) { tot += q; n += Math.min(q, coll.get(id)?.qty || 0); }
+    return { n, tot };
+  }, [deck, coll]);
 
   if (mode === 'playtest') return <PlaytestView engine={engine} deck={deck} ltext={ltext} t={t} onBack={() => setMode('edit')} onOpen={onOpen} />;
 
@@ -183,8 +205,24 @@ function DeckEditor({ engine, assistant, ltext, t, lang, deck: initial, refresh,
         </div>
       )}
 
+      {r.commander && (
+        <section className="panel budget">
+          <h3>{t('bu_title')}</h3>
+          <div className="budget-row">
+            <label>{t('bu_card')}<input type="number" min="0" step="0.5" inputMode="decimal" placeholder={t('bu_none')} value={budget.card ?? ''} onChange={(e) => setBudget({ ...budget, card: Number(e.target.value) > 0 ? Number(e.target.value) : null })} /></label>
+            <label>{t('bu_total')}<input type="number" min="0" step="5" inputMode="decimal" placeholder={t('bu_none')} value={budget.total ?? ''} onChange={(e) => setBudget({ ...budget, total: Number(e.target.value) > 0 ? Number(e.target.value) : null })} /></label>
+          </div>
+          <label className="check"><input type="checkbox" checked={budget.includeNew} onChange={(e) => setBudget({ ...budget, includeNew: e.target.checked })} /> {t('gen_new')}</label>
+          <p className="note">{t('gen_newHelp')}</p>
+          <label className="check"><input type="checkbox" checked={budget.preferOwned} onChange={(e) => setBudget({ ...budget, preferOwned: e.target.checked })} /> {t('bu_owned')}</label>
+          <p className="note">{t('bu_note')}</p>
+        </section>
+      )}
+      {coll.size > 0 && <p className="note">✓ {t('co_owned', { n: ownedCount.n, t: ownedCount.tot })}</p>}
+
       <div className="actions">
-        <button className="btn primary" onClick={runGenerate} disabled={r.commander && !deck.commander.length}>✦ {t('generate')}</button>
+        <button className="btn primary" onClick={() => runGenerate()} disabled={r.commander && !deck.commander.length}>✦ {t('generate')}</button>
+        <button className="btn" onClick={() => setScan(true)}>📷 {t('sc_title')}</button>
         <button className="btn" onClick={runAdvice}>✧ {t('deckAdvice')}</button>
         {r.commander && deck.commander.length > 0 && <button className={`btn ${showEh ? 'on' : ''}`} onClick={() => setShowEh(!showEh)}>◆ EDHREC</button>}
         <button className="btn" onClick={() => setMode('playtest')} disabled={deckCount(deck) < 8}>⚔ {t('playtest')}</button>
@@ -192,8 +230,11 @@ function DeckEditor({ engine, assistant, ltext, t, lang, deck: initial, refresh,
       <p className="note">{t('generateHint')}</p>
       {showEh && r.commander && deck.commander[0] && engine.byId.get(deck.commander[0]) && (
         <EdhrecPanel engine={engine} commander={engine.byId.get(deck.commander[0])} ltext={ltext} t={t} onOpen={onOpen} compact
-          inDeck={inDeck} onAdd={(c) => add(c)}
-          onCreate={async (d) => { await update({ ...deck, commander: d.commander, cards: d.cards }); flash(t('eh_filled')); }} />
+          inDeck={inDeck} onAdd={(c) => add(c)} fits={budget.card != null ? fits : null} onBuild={(b) => runGenerate(b)} />
+      )}
+      {scan && (
+        <Scanner engine={engine} ltext={ltext} t={t} target={deck.name} onClose={() => setScan(false)}
+          onPick={async (c) => { add(c); return deck.name; }} />
       )}
 
       {advice && (

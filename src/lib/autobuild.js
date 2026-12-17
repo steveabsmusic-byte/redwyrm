@@ -6,7 +6,7 @@ import { newDeck } from './decks.js';
 
 const BASICS = { W: 'Plains', U: 'Island', B: 'Swamp', R: 'Mountain', G: 'Forest' };
 
-export function generateDeck(assistant, { commanderId, text, format = 'commander', name } = {}) {
+export function generateDeck(assistant, { commanderId, text, format = 'commander', name, maxEur = null } = {}) {
   const engine = assistant.engine;
   const r = rulesFor(format);
   const advice = assistant.advise({ seeds: commanderId ? [commanderId] : [], text, format, limit: 400 });
@@ -15,7 +15,9 @@ export function generateDeck(assistant, { commanderId, text, format = 'commander
   if (r.commander && !commander) return { deck: null, reason: 'no_commander' };
 
   const identity = new Set(commander ? commander.ci : advice.identity || ['W', 'U', 'B', 'R', 'G']);
-  const legal = (c) => (c.leg || []).includes(format) && c.ci.every((x) => identity.has(x)) && !c.fun;
+  // budget per carta: le terre base sono sempre ammesse; senza prezzo noto la carta non si può garantire nel budget
+  const fits = (c) => maxEur == null || isBasic(c) || (c.eur != null && c.eur <= maxEur);
+  const legal = (c) => (c.leg || []).includes(format) && c.ci.every((x) => identity.has(x)) && !c.fun && fits(c);
   const pop = (c) => (c.er == null ? 1e9 : c.er);
   const used = new Set(commander ? [commander.id] : []);
   const chosen = []; // [card, copies]

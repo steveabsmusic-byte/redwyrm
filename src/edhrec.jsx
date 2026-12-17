@@ -8,9 +8,11 @@ const HEADER_KEY = {
   Creatures: 'eh_creatures', Instants: 'eh_instants', Sorceries: 'eh_sorceries', 'Utility Artifacts': 'eh_artifacts',
   Enchantments: 'eh_enchantments', Planeswalkers: 'eh_pw', Battles: 'eh_battles', 'Utility Lands': 'eh_ulands', 'Mana Artifacts': 'eh_mana', Lands: 'eh_lands',
 };
-const ORDER = ['High Synergy Cards', 'Top Cards', 'Game Changers', 'Creatures', 'Instants', 'Sorceries', 'Mana Artifacts', 'Utility Artifacts', 'Enchantments', 'Planeswalkers', 'Battles', 'Utility Lands', 'Lands', 'High Lift Cards', 'New Cards'];
+// le novità subito dopo le carte più giocate e in sinergia: sono quelle che è più facile non conoscere
+const ORDER = ['High Synergy Cards', 'Top Cards', 'New Cards', 'Game Changers', 'Creatures', 'Instants', 'Sorceries', 'Mana Artifacts', 'Utility Artifacts', 'Enchantments', 'Planeswalkers', 'Battles', 'Utility Lands', 'Lands', 'High Lift Cards'];
 
-export function EdhrecPanel({ engine, commander, ltext, t, onOpen, onCreate, onAdd, inDeck, compact }) {
+export function EdhrecPanel({ engine, commander, ltext, t, onOpen, onCreate, onBuild, onAdd, inDeck, compact, fits }) {
+  const [onlyFits, setOnlyFits] = useState(true);
   const [bracket, setBracket] = useState(() => localStorage.getItem('rw.bracket') ?? '');
   const [data, setData] = useState(null);
   const [counts, setCounts] = useState({});
@@ -31,6 +33,7 @@ export function EdhrecPanel({ engine, commander, ltext, t, onOpen, onCreate, onA
   const pick = (b) => { setBracket(b); try { localStorage.setItem('rw.bracket', b); } catch {} };
   const create = async () => {
     setBusy(true);
+    if (onBuild) { try { await onBuild(bracket); } catch { setErr(t('eh_nodeck')); } setBusy(false); return; }
     try {
       const { deck } = await averageDeck(engine, commander, bracket, `${ltext?.[commander.id]?.[0] || commander.n}${bracket ? ` · B${BRACKETS.find((x) => x.id === bracket).n}` : ''}`);
       await onCreate(deck);
@@ -52,7 +55,8 @@ export function EdhrecPanel({ engine, commander, ltext, t, onOpen, onCreate, onA
         ))}
       </div>
       <p className="note br-help">{t(`br_help_${BRACKETS.find((x) => x.id === bracket)?.n || 0}`)}</p>
-      {onCreate && (
+      {fits && <label className="check"><input type="checkbox" checked={onlyFits} onChange={(e) => setOnlyFits(e.target.checked)} /> {t('bu_onlyBudget')}</label>}
+      {(onCreate || onBuild) && (
         <button className="btn primary" onClick={create} disabled={busy || !!err}>
           {busy ? '…' : `✦ ${t('eh_create')}`}
         </button>
@@ -62,10 +66,12 @@ export function EdhrecPanel({ engine, commander, ltext, t, onOpen, onCreate, onA
       {data && data.decks != null && <p className="note">{t('eh_decks', { n: data.decks })}</p>}
       {lists.map((l) => {
         const all = open[l.header];
-        const items = all ? l.items : l.items.slice(0, compact ? 8 : 12);
+        const shownItems = fits && onlyFits ? l.items.filter((x) => fits(x.card)) : l.items;
+        const items = all ? shownItems : shownItems.slice(0, compact ? 8 : 12);
+        if (!shownItems.length) return null;
         return (
           <div key={l.header} className="group">
-            <h3>{HEADER_KEY[l.header] ? t(HEADER_KEY[l.header]) : l.header} <small>· {l.items.length}</small></h3>
+            <h3>{HEADER_KEY[l.header] ? t(HEADER_KEY[l.header]) : l.header} <small>· {shownItems.length}</small></h3>
             <div className="grid">
               {items.map((x) => (
                 <CardTile key={x.card.id} card={x.card} ltext={ltext} onOpen={onOpen}
@@ -77,7 +83,7 @@ export function EdhrecPanel({ engine, commander, ltext, t, onOpen, onCreate, onA
                   ]} />
               ))}
             </div>
-            {l.items.length > items.length && <button className="btn ghost" onClick={() => setOpen({ ...open, [l.header]: true })}>{t('eh_more', { n: l.items.length - items.length })}</button>}
+            {shownItems.length > items.length && <button className="btn ghost" onClick={() => setOpen({ ...open, [l.header]: true })}>{t('eh_more', { n: shownItems.length - items.length })}</button>}
           </div>
         );
       })}

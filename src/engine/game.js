@@ -202,9 +202,17 @@ export class Rules {
     // inneschi "quando muore / lascia il campo": guardano indietro (603.10)
     if (wasBattlefield) {
       for (const tr of this.info(s, iid).triggers) {
-        if ((tr.ev === 'dies' && zone === 'graveyard' && wasCreature) || tr.ev === 'leaves') this.queue(s, iid, tr, controller, { eventIid: iid, lki: { counters: o.counters } });
+        if ((tr.ev === 'dies' && zone === 'graveyard' && wasCreature) || (tr.ev === 'toGy' && zone === 'graveyard') || tr.ev === 'leaves') this.queue(s, iid, tr, controller, { eventIid: iid, lki: { counters: o.counters, zcAfter: (o.zc || 0) + 1 } });
       }
-      if (zone === 'graveyard' && wasCreature) this.fire(s, 'creatureDies', { iid, pid: controller, token: !!o.token });
+      if (zone === 'graveyard' && wasCreature) {
+        // "When enchanted/equipped creature dies": l'Aura è ancora sul campo in questo momento (cadrà con le azioni di stato)
+        for (const a of s.battlefield) {
+          const ao = s.objects[a];
+          if (ao.attachedTo !== iid) continue;
+          for (const tr of this.info(s, a).triggers) if (tr.ev === 'attachedDies') this.queue(s, a, tr, ao.controller, { eventIid: iid, lki: { zcAfter: (ao.zc || 0) + 1 } });
+        }
+        this.fire(s, 'creatureDies', { iid, pid: controller, token: !!o.token });
+      }
     }
     const from = this.zoneArr(s, o);
     const i = from.indexOf(iid);
@@ -234,7 +242,11 @@ export class Rules {
       if (!iid) { p.drewFromEmpty = true; return; }
       s.objects[iid].zone = 'hand';
       p.hand.push(iid);
-      if (s.turn > 0) this.fire(s, 'drawCard', { pid });
+      if (s.turn > 0) {
+        if (p.drawTurn !== s.turn) { p.drawTurn = s.turn; p.drawN = 0; }
+        p.drawN++;
+        this.fire(s, 'drawCard', { pid, n: p.drawN });
+      }
     }
   }
   gainLife(s, pid, n) {
@@ -423,6 +435,7 @@ export class Rules {
     if (o.evoked) this.queue(s, iid, { ev: 'etb', effects: [{ op: 'sacSelf' }], text: 'Evoke' }, controller, { eventIid: iid });
     if (this.is(s, iid, 'Creature')) this.fire(s, 'creatureEnters', { iid, pid: controller, token: !!o.token });
     if (this.is(s, iid, 'Land')) this.fire(s, 'landfall', { iid, pid: controller });
+    this.fire(s, 'permanentEnters', { iid, pid: controller, token: !!o.token });
   }
   /** Alcune decisioni nascono mentre un'altra è aperta: si mettono in coda. */
   pushDecision(s, d) {
@@ -453,25 +466,35 @@ export class Rules {
     const mine = d.pid === o.controller;
     switch (tr.ev) {
       case 'upkeep': case 'endstep': case 'beginCombat': case 'main1': case 'main2': case 'drawStep':
-        return ev === tr.ev && (!tr.yours || mine) && (!tr.opp || !mine) && (!tr.echo || !!o.echoDue);
+        return ev === tr.ev && (!tr.yours || mine) && (!tr.opp || !mine) && (!tr.echo || !!o.echoDue)
+          && (!tr.attachedCtl || (!!o.attachedTo && s.objects[o.attachedTo]?.controller === d.pid));
       case 'gainLife': case 'youAttack': return ev === tr.ev && mine;
-      case 'drawCard': return ev === 'drawCard' && (tr.opp ? !mine : mine);
+      case 'drawCard': return ev === 'drawCard' && (tr.opp ? !mine : mine) && (!tr.nth || d.n === tr.nth);
       case 'creatureEnters': return ev === 'creatureEnters' && (!tr.yours || mine) && !(tr.other && d.iid === iid) && !(tr.nontoken && d.token)
         && (tr.maxPower == null || this.power(s, d.iid) <= tr.maxPower) && (tr.minPower == null || this.power(s, d.iid) >= tr.minPower);
       case 'creatureAttacks': return ev === 'attacks' && s.objects[d.iid]?.controller === o.controller && !(tr.other && d.iid === iid);
       case 'creatureCombatDamage': return ev === 'combatDamagePlayer' && s.objects[d.iid]?.controller === o.controller;
       case 'landfall': return ev === 'landfall' && mine;
-      case 'creatureDies': return ev === 'creatureDies' && (!tr.yours || mine) && !(tr.other && d.iid === iid) && !(tr.nontoken && d.token);
+      case 'creatureDies': return ev === 'creatureDies' && (!tr.yours || mine) && (!tr.opp || !mine) && !(tr.other && d.iid === iid) && !(tr.nontoken && d.token);
+      case 'permanentEnters': return ev === 'permanentEnters' && (!tr.yours || mine) && !(tr.nontoken && d.token)
+        && ((tr.orSelf && d.iid === iid) || (!(tr.other && d.iid === iid) && this.matchesWord(s, d.iid, tr.type)));
+      case 'dealtDamage': return ev === 'dealtDamage' && d.iid === iid;
+      case 'dealsDamagePlayer': return ev === 'dealsDamagePlayer' && d.src === iid && (!tr.opp || d.pid !== o.controller);
+      case 'combatDamageCreature': return ev === 'combatDamageCreature' && d.src === iid;
+      case 'unblocked': return ev === 'unblocked' && d.iid === iid;
       case 'cast': {
         if (ev !== 'cast' || !mine) return false;
+        if (tr.nth && d.nth !== tr.nth) return false;
+        if (tr.targetsSelf && !(d.targets || []).some((t) => t?.iid === iid)) return false;
         if (tr.filter === 'noncreature') return !d.creature;
         if (tr.filter === 'creature') return d.creature;
         if (tr.filter === 'instantSorcery') return d.instantSorcery;
+        if (tr.filter && tr.filter !== 'any') return d.spell != null && this.spellMatches(s, d.spell, tr.filter);
         return true;
       }
       case 'oppCast': return ev === 'cast' && !mine;
       case 'anyCast': return ev === 'cast';
-      case 'attacks': case 'etbOrAttack': return ev === 'attacks' && (tr.attached ? o.attachedTo === d.iid : d.iid === iid);
+      case 'attacks': case 'etbOrAttack': return ev === 'attacks' && (tr.attached ? o.attachedTo === d.iid : d.iid === iid) && (!tr.minAttackers || (s.combat?.attackers.length || 0) >= tr.minAttackers);
       case 'attacksOrBlocks': return (ev === 'attacks' || ev === 'blocks') && d.iid === iid;
       case 'blocks': return ev === 'blocks' && d.iid === iid;
       case 'blocksOrBlocked': return (ev === 'blocks' || ev === 'becomesBlocked') && d.iid === iid;
@@ -783,11 +806,13 @@ export class Rules {
   }
   cycle(s, pid, a) {
     if (!this.canCycle(s, pid, a.iid)) return { ok: false, why: 'cant_cycle' };
-    const cy = this.info(s, a.iid).cycling;
+    const cinfo = this.info(s, a.iid);
+    const cy = cinfo.cycling;
     this.pay(s, pid, this.planPayment(s, pid, cy.mana));
     const cid = s.objects[a.iid].cid;
     this.move(s, a.iid, 'graveyard');
     s.stack.push({ sid: s.nextStack++, kind: 'ability', source: a.iid, cid, controller: pid, effects: cy.effects, text: 'Cycling', targets: [], x: 0 });
+    for (const tr of cinfo.triggers) if (tr.ev === 'cycleSelf') this.queue(s, a.iid, tr, pid, {}); // "When you cycle ~": va in pila sopra l'abilità di ciclo
     this.log(s, 'cycle', { pid, cid });
     s.passes = 0;
     return this.afterAction(s);
@@ -947,7 +972,10 @@ export class Rules {
       if (s.castCount > 1) this.log(s, 'storm', { pid, cid: o.cid, n: s.castCount - 1 });
     }
     for (const tr of info.triggers) if (tr.ev === 'castSelf') this.queue(s, a.iid, tr, pid, {});
-    this.fire(s, 'cast', { pid, creature: this.is(s, a.iid, 'Creature'), instantSorcery: spellLike });
+    const cp = s.players[pid];
+    if (cp.castTurn !== s.turn) { cp.castTurn = s.turn; cp.castN = 0; }
+    cp.castN++; // magie lanciate da questo giocatore in questo turno ("your second spell each turn")
+    this.fire(s, 'cast', { pid, creature: this.is(s, a.iid, 'Creature'), instantSorcery: spellLike, spell: a.iid, targets, nth: cp.castN });
     s.passes = 0;
     return this.afterAction(s);
   }
@@ -1209,6 +1237,7 @@ export class Rules {
         case 'returnSelf': {
           const ob = s.objects[source];
           if (!ob || ob.zone !== 'graveyard') break;
+          if (ctx.lki?.zcAfter != null && ob.zc !== ctx.lki.zcAfter) break; // nel frattempo ha cambiato zona: è un oggetto nuovo (400.7)
           this.move(s, source, e.to);
           if (e.to === 'battlefield') { this.enter(s, source, ob.owner); if (e.tapped) ob.tapped = true; ctx.created = [source]; }
           break;
@@ -1391,6 +1420,7 @@ export class Rules {
     s.objects[iid] = { iid, cid: null, token, owner: pid, controller: pid, zone: 'battlefield', tapped: !!e.tapped, sick: true, damage: 0, counters: 0, mods: [], used: {} };
     s.battlefield.push(iid);
     this.fire(s, 'creatureEnters', { iid, pid, token: true });
+    this.fire(s, 'permanentEnters', { iid, pid, token: true });
     return iid;
   }
   makeArtifactToken(s, pid, kind, tapped) {
@@ -1399,6 +1429,7 @@ export class Rules {
     const iid = `o${s.nextId++}`;
     s.objects[iid] = { iid, cid: null, token, owner: pid, controller: pid, zone: 'battlefield', tapped: !!tapped, sick: true, damage: 0, counters: 0, mods: [], used: {} };
     s.battlefield.push(iid);
+    this.fire(s, 'permanentEnters', { iid, pid, token: true });
     return iid;
   }
   dealDamage(s, source, t, n, { combat = false } = {}) {
@@ -1435,7 +1466,17 @@ export class Rules {
       }
     }
     if (lifelink && ctrl != null) this.gainLife(s, ctrl, n);
+    if (!combat) this.damageEvents(s, [{ src: source, t }]); // il danno da combattimento è un solo evento: lo gestisce combatDamage
     return n;
+  }
+  /** Inneschi "is dealt damage", "deals damage to a player/an opponent", "deals combat damage to a creature". */
+  damageEvents(s, list, combat = false) {
+    const seen = new Set();
+    for (const { src, t } of list) {
+      if (t.player != null) { if (src && !seen.has(`p${src}`)) { seen.add(`p${src}`); this.fire(s, 'dealsDamagePlayer', { src, pid: t.player }); } continue; }
+      if (!seen.has(`v${t.iid}`)) { seen.add(`v${t.iid}`); this.fire(s, 'dealtDamage', { iid: t.iid }); }
+      if (combat && src && this.is(s, t.iid, 'Creature')) this.fire(s, 'combatDamageCreature', { src, iid: t.iid });
+    }
   }
 
   // ------------------------------------------------------------- azioni di stato (704)
@@ -1557,7 +1598,7 @@ export class Rules {
       }
       case 'blockers':
         if (!s.combat || !s.combat.attackers.length) return true;
-        if (!this.creatures(s, other(act)).some((b) => s.combat.attackers.some((a) => this.canBlock(s, b, a)))) { s.combat.blocks = {}; return false; }
+        if (!this.creatures(s, other(act)).some((b) => s.combat.attackers.some((a) => this.canBlock(s, b, a)))) { s.combat.blocks = {}; for (const att of s.combat.attackers) this.fire(s, 'unblocked', { iid: att, pid: act }); return false; }
         s.decision = { kind: 'declareBlockers', player: other(act) };
         return false;
       case 'damage_first':
@@ -1634,27 +1675,31 @@ export class Rules {
     if (firstStep) s.combat.firstDone = true;
     const def = other(s.active);
     const hitPlayer = new Set();
+    const dealt = [];
+    const hit = (src, t, n) => { const d = this.dealDamage(s, src, t, n, { combat: true }); if (d > 0) dealt.push({ src, t }); return d; };
     for (const a of s.combat.attackers) {
       if (s.objects[a]?.zone !== 'battlefield' || !strikes(a)) continue;
       const tg = s.combat.targets?.[a];
       const tgt = tg?.iid && s.objects[tg.iid]?.zone === 'battlefield' ? tg : tg?.iid ? null : { player: def };
       const blockers = (s.combat.blocks[a] || []).filter((b) => s.objects[b]?.zone === 'battlefield');
       let dmg = this.power(s, a);
-      if (!(s.combat.blocks[a] || []).length) { if (tgt) { this.dealDamage(s, a, tgt, dmg, { combat: true }); if (tgt.player != null && dmg > 0) hitPlayer.add(a); } continue; }
+      if (!(s.combat.blocks[a] || []).length) { if (tgt) { if (hit(a, tgt, dmg) > 0 && tgt.player != null) hitPlayer.add(a); } continue; }
       for (const b of blockers) {
         if (dmg <= 0) break;
         const lethal = this.kw(s, a, 'deathtouch') ? 1 : Math.max(0, this.toughness(s, b) - s.objects[b].damage);
         const give = blockers[blockers.length - 1] === b && !this.kw(s, a, 'trample') ? dmg : Math.min(dmg, lethal);
-        this.dealDamage(s, a, { iid: b }, give, { combat: true });
+        hit(a, { iid: b }, give);
         dmg -= give;
       }
-      if (dmg > 0 && this.kw(s, a, 'trample') && tgt) { this.dealDamage(s, a, tgt, dmg, { combat: true }); if (tgt.player != null) hitPlayer.add(a); }
+      if (dmg > 0 && this.kw(s, a, 'trample') && tgt) { if (hit(a, tgt, dmg) > 0 && tgt.player != null) hitPlayer.add(a); }
     }
     for (const [a, bs] of Object.entries(s.combat.blocks)) for (const b of bs) {
       if (s.objects[b]?.zone !== 'battlefield' || !strikes(b) || s.objects[a]?.zone !== 'battlefield') continue;
-      this.dealDamage(s, b, { iid: a }, this.power(s, b), { combat: true });
+      hit(b, { iid: a }, this.power(s, b));
     }
-    for (const a of hitPlayer) this.fire(s, 'combatDamagePlayer', { iid: a, pid: s.active });
+    // "that player" è il giocatore che ha subito il danno (il difensore), non chi attacca
+    for (const a of hitPlayer) this.fire(s, 'combatDamagePlayer', { iid: a, pid: def });
+    this.damageEvents(s, dealt, true);
     this.sba(s);
   }
 
@@ -1727,6 +1772,7 @@ export class Rules {
         // Fiancheggiamento (702.25): ogni creatura senza fiancheggiamento che la blocca prende -1/-1
         for (const [b, att] of Object.entries(blocks)) if (this.kw(s, att, 'flanking') && !this.kw(s, b, 'flanking')) this.queue(s, att, { ev: 'flanking', effects: [{ op: 'pump', p: '-1', t: '-1', ref: 'event' }], text: 'Flanking' }, s.objects[att].controller, { eventIid: b });
         for (const att of Object.keys(byAtt)) this.fire(s, 'becomesBlocked', { iid: att, pid: s.active });
+        for (const att of s.combat.attackers) if (!byAtt[att]) this.fire(s, 'unblocked', { iid: att, pid: s.active }); // "attacks and isn't blocked"
         s.priority = s.active; s.passes = 0;
         return { ok: true };
       }

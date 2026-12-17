@@ -347,7 +347,7 @@ function normalize(text, name) {
   let t = (text || '').replace(/\([^)]*\)/g, '').replace(/[ \t]+/g, ' ').replace(/ +([.,:])/g, '$1');
   const names = [name, name.split(',')[0], name.split(' of ')[0]].filter((n) => n && n.length > 2 && n.split(' ').length <= 6).sort((a, b) => b.length - a.length);
   for (const n of [...new Set(names)]) t = t.split(n).join('~');
-  t = t.replace(/\bthis (creature|spell|enchantment|artifact|land|permanent|token|equipment|aura|vehicle|planeswalker|card)\b/gi, '~');
+  t = t.replace(/\bthis (creature|spell|enchantment|artifact|land|permanent|token|equipment|aura|vehicle|planeswalker|card|siege|battle)\b/gi, '~');
   return t.replace(/−/g, '-');
 }
 
@@ -405,7 +405,6 @@ const TRIGGERS = [
   [/^At the beginning of each opponent's upkeep, (.+)$/i, () => ({ ev: 'upkeep', opp: true })],
   [/^Whenever an opponent draws a card, (.+)$/i, () => ({ ev: 'drawCard', opp: true })],
   [/^Whenever (equipped|enchanted) creature attacks, (.+)$/i, () => ({ ev: 'attacks', attached: true })],
-  [/^Whenever (equipped|enchanted) creature dies, (.+)$/i, () => null],
   [/^At the beginning of each opponent's end step, (.+)$/i, () => ({ ev: 'endstep', opp: true })],
   [/^At the beginning of your second main phase, (.+)$/i, () => ({ ev: 'main2', yours: true })],
   [/^Whenever ~ becomes the target of a spell or ability an opponent controls, (.+)$/i, () => null],
@@ -417,7 +416,6 @@ const TRIGGERS = [
   [/^Whenever you cast an instant or sorcery spell, (.+)$/i, () => ({ ev: 'cast', filter: 'instantSorcery' })],
   [/^Whenever you cast a creature spell, (.+)$/i, () => ({ ev: 'cast', filter: 'creature' })],
   [/^Whenever you cast a spell, (.+)$/i, () => ({ ev: 'cast', filter: 'any' })],
-  [/^Whenever you cast your first spell each turn, (.+)$/i, () => null],
   [/^When you cast this spell, (.+)$/i, () => ({ ev: 'castSelf' })],
   [/^When you cast ~, (.+)$/i, () => ({ ev: 'castSelf' })],
   [/^Whenever you attack, (.+)$/i, () => ({ ev: 'youAttack' })],
@@ -425,6 +423,36 @@ const TRIGGERS = [
   [/^Whenever ~ becomes blocked, (.+)$/i, () => ({ ev: 'becomesBlocked' })],
   [/^Whenever an opponent casts a spell, (.+)$/i, () => ({ ev: 'oppCast' })],
   [/^Whenever a player casts a spell, (.+)$/i, () => ({ ev: 'anyCast' })],
+  // inizio di passi e fasi di ogni giocatore ("first main phase" è il nuovo nome di "precombat main phase")
+  [/^At the beginning of each player's upkeep, (.+)$/i, () => ({ ev: 'upkeep' })],
+  [/^At the beginning of the upkeep of enchanted creature's controller, (.+)$/i, () => ({ ev: 'upkeep', attachedCtl: true })],
+  [/^At the beginning of (?:the|each player's) end step, (.+)$/i, () => ({ ev: 'endstep' })],
+  [/^At the beginning of each combat, (.+)$/i, () => ({ ev: 'beginCombat' })],
+  [/^At the beginning of your first main phase, (.+)$/i, () => ({ ev: 'main1', yours: true })],
+  // contare le pescate e le magie del turno (anche quelle fatte prima che il permanente entrasse)
+  [/^Whenever you draw your (first|second|third) card each turn, (.+)$/i, (m) => ({ ev: 'drawCard', nth: { first: 1, second: 2, third: 3 }[m[1].toLowerCase()] })],
+  [/^Whenever you cast your (first|second|third) spell each turn, (.+)$/i, (m) => ({ ev: 'cast', filter: 'any', nth: { first: 1, second: 2, third: 3 }[m[1].toLowerCase()] })],
+  // Eroico: una magia che lanci e che ha ~ tra i bersagli
+  [/^Whenever you cast a spell that targets ~, (.+)$/i, () => ({ ev: 'cast', filter: 'any', targetsSelf: true })],
+  // magie di un tipo, sottotipo o colore ("artifact spell", "Spirit or Arcane spell", "multicolored spell")
+  [/^Whenever you cast an? ((?:(?:historic|legendary|multicolored|colorless|white|blue|black|red|green|artifact|enchantment|creature|instant|sorcery|planeswalker|noncreature|nonartifact|[A-Z][a-z]+)(?:,? or | ))*(?:historic|legendary|multicolored|colorless|white|blue|black|red|green|artifact|enchantment|creature|instant|sorcery|planeswalker|noncreature|nonartifact|[A-Z][a-z]+)) spell, (.+)$/, (m) => ({ ev: 'cast', filter: m[1] })],
+  // permanenti di un tipo che entrano (anche pedine: Tesori, Indizi...)
+  [/^Whenever (~ or )?(another|an?|one or more(?: other)?) (nontoken )?(artifact|enchantment|land|planeswalker|creature|Equipment|Aura|Vehicle|[A-Z][a-z]+)s? (you control )?enters?(?: the battlefield)?( under your control)?, (.+)$/, (m) => ({ ev: 'permanentEnters', type: /one or more/.test(m[2]) && /^[A-Z]/.test(m[4]) && m[4] !== 'Plains' ? m[4].replace(/ves$/, 'f').replace(/ies$/, 'y').replace(/s$/, '') : m[4], orSelf: !!m[1], other: !!m[1] || /other|another/.test(m[2]), yours: !!(m[5] || m[6]), nontoken: !!m[3], batch: /one or more/.test(m[2]) })],
+  // messo nel cimitero dal campo (anche non creature: Aure, artefatti...)
+  [/^When(?:ever)? ~ is put into (?:a|your) graveyard from the battlefield, (.+)$/i, () => ({ ev: 'toGy' })],
+  [/^When(?:ever)? (enchanted|equipped) creature dies, (.+)$/i, () => ({ ev: 'attachedDies' })],
+  [/^Whenever a creature (?:an opponent controls|you don't control) dies, (.+)$/i, () => ({ ev: 'creatureDies', opp: true })],
+  // danni
+  [/^Whenever ~ is dealt damage, (.+)$/i, () => ({ ev: 'dealtDamage' })],
+  [/^Whenever ~ deals damage to an opponent, (.+)$/i, () => ({ ev: 'dealsDamagePlayer', opp: true })],
+  [/^Whenever ~ deals damage to a player, (.+)$/i, () => ({ ev: 'dealsDamagePlayer' })],
+  [/^Whenever ~ deals combat damage to a creature, (.+)$/i, () => ({ ev: 'combatDamageCreature' })],
+  [/^Whenever one or more creatures you control deal combat damage to a player, (.+)$/i, () => ({ ev: 'creatureCombatDamage', batch: true })],
+  // combattimento
+  [/^Whenever ~ attacks and isn't blocked, (.+)$/i, () => ({ ev: 'unblocked' })],
+  [/^Whenever ~ and at least two other creatures attack, (.+)$/i, () => ({ ev: 'attacks', minAttackers: 3 })],
+  // ciclo (702.29): l'abilità si innesca dal cimitero, dopo il ciclo
+  [/^When you cycle ~, (.+)$/i, () => ({ ev: 'cycleSelf' })],
 ];
 
 // ----------------------------------------------------------------- statiche
@@ -535,7 +563,7 @@ export function compileCard(card) {
   const handleLine = (line0) => {
     // parola d'abilità senza regole proprie ("Metalcraft — ", "Threshold — "...): si toglie
     const aw = line0.match(/^(Metalcraft|Threshold|Hellbent|Morbid|Raid|Revolt|Ferocious|Delirium|Spell mastery|Fateful hour|Domain|Coven|Formidable|Constellation|Magecraft|Alliance|Heroic|Inspired|Battalion|Bloodrush|Celebration|Eerie|Survival|Valiant|Pack tactics|Lieutenant|Council's dilemma|Will of the council|Kinship|Imprint|Max speed|Void|Descend \d+|Rally|Enrage|Undergrowth|Adamant|Addendum|Channel|Grandeur|Parley|Radiance|Sweep|Join forces|Tempting offer|Secret council) — (.+)$/);
-    const line = aw && !/^(Landfall|Constellation)$/.test(aw[1]) ? aw[2] : line0;
+    const line = aw && !/^Landfall$/.test(aw[1]) ? aw[2] : line0;
     const l = line.replace(/\.$/, '');
     let m;
     if (cyclingLine(l) || addCostLine(l)) return;
@@ -649,7 +677,10 @@ export function compileCard(card) {
       effText = effText.replace(/\.? ?This ability triggers only once each turn\.?$/i, '');
       if (oncePerTurn) base.oncePerTurn = true;
       const full = parseSentences(effText);
-      const effects = full || parsePartial(effText);
+      let effects = full || parsePartial(effText);
+      // "When ~ dies / is put into a graveyard, return ~ (it) to its owner's hand": la carta è già nel cimitero e torna da lì
+      const selfGy = base.ev === 'dies' || base.ev === 'toGy' || (base.ev === 'attachedDies' && /\bAura\b/.test(front));
+      if (selfGy && effects) effects = effects.map((e) => (e.op === 'bounce' && (e.self || (e.ref === 'event' && base.ev !== 'attachedDies')) ? { op: 'returnSelf', to: 'hand', ...(e.optional ? { optional: true } : {}) } : e));
       out.triggers.push({ ...base, effects, text: line });
       if (base.alsoDies) out.triggers.push({ ...base, ev: 'dies', effects, text: line }); // "enters or dies": due inneschi
       if (base.ev === 'etb' && effects) out.etb = effects;
@@ -716,6 +747,7 @@ export function compileCard(card) {
       else if (/^Flash$/i.test(l)) out.keywords.add('flash');
       else if (/^(Convoke|Improvise|Affinity for artifacts|Devoid|Changeling|Storm|Split second)$/i.test(l)) out.keywords.add(l.toLowerCase());
       else if (cyclingLine(l) || addCostLine(l)) { /* ciclo, costo aggiuntivo */ }
+      else if (/^When you cycle ~, /i.test(l)) handleLine(line); // innesco dal cimitero, non parte della magia
       else if (/^If you control a commander, you may cast ~ without paying its mana cost\.?$/i.test(l)) out.freeIfCommander = true;
       else if (/^Kicker ((?:\{[^}]+\})+)$/i.test(l)) out.kicker = l.match(/^Kicker ((?:\{[^}]+\})+)$/i)[1];
       else if (/^Delve$/i.test(l)) out.keywords.add('delve');

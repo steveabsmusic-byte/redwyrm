@@ -129,7 +129,9 @@ export function AssistantView({ assistant, ltext, lang, t, onOpen, seed, clearSe
             <button className="clear" onClick={() => { clearSeed(); setResult(null); }}>✕</button>
           </div>
         )}
-        <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder={t('askPh')} rows={3} />
+        {/* Invio invia la domanda (anche dalla tastiera del telefono); Maiusc+Invio va a capo */}
+        <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder={t('askPh')} rows={3} enterKeyHint="send"
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (assistant && (text.trim() || seed)) run(); } }} />
         <div className="ask-row">
           <select value={format} onChange={(e) => setFormat(e.target.value)} aria-label={t('format')}>
             <option value="">{t('anyFormat')}</option>
@@ -137,6 +139,7 @@ export function AssistantView({ assistant, ltext, lang, t, onOpen, seed, clearSe
           </select>
           <button className="btn primary" onClick={() => run()} disabled={!assistant || (!text.trim() && !seed)}>✦ {t('advise')}</button>
         </div>
+        {!assistant && <p className="muted">{t('downloading')}…</p>}
       </div>
 
       {empty && <p className="empty">{t('emptyAdvice')}</p>}

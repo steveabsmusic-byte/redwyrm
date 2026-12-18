@@ -596,4 +596,98 @@ t('ciclo: l\'innesco va in pila sopra l\'abilità di ciclo; eroico', () => {
   assert.equal(s.objects[pl].counters, 1); assert.equal(s.objects[bear].counters, 1);
   assert.equal(R.power(s, pl), 5);
 });
+// ---------- svanire, fama, attacco da sola, un solo bloccante, "you may draw. If you do", modi in parte guidati, miriade
+addCard({ n: 'Mask of Memory', mc: '{2}', mv: 2, tl: 'Artifact — Equipment', ot: 'Whenever equipped creature deals combat damage to a player, you may draw two cards. If you do, discard a card.\nEquip {1} ({1}: Attach to target creature you control. Equip only as a sorcery.)' });
+addCard({ n: 'Vanishing Whale Test', mc: '{2}{U}', mv: 3, tl: 'Creature — Whale', ot: 'Vanishing 2 (This creature enters with two time counters on it. At the beginning of your upkeep, remove a time counter from it. When the last is removed, sacrifice it.)', p: '7', t: '5', c: ['U'] });
+addCard({ n: 'Renown Seeker Test', mc: '{1}{W}', mv: 2, tl: 'Creature — Human Soldier', ot: 'Renown 1 (When this creature deals combat damage to a player, if it isn\'t renowned, put a +1/+1 counter on it and it becomes renowned.)\nWhen this creature becomes renowned, you gain 3 life.', p: '2', t: '2', c: ['W'] });
+addCard({ n: 'Lone Hydra Test', mc: '{2}{G}', mv: 3, tl: 'Creature — Hydra', ot: 'This creature can\'t be blocked by more than one creature.', p: '5', t: '5', c: ['G'] });
+addCard({ n: 'Alone Watcher Test', mc: '{4}{B}', mv: 5, tl: 'Creature — Human', ot: 'Whenever a creature you control attacks alone, put a +1/+1 counter on it.', p: '1', t: '1', c: ['B'] });
+addCard({ n: 'Modal Partial Test', mc: '{U}', mv: 1, tl: 'Instant', ot: 'Choose one —\n• Draw a card.\n• Do something strange with this spell.', c: ['U'] });
+addCard({ n: 'Myriad Test', mc: '{3}{G}', mv: 4, tl: 'Creature — Elemental', ot: 'Myriad (Whenever this creature attacks, for each opponent other than defending player, you may create a token that\'s a copy of it that\'s tapped and attacking that player or a planeswalker they control. Exile the tokens at end of combat.)', p: '3', t: '3', c: ['G'] });
+t('lettura: svanire, fama, un solo bloccante, attacca da sola, miriade, "If you do" dopo una pescata, modi guidati', () => {
+  assert.equal(compileCard(C('Vanishing Whale Test')).entersTime, 2);
+  assert.equal(compileCard(C('Vanishing Whale Test')).level, 'full');
+  assert.equal(compileCard(C('Renown Seeker Test')).level, 'full');
+  assert.ok(compileCard(C('Lone Hydra Test')).keywords.has('maxOneBlocker'));
+  assert.equal(compileCard(C('Myriad Test')).level, 'full');
+  assert.deepEqual(compileCard(C('Mask of Memory')).triggers[0].effects[0].op, 'mayDo');
+  const mp = compileCard(C('Modal Partial Test'));
+  assert.equal(mp.level, 'partial'); assert.equal(mp.modes[1][0].op, 'manualStep'); assert.deepEqual(mp.modes[0], [{ op: 'draw', n: 1 }]);
+  // un "If you do" che dipende da un'azione non pescata resta guidato
+  assert.equal(parseEffect('you may mill two cards ⟹ draw a card'), null);
+  // scavo che mette la terra in campo TAPPATA
+  assert.deepEqual(compileCard({ id: 'dig-tapped', n: 'Dig Test', tl: 'Sorcery', ot: 'Look at the top five cards of your library. You may put a land card from among them onto the battlefield tapped. Put the rest on the bottom of your library in a random order.' }).spell, [{ op: 'dig', n: 5, filter: 'land', count: '1', to: 'bf', tapped: true }]);
+});
+t('svanire: due segnalini tempo, uno in meno a ogni tuo mantenimento, sacrificata quando si toglie l\'ultimo (702.63a)', () => {
+  const s = game({ [id('Island')]: 30, [id('Vanishing Whale Test')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s);
+  advance(s, 0, 'main1');
+  const w = toHand(s, 0, 'Vanishing Whale Test');
+  R.move(s, w, 'battlefield'); R.enter(s, w, 0);
+  assert.equal(s.objects[w].time, 2);
+  advance(s, 1, 'main1'); advance(s, 0, 'main1'); // turno successivo di chi la controlla
+  assert.equal(s.objects[w].time, 1);
+  assert.equal(s.objects[w].zone, 'battlefield');
+  advance(s, 1, 'main1'); advance(s, 0, 'main1');
+  assert.equal(s.objects[w].zone, 'graveyard', 'tolto l\'ultimo segnalino: sacrificata');
+});
+t('fama: segnalino e "renowned" solo la prima volta; "becomes renowned" si innesca (702.112)', () => {
+  const s = game({ [id('Plains')]: 30, [id('Renown Seeker Test')]: 1 }, { [id('Island')]: 30 });
+  keepBoth(s);
+  const rs = toBattlefield(s, 0, 'Renown Seeker Test');
+  for (let k = 0; k < 2; k++) {
+    advance(s, 0, 'combat_begin'); passBoth(s);
+    assert.ok(R.act(s, 0, { type: 'declareAttackers', attackers: [rs] }).ok);
+    advance(s, 0, 'main2'); resolveStack(s);
+    if (k === 0) { assert.equal(s.objects[rs].counters, 1); assert.ok(s.objects[rs].renowned); assert.equal(s.players[0].life, 23, '"becomes renowned": +3 vita'); }
+    advance(s, 1, 'main1');
+  }
+  assert.equal(s.objects[rs].counters, 1, 'già famosa: nessun altro segnalino');
+});
+t('"can\'t be blocked by more than one creature"; "attacks alone" (506.5)', () => {
+  const s = game({ [id('Forest')]: 20, [id('Lone Hydra Test')]: 1, [id('Alone Watcher Test')]: 1, [id('Grizzly Bears')]: 1 }, { [id('Plains')]: 20, [id('Grizzly Bears')]: 2 });
+  keepBoth(s);
+  const hy = toBattlefield(s, 0, 'Lone Hydra Test'); toBattlefield(s, 0, 'Alone Watcher Test');
+  const b1 = toBattlefield(s, 1, 'Grizzly Bears'); const b2 = toBattlefield(s, 1, 'Grizzly Bears');
+  advance(s, 0, 'combat_begin'); passBoth(s);
+  assert.ok(R.act(s, 0, { type: 'declareAttackers', attackers: [hy] }).ok);
+  resolveStack(s);
+  assert.equal(s.objects[hy].counters, 1, 'attacca da sola: segnalino');
+  passBoth(s);
+  assert.equal(s.decision?.kind, 'declareBlockers');
+  assert.equal(R.act(s, 1, { type: 'declareBlockers', blocks: { [b1]: hy, [b2]: hy } }).why, 'max_one_blocker');
+  assert.ok(R.act(s, 1, { type: 'declareBlockers', blocks: { [b1]: hy } }).ok);
+  advance(s, 1, 'main1'); advance(s, 0, 'combat_begin'); passBoth(s);
+  const bear = toBattlefield(s, 0, 'Grizzly Bears');
+  const before = s.objects[hy].counters;
+  assert.ok(R.act(s, 0, { type: 'declareAttackers', attackers: [hy, bear] }).ok);
+  resolveStack(s);
+  assert.equal(s.objects[hy].counters, before, 'due attaccanti: nessuna attacca da sola');
+});
+t('Mask of Memory: "you may draw two cards. If you do, discard a card"', () => {
+  for (const yes of [true, false]) {
+    const s = game({ [id('Island')]: 30, [id('Mask of Memory')]: 1, [id('Grizzly Bears')]: 1 }, { [id('Plains')]: 30 });
+    keepBoth(s);
+    const bear = toBattlefield(s, 0, 'Grizzly Bears'); const mask = toBattlefield(s, 0, 'Mask of Memory'); s.objects[mask].attachedTo = bear;
+    advance(s, 0, 'combat_begin'); passBoth(s);
+    assert.ok(R.act(s, 0, { type: 'declareAttackers', attackers: [bear] }).ok);
+    const d = advance(s, 0, 'main2');
+    assert.equal(d?.kind, 'may');
+    const h = s.players[0].hand.length;
+    assert.ok(R.act(s, 0, { type: 'may', yes }).ok);
+    if (yes) { assert.equal(s.decision?.kind, 'discardEffect'); R.act(s, 0, botAction(R, s, 0)); assert.equal(s.players[0].hand.length, h + 1); }
+    else { assert.equal(s.decision, null); assert.equal(s.players[0].hand.length, h); }
+  }
+});
+t('magia modale con un modo non capito: il modo noto è automatico, l\'altro è un passo guidato', () => {
+  const s = game({ [id('Island')]: 30, [id('Modal Partial Test')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s);
+  advance(s, 0, 'main1');
+  toBattlefield(s, 0, 'Island');
+  const sp = toHand(s, 0, 'Modal Partial Test');
+  assert.ok(R.act(s, 0, { type: 'cast', iid: sp, targets: [], mode: 1 }).ok);
+  resolveStack(s);
+  assert.equal(s.decision?.kind, 'manualResolve');
+  assert.deepEqual(botAction(R, s, 0), { type: 'done' });
+});
 console.log(`\n${pass} test superati`);

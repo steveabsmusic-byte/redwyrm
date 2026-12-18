@@ -509,6 +509,8 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
             {o.counters !== 0 && <span>{o.counters > 0 ? '+' : ''}{o.counters}/{o.counters > 0 ? '+' : ''}{o.counters}</span>}
             {R.is(s, iid, 'Planeswalker') && <span>⟡ {o.loyalty || 0}</span>}
             {o.age > 0 && <span title={t('ageCounters')}>⏳ {o.age}</span>}
+            {o.time > 0 && <span title={t('timeCounters')}>⌛ {o.time}</span>}
+            {o.renowned && <span title={t('renowned')}>★</span>}
             {o.prevent?.turn === s.turn && o.prevent.n > 0 && <span title={t('preventShield')}>🛡 {o.prevent.n}</span>}
             {o.unearthed && <span title="Unearth">⚱</span>}
             {god && <span>✦ {t('devotion')} {R.devotion(s, o.controller, god.colors)}/{god.n}{creature ? '' : ` · ${t('notCreatureShort')}`}</span>}
@@ -622,7 +624,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
       }
       case 'declareBlockers':
         prompt = t('chooseBlockers');
-        buttons = <button className="btn primary" onClick={() => { const r = act({ type: 'declareBlockers', blocks: blk }); if (r && !r.ok) setMsg(r.why === 'menace' ? t('menaceNeed') : r.why); }}>{t('blockDone', { n: Object.keys(blk).length })}</button>;
+        buttons = <button className="btn primary" onClick={() => { const r = act({ type: 'declareBlockers', blocks: blk }); if (r && !r.ok) setMsg(r.why === 'menace' ? t('menaceNeed') : r.why === 'max_one_blocker' ? t('maxOneBlockerNeed') : r.why); }}>{t('blockDone', { n: Object.keys(blk).length })}</button>;
         break;
       case 'chooseTargets':
         prompt = t('chooseTarget', { what: d.item.tokenName || nameOfCid(d.item.cid) });
@@ -663,7 +665,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
       case 'mayCost': {
         const c = d.cost;
         const need = c.discard ? pick.length === c.discard : c.sacrifice ? pick.length === 1 : true;
-        prompt = `${nameOfCid(d.cid, d.name)} · ${t('mayCostQ')} ${c.mana || ''}${c.energy ? ` ${'⚡'.repeat(c.energy)}` : ''}${c.life ? ` ${c.life}♥` : ''}${c.discard ? ` · ${t('discardN', { n: c.discard })}` : ''}${c.sacrifice ? ` · ${t('sacrificeN', { n: 1 })}` : ''}${d.otherwise?.some((e) => e.op === 'sacSelf') ? ` · ${t('orSacrifice')}` : ''}`;
+        prompt = `${nameOfCid(d.cid, d.name)} · ${t('mayCostQ')} ${c.mana || ''}${c.energy ? ` ${'⚡'.repeat(c.energy)}` : ''}${c.life ? ` ${c.life}♥` : ''}${c.discard ? ` · ${t('discardN', { n: c.discard })}` : ''}${c.sacrifice ? ` · ${t('sacrificeN', { n: 1 })}` : ''}${c.sacSelf ? ` · ${t('sacrificeSelf')}` : ''}${d.otherwise?.some((e) => e.op === 'sacSelf') ? ` · ${t('orSacrifice')}` : ''}`;
         buttons = <><button className="btn" onClick={() => { setPick([]); act({ type: 'mayCost', yes: false }); }}>{t('no')}</button><button className="btn primary" disabled={!need} onClick={() => { act({ type: 'mayCost', yes: true, discard: c.discard ? pick : undefined, sacrifice: c.sacrifice ? pick[0] : undefined }); setPick([]); }}>{t('yes')}</button></>;
         break;
       }

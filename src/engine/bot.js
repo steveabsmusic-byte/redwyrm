@@ -35,6 +35,7 @@ export function botAction(R, s, pid) {
           const opts = R.sacrificeOptions(s, pid, c.sacrifice, d.source).sort((x, y) => value(R, s, x) - value(R, s, y));
           return opts.length && value(R, s, opts[0]) <= 2 ? { type: 'mayCost', yes: true, sacrifice: opts[0] } : { type: 'mayCost', yes: false };
         }
+        if (c.sacSelf) return { type: 'mayCost', yes: value(R, s, d.source) <= 2 };
         if (c.discard) return { type: 'mayCost', yes: true, discard: s.players[pid].hand.slice().sort((x, y) => value(R, s, x) - value(R, s, y)).slice(0, c.discard) };
         return { type: 'mayCost', yes: true };
       }
@@ -143,8 +144,11 @@ function modeChoices(R, s, pid, iid) {
   const info = R.info(s, iid);
   if (!info.modes) return [undefined];
   const { min, max } = R.modeRange(s, pid, iid);
-  if (min <= 1 && max === 1) return info.modes.map((_, i) => i);
-  const ok = info.modes.map((_, i) => i).filter((i) => R.targetSpecs(info.modes[i]).every((sp) => sp.optional || R.allTargets(s, sp, pid, iid).length));
+  // prima i modi che il motore esegue da solo, poi quelli con passi guidati
+  const manual = (i) => (info.modes[i].some((e) => e.op === 'manualStep') ? 1 : 0);
+  const order = info.modes.map((_, i) => i).sort((x, y) => manual(x) - manual(y) || x - y);
+  if (min <= 1 && max === 1) return order;
+  const ok = order.filter((i) => R.targetSpecs(info.modes[i]).every((sp) => sp.optional || R.allTargets(s, sp, pid, iid).length));
   return ok.length >= Math.max(1, min) ? [ok.slice(0, max)] : [];
 }
 function maxX(R, s, pid, iid, exclude = null) {

@@ -6,7 +6,9 @@
 export const KEYWORDS = ['flying', 'reach', 'vigilance', 'haste', 'defender', 'first strike', 'double strike', 'deathtouch', 'lifelink', 'trample', 'menace', 'indestructible', 'flash', 'hexproof', 'prowess', 'shroud'];
 // parole chiave che il motore conosce ma che non sono "evergreen": di mazzo (partner), di colore (devoid) o di costo (convoke, improvise, affinity)
 export const EXTRA_KW = ['changeling', 'devoid', 'partner', 'convoke', 'improvise', 'affinity for artifacts', 'choose a background', 'friends forever', 'doctor\'s companion', 'infect', 'split second', 'wither',
-  'shadow', 'fear', 'intimidate', 'horsemanship', 'swampwalk', 'islandwalk', 'forestwalk', 'mountainwalk', 'plainswalk', 'exalted', 'persist', 'undying', 'storm', 'skulk', 'flanking'];
+  'shadow', 'fear', 'intimidate', 'horsemanship', 'swampwalk', 'islandwalk', 'forestwalk', 'mountainwalk', 'plainswalk', 'exalted', 'persist', 'undying', 'storm', 'skulk', 'flanking',
+  // Miriade (702.116a): copie solo "for each opponent other than the defending player": nella partita a due del motore non ce ne sono, quindi nessun effetto
+  'myriad'];
 const NUM = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
 const num = (s) => (s == null ? null : /^\d+$/.test(s) ? Number(s) : s.toLowerCase() === 'x' ? 'X' : NUM[s.toLowerCase()] ?? null);
 const COLOR = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G', colorless: 'C' };
@@ -115,7 +117,11 @@ export function parseEffect(sentence) {
   if (mc) {
     const cost = parseMayCost(mc[1]);
     const then = parseSentences(mc[2]);
-    return cost && then ? [{ op: 'mayCost', cost, then }] : null;
+    if (cost) return then ? [{ op: 'mayCost', cost, then }] : null;
+    // "you may draw two cards. If you do, discard a card": l'azione facoltativa non è un costo, ma "If you do" dipende dalla scelta
+    const first = MAY_DO.test(mc[1]) ? parseOne(mc[1].replace(/^you may /i, ''), num) : null;
+    const noTargets = (l) => l && l.every((e) => !e.target && e.op !== 'fight' && e.op !== 'mayCost');
+    return first && noTargets(first) && noTargets(then) ? [{ op: 'mayDo', effects: first, then, text: `${mc[1]}. If you do, ${mc[2]}` }] : null;
   }
   let optional = false;
   if (/^you may /i.test(raw)) { optional = true; raw = raw.replace(/^you may /i, ''); }
@@ -161,7 +167,7 @@ function parseOne(s, N1) {
   if ((m = R(`(${TGT}) loses (\\d+|X) life`))) return [{ op: 'loseLife', n: N1(m[2]), target: parseTarget(m[1]) }];
   if ((m = R('that player loses (\\d+|X) life'))) return [{ op: 'loseLife', n: N1(m[1]), ref: 'eventPlayer' }];
   if ((m = R('(you may draw a card|draw a card|you create (?:a|one) treasure token|create (?:a|one) treasure token) unless that player pays \\{(\\d+)\\}'))) return [{ op: 'unlessPays', n: Number(m[2]), then: /draw/.test(m[1]) ? [{ op: 'draw', n: 1 }] : [{ op: 'tokenArt', n: 1, kind: 'treasure' }] }];
-  if ((m = R(`dig:(\\d+):([a-z -]*):(\\d+|all|up):(hand|bf)`))) return [{ op: 'dig', n: Number(m[1]), filter: m[2].trim(), count: m[3], to: m[4] }];
+  if ((m = R(`dig:(\\d+):([a-z -]*):(\\d+|all|up):(hand|bf)(:tapped)?`))) return [{ op: 'dig', n: Number(m[1]), filter: m[2].trim(), count: m[3], to: m[4], ...(m[5] ? { tapped: true } : {}) }];
   if ((m = R('transform ~'))) return [{ op: 'transform' }];
   if ((m = R('return ~ from your graveyard to (the battlefield|your hand)( tapped)?'))) return [{ op: 'returnSelf', to: /hand/.test(m[1]) ? 'hand' : 'battlefield', tapped: !!m[2] }];
   if ((m = R(`exile (${TGT}) until ~ leaves the battlefield`))) return [{ op: 'exileUntil', target: parseTarget(m[1]) }];
@@ -259,6 +265,8 @@ function checkRefs(list) {
   return list.every((e, i) => (e.op !== 'atEndStep' || REF_OK.has(list[i - 1]?.op)) && !(e.op === 'attach' && e.ref === 'created' && list[i - 1]?.op !== 'token'));
 }
 
+/** Azioni facoltative non di costo che il motore unisce al loro "If you do" (solo pescare: l'esito della scelta è sempre chiaro). */
+const MAY_DO = /^you may draw (a|one|two|three) cards?$/i;
 /** "you may pay {1}" / "you may sacrifice another creature" / "you may discard a card": costo facoltativo. */
 function parseMayCost(p) {
   let m;
@@ -268,6 +276,7 @@ function parseMayCost(p) {
   if ((m = t.match(/^pay (\d+) life$/i))) return { life: Number(m[1]) };
   if ((m = t.match(/^sacrifice (a|an|another) (creature|artifact|land|permanent|enchantment|nonland permanent|nontoken creature|(?:Treasure|Food|Clue|Blood|[A-Z][a-z]+))$/))) return { sacrifice: { what: m[2].toLowerCase(), another: m[1].toLowerCase() === 'another' } };
   if ((m = t.match(/^discard a card$/i))) return { discard: 1 };
+  if (/^sacrifice ~$/i.test(t)) return { sacSelf: true };
   if ((m = t.match(/^exile a card from your graveyard$/i))) return { exileGy: 1 };
   return null;
 }
@@ -277,7 +286,7 @@ function joinDig(text) {
   return text
     .replace(new RegExp(`Look at the top (\\w+) cards of your library\\. You may reveal an? ${T} card (?:from )?among them and put (?:it|that card) into your hand\\. Put the rest on the bottom of your library in (?:a random|any) order`, 'gi'), (_, n, f) => `DIG:${num(n)}:${f.toLowerCase()}:1:hand`)
     .replace(/Look at the top (\w+) cards of your library\. Put (one|two) of them into your hand and the rest on the bottom of your library in (?:a random|any) order/gi, (_, n, k) => `DIG:${num(n)}::${num(k)}:hand`)
-    .replace(new RegExp(`Look at the top (\\w+) cards of your library\\. You may put an? ${T} card from among them onto the battlefield\\. Put the rest on the bottom of your library in (?:a random|any) order`, 'gi'), (_, n, f) => `DIG:${num(n)}:${f.toLowerCase()}:1:bf`);
+    .replace(new RegExp(`Look at the top (\\w+) cards of your library\\. You may put an? ${T} card from among them onto the battlefield( tapped)?\\. Put the rest on the bottom of your library in (?:a random|any) order`, 'gi'), (_, n, f, tp) => `DIG:${num(n)}:${f.toLowerCase()}:1:bf${tp ? ':tapped' : ''}`);
 }
 /** "Exile the top card of your library. You may play that card this turn." → una frase sola. */
 function joinImpulse(text) {
@@ -291,7 +300,7 @@ function joinIfYouDo(parts) {
   for (let i = 0; i < parts.length; i++) {
     const p = parts[i];
     const next = parts[i + 1];
-    if (/^you may /i.test(p) && next && /^(If|When) you do, /i.test(next) && parseMayCost(p)) { out.push(`${p} ⟹ ${next.replace(/^(If|When) you do, /i, '')}`); i++; } else out.push(p);
+    if (/^you may /i.test(p) && next && /^(If|When) you do, /i.test(next) && (parseMayCost(p) || MAY_DO.test(p))) { out.push(`${p} ⟹ ${next.replace(/^(If|When) you do, /i, '')}`); i++; } else out.push(p);
   }
   return out;
 }
@@ -454,6 +463,11 @@ const TRIGGERS = [
   [/^Whenever ~ and at least two other creatures attack, (.+)$/i, () => ({ ev: 'attacks', minAttackers: 3 })],
   // ciclo (702.29): l'abilità si innesca dal cimitero, dopo il ciclo
   [/^When you cycle ~, (.+)$/i, () => ({ ev: 'cycleSelf' })],
+  // "attacca da sola" (506.5): è l'unica creatura dichiarata come attaccante
+  [/^Whenever a creature you control attacks alone, (.+)$/i, () => ({ ev: 'creatureAttacks', alone: true })],
+  [/^Whenever ~ attacks alone, (.+)$/i, () => ({ ev: 'attacks', alone: true })],
+  // Fama (702.112): "becomes renowned"
+  [/^When(?:ever)? ~ becomes renowned, (.+)$/i, () => ({ ev: 'renowned' })],
 ];
 
 // ----------------------------------------------------------------- statiche
@@ -496,6 +510,7 @@ function parseStatic(l) {
   if (/^You may play an additional land on each of your turns$/i.test(l)) return { kind: 'extraLand' };
   if (/^~ can't block$/i.test(l)) return { kind: 'selfKw', kw: 'cantBlock' };
   if (/^~ can't be blocked$/i.test(l)) return { kind: 'selfKw', kw: 'unblockable' };
+  if (/^~ can't be blocked by more than one creature$/i.test(l)) return { kind: 'selfKw', kw: 'maxOneBlocker' }; // restrizione di blocco (509.1b)
   if (/^~ can't attack or block$/i.test(l)) return { kind: 'selfKw', kw: 'cantAttack', kw2: 'cantBlock' };
   if (/^~ can block only creatures with flying$/i.test(l)) return { kind: 'selfKw', kw: 'blockFlyersOnly' };
   if (/^~ attacks each combat if able$/i.test(l)) return { kind: 'selfKw', kw: 'mustAttack' };
@@ -520,7 +535,7 @@ export function compileCard(card) {
     keywords: new Set(), mana: [], abilities: [], triggers: [], statics: [], spell: null, modes: null, aura: null,
     etb: null, entersTapped: false, entersCounters: 0, manual: [], guided: [], level: 'full',
     uncounterable: false, noMaxHand: false, shock: 0, tappedUnless: null, xSpell: /\{X\}/.test(face.mc || card.mc || ''),
-    devotionRefs: [], manaTapOther: [], selfCost: null, cycling: null, addCost: null, chooseColor: null, flashback: null,
+    devotionRefs: [], manaTapOther: [], selfCost: null, entersTime: 0, cycling: null, addCost: null, chooseColor: null, flashback: null,
   };
   const text = normalize(face.ot ?? card.ot, face.n || card.n);
   for (const m of text.matchAll(/devotion to ((?:white|blue|black|red|green)(?: and (?:white|blue|black|red|green))?)/gi)) out.devotionRefs.push(m[1].toLowerCase().split(' and ').map((c) => COLOR[c]));
@@ -532,12 +547,15 @@ export function compileCard(card) {
   if (modalIdx >= 0) {
     const bullets = lines.slice(modalIdx + 1).filter((l) => l.startsWith('•')).map((l) => l.replace(/^•\s*/, ''));
     const parsed = bullets.map((b) => parseSentences(b));
+    // modi non capiti: restano passi guidati dentro il loro modo (il motore gestisce scelta, bersagli noti e ordine)
+    const partial = bullets.map((b, i) => parsed[i] || parsePartial(b) || [{ op: 'manualStep', text: b }]);
     const w = lines[modalIdx].match(MODAL)[1].toLowerCase();
     const cnt = { one: [1, 1], two: [2, 2], three: [3, 3], 'one or more': [1, bullets.length], 'one or both': [1, 2], 'any number': [0, bullets.length] }[w];
-    if (isSpell && bullets.length && parsed.every(Boolean)) {
-      out.modes = parsed;
+    if (isSpell && bullets.length && cnt && (parsed.every(Boolean) || partial.some((fx) => fx.some((e) => e.op !== 'manualStep')))) {
+      out.modes = partial;
       out.modeTexts = bullets;
       if (cnt[1] > 1 || cnt[0] !== 1 || /commander/i.test(lines[modalIdx])) out.modeCount = { min: cnt[0], max: cnt[1], commanderBoth: /commander/i.test(lines[modalIdx]) };
+      if (!parsed.every(Boolean)) out.guided.push(...bullets.filter((_, i) => !parsed[i]).map((b) => `• ${b}`));
     }
     else out.manual.push(...lines.slice(modalIdx));
     lines = lines.slice(0, modalIdx);
@@ -570,7 +588,7 @@ export function compileCard(card) {
     if (cyclingLine(l) || addCostLine(l)) return;
     // parole chiave: "Flying, vigilance"
     const parts = l.split(/,\s*|;\s*/).map((x) => x.toLowerCase());
-    if (parts.every((p) => KEYWORDS.includes(p) || EXTRA_KW.includes(p) || /^partner with /.test(p) || /^(ward \{\d+\}|toxic \d+|annihilator \d+|afflict \d+|bushido \d+|protection from (white|blue|black|red|green|everything|creatures|artifacts))$/.test(p))) {
+    if (parts.every((p) => KEYWORDS.includes(p) || EXTRA_KW.includes(p) || /^partner with /.test(p) || /^(ward \{\d+\}|toxic \d+|annihilator \d+|afflict \d+|bushido \d+|renown \d+|vanishing(?: \d+)?|protection from (white|blue|black|red|green|everything|creatures|artifacts))$/.test(p))) {
       for (const p of parts) {
         let k;
         if ((k = p.match(/^ward \{(\d+)\}$/))) out.ward = Number(k[1]);
@@ -579,6 +597,10 @@ export function compileCard(card) {
         else if ((k = p.match(/^afflict (\d+)$/))) out.triggers.push({ ev: 'becomesBlocked', effects: [{ op: 'loseLife', n: Number(k[1]), each: true }], text: line });
         else if ((k = p.match(/^bushido (\d+)$/))) out.triggers.push({ ev: 'blocksOrBlocked', effects: [{ op: 'pump', p: `+${k[1]}`, t: `+${k[1]}`, self: true }], text: line });
         else if ((k = p.match(/^protection from (.+)$/))) (out.protection ||= []).push(COLOR[k[1]] || k[1]);
+        // Fama N (702.112a): innesco con "if it isn't renowned" (controllato all'innesco e alla risoluzione)
+        else if ((k = p.match(/^renown (\d+)$/))) out.triggers.push({ ev: 'combatDamagePlayer', ifNotRenowned: true, effects: [{ op: 'renown', n: Number(k[1]) }], text: line });
+        // Svanire (702.63a/b): segnalini tempo all'entrata (solo con il numero), uno in meno a ogni tuo mantenimento, sacrificio quando si toglie l'ultimo
+        else if ((k = p.match(/^vanishing(?: (\d+))?$/))) { if (k[1]) out.entersTime = (out.entersTime || 0) + Number(k[1]); out.triggers.push({ ev: 'upkeep', yours: true, ifTime: true, effects: [{ op: 'vanish' }], text: line }); }
         else if (p === 'persist' || p === 'undying') { out.keywords.add(p); out.triggers.push({ ev: 'dies', effects: [{ op: 'returnCounter', kind: p }], text: line }); }
         else out.keywords.add(p.startsWith('partner') ? 'partner' : p);
       }
@@ -595,7 +617,7 @@ export function compileCard(card) {
     if (/^Delve$/i.test(l)) { out.keywords.add('delve'); return; }
     if (/^If one or more \+1\/\+1 counters would be put on a creature you control, that many plus one \+1\/\+1 counters are put on it instead$/i.test(l)) { out.statics.push({ kind: 'counterPlus', n: 1 }); return; }
     if (/^If (?:one or more tokens would be created under your control|an effect would create one or more tokens under your control), (?:twice that many of those tokens are created instead|it creates twice that many of those tokens instead)$/i.test(l)) { out.statics.push({ kind: 'tokenDouble' }); return; }
-    if (/^If an effect would put one or more counters on a permanent you control, it puts twice that many of those counters on that permanent instead$/i.test(l)) { out.statics.push({ kind: 'counterDouble' }); return; }
+    if (/^If an effect would put one or more counters on a permanent you control, it puts twice that many of those counters on that permanent instead$/i.test(l)) { out.statics.push({ kind: 'counterDouble', any: true }); return; } // ogni tipo di segnalino (anche tempo, 122.6)
     if (/^If one or more \+1\/\+1 counters would be put on a creature you control, twice that many \+1\/\+1 counters are put on it instead$/i.test(l)) { out.statics.push({ kind: 'counterDouble' }); return; }
     // Eco (702.31) e mantenimento cumulativo (702.24): solo costi in mana
     if ((m = l.match(/^Echo ((?:\{[^}]+\})+)$/i))) { out.echo = m[1]; out.triggers.push({ ev: 'upkeep', yours: true, echo: true, effects: [{ op: 'echo', mana: m[1] }], text: line }); return; }

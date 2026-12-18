@@ -230,7 +230,7 @@ export class Rules {
     if (zone !== 'stack') o.faceDown = false;
     o.evoked = false;
     o.zc = (o.zc || 0) + 1; // nuovo oggetto a ogni cambio di zona (400.7)
-    Object.assign(o, { age: 0, echoDue: false, unearthed: false, prevent: null });
+    Object.assign(o, { age: 0, echoDue: false, unearthed: false, prevent: null, time: 0, renowned: false });
     Object.assign(o, { zone, tapped: false, damage: 0, counters: 0, regen: 0, lore: 0, monstrous: false, kicked: false, loyalty: 0, mods: [], attacking: false, blocking: null, deathtouched: false, attachedTo: null, controller: o.owner, used: {}, kwCounters: [], face: zone === 'battlefield' ? o.face : 0, chosenColor: null });
     if (zone === 'battlefield') { s.battlefield.push(iid); o.sick = true; }
     else { const arr = s.players[o.owner][zone]; if (top) arr.push(iid); else arr.unshift(iid); }
@@ -427,6 +427,8 @@ export class Rules {
     if (info.entersCounters) o.counters += this.plusCounters(s, iid, info.entersCounters === 'X' ? x : info.entersCounters);
     // Sete di sangue (702.54): se un avversario ha subito danno in questo turno
     if (info.bloodthirst && s.players.some((p) => p.pid !== controller && p.damagedTurn === s.turn)) o.counters += this.plusCounters(s, iid, info.bloodthirst);
+    // Svanire (702.63a): entra con N segnalini tempo; i raddoppiatori di "counters" generici valgono anche qui (122.6)
+    if (info.entersTime) o.time = info.entersTime * this.counterMult(s, controller);
     if (info.echo) o.echoDue = true; // Eco: va pagata al prossimo mantenimento di chi lo controlla
     if (this.is(s, iid, 'Planeswalker')) o.loyalty = Number.parseInt(this.card(s, iid)?.l, 10) || 0;
     if (info.shock && !tapped) { o.tapped = true; this.pushDecision(s, { kind: 'shock', player: controller, iid, n: info.shock, cid: o.cid }); }
@@ -466,13 +468,14 @@ export class Rules {
     const mine = d.pid === o.controller;
     switch (tr.ev) {
       case 'upkeep': case 'endstep': case 'beginCombat': case 'main1': case 'main2': case 'drawStep':
-        return ev === tr.ev && (!tr.yours || mine) && (!tr.opp || !mine) && (!tr.echo || !!o.echoDue)
+        return ev === tr.ev && (!tr.yours || mine) && (!tr.opp || !mine) && (!tr.echo || !!o.echoDue) && (!tr.ifTime || (o.time || 0) > 0)
           && (!tr.attachedCtl || (!!o.attachedTo && s.objects[o.attachedTo]?.controller === d.pid));
       case 'gainLife': case 'youAttack': return ev === tr.ev && mine;
       case 'drawCard': return ev === 'drawCard' && (tr.opp ? !mine : mine) && (!tr.nth || d.n === tr.nth);
       case 'creatureEnters': return ev === 'creatureEnters' && (!tr.yours || mine) && !(tr.other && d.iid === iid) && !(tr.nontoken && d.token)
         && (tr.maxPower == null || this.power(s, d.iid) <= tr.maxPower) && (tr.minPower == null || this.power(s, d.iid) >= tr.minPower);
-      case 'creatureAttacks': return ev === 'attacks' && s.objects[d.iid]?.controller === o.controller && !(tr.other && d.iid === iid);
+      case 'creatureAttacks': return ev === 'attacks' && s.objects[d.iid]?.controller === o.controller && !(tr.other && d.iid === iid) && (!tr.alone || s.combat?.attackers.length === 1);
+      case 'renowned': return ev === 'renowned' && d.iid === iid;
       case 'creatureCombatDamage': return ev === 'combatDamagePlayer' && s.objects[d.iid]?.controller === o.controller;
       case 'landfall': return ev === 'landfall' && mine;
       case 'creatureDies': return ev === 'creatureDies' && (!tr.yours || mine) && (!tr.opp || !mine) && !(tr.other && d.iid === iid) && !(tr.nontoken && d.token);
@@ -493,12 +496,12 @@ export class Rules {
       }
       case 'oppCast': return ev === 'cast' && !mine;
       case 'anyCast': return ev === 'cast';
-      case 'attacks': case 'etbOrAttack': return ev === 'attacks' && (tr.attached ? o.attachedTo === d.iid : d.iid === iid) && (!tr.minAttackers || (s.combat?.attackers.length || 0) >= tr.minAttackers);
+      case 'attacks': case 'etbOrAttack': return ev === 'attacks' && (tr.attached ? o.attachedTo === d.iid : d.iid === iid) && (!tr.minAttackers || (s.combat?.attackers.length || 0) >= tr.minAttackers) && (!tr.alone || s.combat?.attackers.length === 1);
       case 'attacksOrBlocks': return (ev === 'attacks' || ev === 'blocks') && d.iid === iid;
       case 'blocks': return ev === 'blocks' && d.iid === iid;
       case 'blocksOrBlocked': return (ev === 'blocks' || ev === 'becomesBlocked') && d.iid === iid;
       case 'becomesBlocked': return ev === 'becomesBlocked' && d.iid === iid;
-      case 'combatDamagePlayer': return ev === 'combatDamagePlayer' && (tr.attached ? o.attachedTo === d.iid : d.iid === iid);
+      case 'combatDamagePlayer': return ev === 'combatDamagePlayer' && (tr.attached ? o.attachedTo === d.iid : d.iid === iid) && !(tr.ifNotRenowned && o.renowned);
       default: return false;
     }
   }
@@ -769,6 +772,12 @@ export class Rules {
     for (const i of s.battlefield) if (s.objects[i].controller === pid) for (const st of this.info(s, i).statics) { if (st.kind === 'counterPlus' && this.is(s, iid, 'Creature')) out += st.n; }
     for (const i of s.battlefield) if (s.objects[i].controller === pid) for (const st of this.info(s, i).statics) { if (st.kind === 'counterDouble') out *= 2; }
     return out;
+  }
+  /** Moltiplicatore per segnalini di ogni tipo (solo le statiche "one or more counters on a permanent you control"). */
+  counterMult(s, pid) {
+    let m = 1;
+    for (const i of s.battlefield) if (s.objects[i].controller === pid) for (const st of this.info(s, i).statics) if (st.kind === 'counterDouble' && st.any) m *= 2;
+    return m;
   }
   /** Moltiplicatore delle pedine (Doubling Season, Anointed Procession, Parallel Lives...). */
   tokenMult(s, pid) {
@@ -1230,7 +1239,7 @@ export class Rules {
           const ok = (iid) => { iid0 = iid; return !f || f.split(/ or |, /).some((part) => part.split(' ').filter((w) => w && w !== 'card').every(word)); };
           const options = top.filter(ok);
           const k = e.count === 'all' ? options.length : Number(e.count) || 1;
-          pause({ kind: 'search', player: controller, n: k, upTo: !!f, to: e.to === 'bf' ? 'battlefield' : 'hand', tapped: false, options: options.map((iid) => ({ iid, cid: s.objects[iid].cid })), dig: top });
+          pause({ kind: 'search', player: controller, n: k, upTo: !!f, to: e.to === 'bf' ? 'battlefield' : 'hand', tapped: !!e.tapped, options: options.map((iid) => ({ iid, cid: s.objects[iid].cid })), dig: top });
           return;
         }
         case 'returnSelf': {
@@ -1266,6 +1275,7 @@ export class Rules {
             const ob = s.objects[iid];
             const mine = ob.controller === controller;
             if (mine && ob.counters > 0) ob.counters++;
+            if (mine && ob.time > 0) ob.time++; // segnalini tempo dei tuoi permanenti (scelta lecita: si può scegliere chi ha segnalini)
             else if (!mine && ob.counters < 0) ob.counters--;
             if (mine && this.is(s, iid, 'Planeswalker')) ob.loyalty = (ob.loyalty || 0) + 1;
           }
@@ -1297,10 +1307,36 @@ export class Rules {
           const c = e.cost;
           const can = (c.mana ? !!this.planPayment(s, controller, c.mana) : true) && (c.life ? s.players[controller].life >= c.life : true)
             && (c.sacrifice ? this.sacrificeOptions(s, controller, c.sacrifice, source).length > 0 : true) && (c.discard ? s.players[controller].hand.length >= c.discard : true)
-            && (c.exileGy ? s.players[controller].graveyard.length >= 1 : true) && (c.energy ? (s.players[controller].energy || 0) >= c.energy : true);
+            && (c.exileGy ? s.players[controller].graveyard.length >= 1 : true) && (c.energy ? (s.players[controller].energy || 0) >= c.energy : true)
+            && (c.sacSelf ? s.objects[source]?.zone === 'battlefield' && s.objects[source].controller === controller : true);
           if (!can) break;
           pause({ kind: 'mayCost', player: controller, cid: s.objects[source]?.cid ?? null, name: s.objects[source]?.token?.n, cost: c, then: e.then, source });
           return;
+        }
+        case 'mayDo': {
+          // "you may draw N cards. If you do, ...": se la biblioteca non basta l'esito di "If you do" non è chiaro (608.2d) → passo guidato
+          const need = e.effects.reduce((a, f) => a + (f.op === 'draw' ? this.value(s, f.n, x, ctx, controller) : 0), 0);
+          if (s.players[controller].library.length < need) { pause({ kind: 'manualResolve', player: controller, cid: s.objects[source]?.cid ?? null, name: s.objects[source]?.token?.n, text: [e.text], step: true }); return; }
+          pause({ kind: 'may', player: controller, cid: s.objects[source]?.cid ?? null, text: e.text, then: [...e.effects, ...e.then], orElse: true });
+          return;
+        }
+        case 'renown': {
+          // Fama (702.112): "if it isn't renowned" si ricontrolla alla risoluzione; se ha lasciato il campo non diventa famosa
+          const me = s.objects[source];
+          if (me?.zone !== 'battlefield' || me.renowned) break;
+          me.counters += this.plusCounters(s, source, n);
+          me.renowned = true;
+          this.log(s, 'renowned', { cid: me.cid });
+          this.fire(s, 'renowned', { iid: source, pid: me.controller });
+          break;
+        }
+        case 'vanish': {
+          // Svanire (702.63a): "if it has a time counter on it" si ricontrolla alla risoluzione; togliere l'ultimo fa innescare il sacrificio
+          const me = s.objects[source];
+          if (me?.zone !== 'battlefield' || !(me.time > 0)) break;
+          me.time--;
+          if (me.time === 0) this.queue(s, source, { ev: 'lastTime', effects: [{ op: 'sacSelf' }], text: 'Vanishing' }, me.controller, {});
+          break;
         }
         case 'manualStep': {
           // frase che il motore non sa eseguire: il giocatore la applica con gli strumenti manuali, poi si continua
@@ -1762,6 +1798,7 @@ export class Rules {
           (byAtt[att] ||= []).push(b);
         }
         for (const [att, bs] of Object.entries(byAtt)) if (this.kw(s, att, 'menace') && bs.length < 2) return { ok: false, why: 'menace' };
+        for (const [att, bs] of Object.entries(byAtt)) if (this.kw(s, att, 'maxOneBlocker') && bs.length > 1) return { ok: false, why: 'max_one_blocker' }; // "can't be blocked by more than one creature" (509.1b)
         s.combat.blocks = byAtt;
         for (const [b, att] of Object.entries(blocks)) s.objects[b].blocking = att;
         s.decision = null;
@@ -1789,6 +1826,7 @@ export class Rules {
           if (c.life) s.players[pid].life -= c.life;
           for (const i of a.discard || []) this.move(s, i, 'graveyard');
           if (c.sacrifice) this.move(s, a.sacrifice, 'graveyard');
+          if (c.sacSelf) { if (!(s.objects[d.source]?.zone === 'battlefield' && s.objects[d.source].controller === pid)) { this.continueRest(s, d.rest); return { ok: true }; } this.move(s, d.source, 'graveyard'); }
           if (c.exileGy) { const g = s.players[pid].graveyard; const i = a.exileGy && g.includes(a.exileGy) ? a.exileGy : g[0]; if (i) this.move(s, i, 'exile'); }
           const r = d.rest;
           this.applyEffects(s, [...d.then, ...(r?.effects || [])], r?.targets || [], r?.controller ?? pid, r?.source ?? d.source, r?.x || 0, r?.ctx || {});
@@ -1922,6 +1960,11 @@ export class Rules {
       case 'may': {
         if (a.type !== 'may') return { ok: false, why: 'bad' };
         this.closeDecision(s);
+        if (d.orElse) { // "you may X. If you do, Y": con il no si continua con il resto dell'abilità
+          const r = d.rest;
+          if (a.yes) this.applyEffects(s, [...d.then, ...r.effects], r.targets, r.controller, r.source, r.x, r.ctx); else this.continueRest(s, r);
+          return { ok: true };
+        }
         if (a.yes) { const r = d.rest; this.applyEffects(s, r.effects, r.targets, r.controller, r.source, r.x, r.ctx); }
         return { ok: true };
       }

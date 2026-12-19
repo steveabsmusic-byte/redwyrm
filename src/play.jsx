@@ -354,7 +354,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
       const landAct = legal.find((a) => a.type === 'playLand' && a.iid === iid);
       const canCast = legal.some((a) => a.type === 'cast' && a.iid === iid);
       // più scelte per la stessa carta (lanciare, ciclare, giocare il retro come terra): si sceglie dall'anteprima
-      if (legal.some((a) => a.iid === iid && (a.type === 'cycle' || a.type === 'castFaceDown' || a.evoke)) || (landAct?.face === 1 && canCast)) { setZoom({ iid, right: true, pinned: true }); return; }
+      if (legal.some((a) => a.iid === iid && (a.type === 'cycle' || a.type === 'castFaceDown' || a.evoke || a.type === 'activate')) || (landAct?.face === 1 && canCast)) { setZoom({ iid, right: true, pinned: true }); return; }
       if (landAct) { act(landAct); return; }
       if (legal.some((a) => a.type === 'cast' && a.iid === iid)) { startCast(iid); return; }
       setZoom({ iid, right: true, pinned: true });
@@ -511,6 +511,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
             {o.age > 0 && <span title={t('ageCounters')}>⏳ {o.age}</span>}
             {o.time > 0 && <span title={t('timeCounters')}>⌛ {o.time}</span>}
             {o.renowned && <span title={t('renowned')}>★</span>}
+            {o.saddled === s.turn && <span title={t('saddled')}>🐎</span>}
             {o.prevent?.turn === s.turn && o.prevent.n > 0 && <span title={t('preventShield')}>🛡 {o.prevent.n}</span>}
             {o.unearthed && <span title="Unearth">⚱</span>}
             {god && <span>✦ {t('devotion')} {R.devotion(s, o.controller, god.colors)}/{god.n}{creature ? '' : ` · ${t('notCreatureShort')}`}</span>}
@@ -519,12 +520,13 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
           </div>
         )}
         {(inf?.manual.length > 0 || inf?.guided.length > 0) && <p className="oracle small">✎ {t('manualBadge')}: {[...inf.guided, ...inf.manual].join(' · ')}</p>}
-        {pinned && o.zone === 'hand' && legal.some((a) => a.iid === iid && (a.type === 'cycle' || a.type === 'castFaceDown' || a.evoke || (a.type === 'playLand' && a.face === 1))) && (
+        {pinned && o.zone === 'hand' && legal.some((a) => a.iid === iid && (a.type === 'cycle' || a.type === 'castFaceDown' || a.evoke || a.type === 'activate' || (a.type === 'playLand' && a.face === 1))) && (
           <div className="row wrap" onClick={(e) => e.stopPropagation()}>
             {legal.some((a) => a.type === 'cast' && a.iid === iid && !a.evoke) && <button className="btn primary" onClick={() => { setZoom(null); startCast(iid); }}>{t('castIt')}</button>}
             {legal.some((a) => a.type === 'cast' && a.iid === iid && a.evoke) && <button className="btn" onClick={() => { setZoom(null); startCast(iid, { evoke: true }); }}>{t('evokeIt')} <ManaCost cost={inf.evoke} /></button>}
             {legal.some((a) => a.type === 'castFaceDown' && a.iid === iid) && <button className="btn" onClick={() => { setZoom(null); act({ type: 'castFaceDown', iid }); }}>{t('faceDownIt')} <ManaCost cost="{3}" /></button>}
             {legal.some((a) => a.type === 'cycle' && a.iid === iid) && <button className="btn" onClick={() => { setZoom(null); act({ type: 'cycle', iid }); }}>♻ {t('cycleIt')} <ManaCost cost={inf.cycling.mana} /></button>}
+            {legal.filter((a) => a.type === 'activate' && a.iid === iid).map((a) => <button key={`ab${a.idx}`} className="btn" onClick={() => { setZoom(null); startActivate(iid, a.idx); }}>✦ {t('m_ability')} <ManaCost cost={inf.abilities[a.idx].cost.mana} /></button>)}
             {legal.some((a) => a.type === 'playLand' && a.face === 1 && a.iid === iid) && <button className="btn" onClick={() => { setZoom(null); act({ type: 'playLand', iid, face: 1 }); }}>⛰ {t('playBackLand', { n: c?.faces?.[1]?.n || '' })}</button>}
           </div>
         )}

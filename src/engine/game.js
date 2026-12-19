@@ -199,6 +199,8 @@ export class Rules {
     const wasBattlefield = o.zone === 'battlefield';
     const wasCreature = wasBattlefield && this.is(s, iid, 'Creature');
     const controller = o.controller;
+    // forza com'era l'ultima volta sul campo (ruling di Legion Warboss: Mentore usa questa se la creatura se n'è andata)
+    if (wasBattlefield && wasCreature) (s.lkiPower ||= {})[iid] = this.power(s, iid);
     // inneschi "quando muore / lascia il campo": guardano indietro (603.10)
     if (wasBattlefield) {
       for (const tr of this.info(s, iid).triggers) {
@@ -230,7 +232,7 @@ export class Rules {
     if (zone !== 'stack') o.faceDown = false;
     o.evoked = false;
     o.zc = (o.zc || 0) + 1; // nuovo oggetto a ogni cambio di zona (400.7)
-    Object.assign(o, { age: 0, echoDue: false, unearthed: false, prevent: null, time: 0, renowned: false });
+    Object.assign(o, { age: 0, echoDue: false, unearthed: false, prevent: null, time: 0, renowned: false, saddled: 0 }); // "sellata" finisce se lascia il campo (702.171b)
     Object.assign(o, { zone, tapped: false, damage: 0, counters: 0, regen: 0, lore: 0, monstrous: false, kicked: false, loyalty: 0, mods: [], attacking: false, blocking: null, deathtouched: false, attachedTo: null, controller: o.owner, used: {}, kwCounters: [], face: zone === 'battlefield' ? o.face : 0, chosenColor: null });
     if (zone === 'battlefield') { s.battlefield.push(iid); o.sick = true; }
     else { const arr = s.players[o.owner][zone]; if (top) arr.push(iid); else arr.unshift(iid); }
@@ -476,6 +478,7 @@ export class Rules {
         && (tr.maxPower == null || this.power(s, d.iid) <= tr.maxPower) && (tr.minPower == null || this.power(s, d.iid) >= tr.minPower);
       case 'creatureAttacks': return ev === 'attacks' && s.objects[d.iid]?.controller === o.controller && !(tr.other && d.iid === iid) && (!tr.alone || s.combat?.attackers.length === 1);
       case 'renowned': return ev === 'renowned' && d.iid === iid;
+      case 'untapped': return ev === 'untapped' && d.iid === iid;
       case 'creatureCombatDamage': return ev === 'combatDamagePlayer' && s.objects[d.iid]?.controller === o.controller;
       case 'landfall': return ev === 'landfall' && mine;
       case 'creatureDies': return ev === 'creatureDies' && (!tr.yours || mine) && (!tr.opp || !mine) && !(tr.other && d.iid === iid) && !(tr.nontoken && d.token);
@@ -496,7 +499,7 @@ export class Rules {
       }
       case 'oppCast': return ev === 'cast' && !mine;
       case 'anyCast': return ev === 'cast';
-      case 'attacks': case 'etbOrAttack': return ev === 'attacks' && (tr.attached ? o.attachedTo === d.iid : d.iid === iid) && (!tr.minAttackers || (s.combat?.attackers.length || 0) >= tr.minAttackers) && (!tr.alone || s.combat?.attackers.length === 1);
+      case 'attacks': case 'etbOrAttack': return ev === 'attacks' && (tr.attached ? o.attachedTo === d.iid : d.iid === iid) && (!tr.saddled || o.saddled === s.turn) && (!tr.minAttackers || (s.combat?.attackers.length || 0) >= tr.minAttackers) && (!tr.alone || s.combat?.attackers.length === 1);
       case 'attacksOrBlocks': return (ev === 'attacks' || ev === 'blocks') && d.iid === iid;
       case 'blocks': return ev === 'blocks' && d.iid === iid;
       case 'blocksOrBlocked': return (ev === 'blocks' || ev === 'becomesBlocked') && d.iid === iid;
@@ -566,6 +569,11 @@ export class Rules {
     if (spec.you && o.controller !== controller) return false;
     if (spec.theirs && o.controller === controller) return false;
     if (!this.filters(s, spec, t.iid)) return false;
+    if (spec.lessPowerThanSource) {
+      // Mentore: forza minore di quella della fonte (se ha lasciato il campo, la sua ultima forza nota)
+      const sp = s.objects[source]?.zone === 'battlefield' ? this.power(s, source) : s.lkiPower?.[source];
+      if (sp == null || this.power(s, t.iid) >= sp) return false;
+    }
     if (spec.any) return this.is(s, t.iid, 'Creature') || this.is(s, t.iid, 'Planeswalker') || this.is(s, t.iid, 'Battle');
     if (spec.permanent) return true;
     if (spec.types) return spec.types.some((ty) => this.is(s, t.iid, ty));
@@ -698,7 +706,7 @@ export class Rules {
     if (!o || s.decision || s.priority !== pid || s.winner != null) return false;
     const ab = this.info(s, iid).abilities[idx];
     if (!ab) return false;
-    if (ab.fromGy ? !(o.zone === 'graveyard' && o.owner === pid) : !(o.zone === 'battlefield' && o.controller === pid)) return false;
+    if (ab.fromGy ? !(o.zone === 'graveyard' && o.owner === pid) : ab.fromHand ? !(o.zone === 'hand' && o.owner === pid) : !(o.zone === 'battlefield' && o.controller === pid)) return false;
     const c = ab.cost;
     if (ab.sorcery && !this.canSorcery(s, pid)) return false;
     if (ab.loyalty) {
@@ -720,6 +728,7 @@ export class Rules {
     if (ab.ifCount && this.countType(s, pid, ab.ifCount.type) < ab.ifCount.min) return false;
     if (ab.ifControl && !s.battlefield.some((i) => s.objects[i].controller === pid && this.matchesWord(s, i, ab.ifControl))) return false;
     if (c.crew && this.crewChoice(s, pid, iid, c.crew) == null) return false;
+    if (c.saddle && this.crewChoice(s, pid, iid, c.saddle) == null) return false; // Sellare: stesse regole di scelta (altre creature stappate, forza totale)
     if (this.splitSecond(s)) return false;
     const okFx = (fx) => !fx || !this.targetSpecs(fx).some((sp) => !sp.optional && !this.allTargets(s, sp, pid, iid).length);
     if (ab.modes ? !ab.modes.some(okFx) : !okFx(ab.effects)) return false;
@@ -855,6 +864,7 @@ export class Rules {
     }
     for (const iid of s.battlefield) { const ob = s.objects[iid]; if (ob.controller === pid && ob.faceDown && this.planPayment(s, pid, this.db.byId.get(ob.cid) && compileCard(this.db.byId.get(ob.cid)).morph?.cost || '{99}')) acts.push({ type: 'unmorph', iid }); }
     for (const iid of p.graveyard) this.info(s, iid).abilities.forEach((ab, idx) => { if (ab.fromGy && this.canActivate(s, pid, iid, idx)) acts.push({ type: 'activate', iid, idx }); });
+    for (const iid of p.hand) this.info(s, iid).abilities.forEach((ab, idx) => { if (ab.fromHand && this.canActivate(s, pid, iid, idx)) acts.push({ type: 'activate', iid, idx }); }); // Canalizzare e simili
     for (const iid of s.battlefield) {
       if (s.objects[iid].controller !== pid) continue;
       this.info(s, iid).abilities.forEach((ab, idx) => { if (!ab.mana && this.canActivate(s, pid, iid, idx)) acts.push({ type: 'activate', iid, idx }); });
@@ -920,6 +930,7 @@ export class Rules {
         o.faceDown = false; // azione speciale: non usa la pila (702.37e)
         if (m.mega) o.counters++;
         this.log(s, 'unmorph', { pid, cid: o.cid });
+        for (const tr of this.info(s, a.iid).triggers) if (tr.ev === 'turnedFaceUp') this.queue(s, a.iid, tr, pid, { eventIid: a.iid }); // l'abilità innescata usa la pila
         return this.afterAction(s);
       }
       case 'tapMana': {
@@ -1010,6 +1021,7 @@ export class Rules {
     if (c.removeCounters) o.counters -= c.removeCounters;
     if (c.tapCreature) s.objects[a.tapCreature].tapped = true;
     if (c.crew) for (const i of this.crewChoice(s, pid, a.iid, c.crew) || []) s.objects[i].tapped = true;
+    if (c.saddle) for (const i of this.crewChoice(s, pid, a.iid, c.saddle) || []) s.objects[i].tapped = true;
     if (c.tapOther) {
       const pick = (a.tapOther || []).filter((i) => this.tapOtherChoice(s, pid, c, a.iid).includes(i));
       for (const i of this.tapOtherChoice(s, pid, c, a.iid)) { if (pick.length >= (c.tapOther.n || 1)) break; if (!pick.includes(i)) pick.push(i); }
@@ -1025,6 +1037,8 @@ export class Rules {
     if (ab.once) o.used = { ...(o.used || {}), [a.idx]: s.turn };
     const cid = o.cid, tokenName = o.token?.n;
     if (c.sacSelf) this.move(s, a.iid, 'graveyard');
+    if (c.discardSelf) { this.move(s, a.iid, 'graveyard'); this.log(s, 'discardN', { pid, n: 1 }); }
+    if (c.exileSelfGy || c.exileSelf) this.move(s, a.iid, 'exile');
     if (ab.mana) { // abilità di mana: niente pila (605.3)
       const add = ab.mana.produce || (ab.mana.pairs ? ab.mana.pairs[a.pair | 0] : Array(ab.mana.n || 1).fill(a.color && ab.mana.choice.includes(a.color) ? a.color : ab.mana.choice[0]));
       for (const col of add) s.players[pid].pool[col]++;
@@ -1215,8 +1229,8 @@ export class Rules {
           break;
         }
         case 'tap': if (subj?.iid) s.objects[subj.iid].tapped = true; break;
-        case 'untap': if (subj?.iid) s.objects[subj.iid].tapped = false; break;
-        case 'untapAll': for (const iid of s.battlefield) if (s.objects[iid].controller === controller && (e.what === 'permanents' || this.is(s, iid, e.what === 'lands' ? 'Land' : 'Creature'))) s.objects[iid].tapped = false; break;
+        case 'untap': if (subj?.iid) this.untapObj(s, subj.iid); break;
+        case 'untapAll': for (const iid of [...s.battlefield]) if (s.objects[iid].controller === controller && (e.what === 'permanents' || this.is(s, iid, e.what === 'lands' ? 'Land' : 'Creature'))) this.untapObj(s, iid); break;
         case 'tapAll': for (const iid of this.creatures(s, other(controller))) s.objects[iid].tapped = true; break;
         case 'counters': if (subj?.iid && s.objects[subj.iid]?.zone === 'battlefield') s.objects[subj.iid].counters += e.minus ? -Math.abs(n) : this.plusCounters(s, subj.iid, n); break;
         case 'countersAll': for (const iid of this.creatures(s, controller)) if (!(e.other && iid === source)) s.objects[iid].counters += this.plusCounters(s, iid, n); break;
@@ -1395,6 +1409,28 @@ export class Rules {
           if (h && n > 0) h.prevent = { n: (h.prevent?.turn === s.turn ? h.prevent.n : 0) + n, turn: s.turn };
           break;
         }
+        case 'sacUnless': {
+          // "sacrifice ~ unless you pay ...": solo il proprio permanente; se non si può pagare, si sacrifica
+          const ob = s.objects[source];
+          if (ob?.zone !== 'battlefield' || ob.controller !== controller) break;
+          if (!this.planPayment(s, controller, e.mana)) { this.move(s, source, 'graveyard'); this.log(s, 'sacrificed', { pid: controller, n: 1 }); break; }
+          pause({ kind: 'mayCost', player: controller, cid: ob.cid, name: ob.token?.n, cost: { mana: e.mana }, then: [], otherwise: [{ op: 'sacSelf' }], source });
+          return;
+        }
+        case 'exploitCheck': {
+          // ruling di Sidisi: se la creatura con sfruttare non è sul campo quando l'abilità si risolve, l'altra abilità non si innesca
+          const ob = s.objects[source];
+          ctx.exploitOk = ob?.zone === 'battlefield';
+          ctx.exploitTr = ctx.exploitOk ? this.info(s, source).triggers.filter((tr) => tr.ev === 'exploits') : [];
+          break;
+        }
+        case 'exploited': {
+          // 702.110b: "exploits a creature" (anche sacrificando se stessa: ruling di Sidisi)
+          if (!ctx.exploitOk) break;
+          for (const tr of ctx.exploitTr || []) this.queue(s, source, tr, controller, {});
+          break;
+        }
+        case 'saddle': { const ob = s.objects[source]; if (ob?.zone === 'battlefield') { ob.saddled = s.turn; this.log(s, 'saddled', { cid: ob.cid }); } break; } // fino alla fine del turno (702.171b)
         case 'echo': case 'cumulativeUpkeep': {
           // Eco: paga o sacrifica. Mantenimento cumulativo: un segnalino età, poi paga il costo per ogni segnalino o sacrifica
           const ob = s.objects[source];
@@ -1601,7 +1637,7 @@ export class Rules {
     for (const iid of s.battlefield) {
       const o = s.objects[iid];
       if (o.controller !== s.active) continue;
-      if (!this.kw(s, iid, 'noUntap')) o.tapped = false;
+      if (!this.kw(s, iid, 'noUntap')) this.untapObj(s, iid);
       o.sick = false;
     }
     this.log(s, 'turn', { pid: s.active, turn: s.turn });
@@ -1662,6 +1698,15 @@ export class Rules {
       }
       default: return false;
     }
+  }
+  /** Stappa un permanente: "becomes untapped" si innesca solo se era tappato. */
+  untapObj(s, iid) {
+    const o = s.objects[iid];
+    if (!o || !o.tapped) return;
+    o.tapped = false;
+    if (o.zone !== 'battlefield') return;
+    // "Whenever ~ becomes untapped" riguarda solo il permanente stesso: si guardano solo i suoi inneschi
+    this.info(s, iid).triggers.forEach((tr, k) => { if (this.matches(s, iid, tr, 'untapped', { iid, pid: o.controller })) { if (tr.oncePerTurn) { if (o.used?.[`t${k}`] === s.turn) return; o.used = { ...(o.used || {}), [`t${k}`]: s.turn }; } this.queue(s, iid, tr, o.controller, { eventIid: iid }); } });
   }
   cleanup(s) {
     for (const iid of s.battlefield) {
@@ -2000,7 +2045,7 @@ export class Rules {
       case 'counter-': if (o) o.counters--; break;
       case 'loyalty+': if (o) o.loyalty = (o.loyalty || 0) + 1; break;
       case 'loyalty-': if (o) o.loyalty = (o.loyalty || 0) - 1; break;
-      case 'tap': if (o && o.controller === pid) o.tapped = !o.tapped; break;
+      case 'tap': if (o && o.controller === pid) { if (o.tapped) this.untapObj(s, t.iid); else o.tapped = true; } break;
       case 'ability': if (o && o.controller === pid) { this.log(s, 'manualAbility', { pid, cid: o.cid }); if (a.tap) o.tapped = true; } break;
       case 'token': this.makeToken(s, pid, { p: a.p | 0 || 1, t: a.t | 0 || 1, subtypes: 'Token', kws: [], colors: [] }); break;
       case 'mill': { const top = s.players[pid].library[0]; if (top) this.move(s, top, 'graveyard'); break; }

@@ -690,4 +690,145 @@ t('magia modale con un modo non capito: il modo noto è automatico, l\'altro è 
   assert.equal(s.decision?.kind, 'manualResolve');
   assert.deepEqual(botAction(R, s, 0), { type: 'done' });
 });
+
+// ---------- girata a faccia in su, "becomes untapped", costi da mano/cimitero/esilio, "sacrifice unless you pay", sfruttare, mentore, sellare, scegli il mestiere
+// testi Oracle letti su Scryfall (Rattleclaw Mystic, Key to the City, Faerie Dreamthief, Krosan Cloudscraper, Sidisi); le altre sono carte di prova
+addCard({ n: 'Rattleclaw Mystic', mc: '{1}{G}', mv: 2, tl: 'Creature — Human Shaman', ot: '{T}: Add {G}, {U}, or {R}.\nMorph {2} (You may cast this card face down as a 2/2 creature for {3}. Turn it face up any time for its morph cost.)\nWhen this creature is turned face up, add {G}{U}{R}.', p: '1', t: '2', c: ['G'] });
+addCard({ n: 'Key to the City', mc: '{2}', mv: 2, tl: 'Artifact', ot: '{T}, Discard a card: Up to one target creature can\'t be blocked this turn.\nWhenever Key to the City becomes untapped, you may pay {2}. If you do, draw a card.' });
+addCard({ n: 'Faerie Dreamthief', mc: '{B}', mv: 1, tl: 'Creature — Faerie Warlock', ot: 'Flying\nWhen this creature enters, surveil 1. (Look at the top card of your library. You may put it into your graveyard.)\n{2}{B}, Exile this card from your graveyard: You draw a card and you lose 1 life.', p: '1', t: '1', c: ['B'] });
+addCard({ n: 'Krosan Cloudscraper', mc: '{7}{G}{G}{G}', mv: 10, tl: 'Creature — Beast Mutant', ot: 'At the beginning of your upkeep, sacrifice Krosan Cloudscraper unless you pay {G}{G}.\nMorph {7}{G}{G} (You may cast this card face down as a 2/2 creature for {3}. Turn it face up any time for its morph cost.)', p: '13', t: '13', c: ['G'] });
+addCard({ n: 'Sidisi, Undead Vizier', mc: '{3}{B}{B}', mv: 5, tl: 'Legendary Creature — Zombie Snake', ot: 'Deathtouch\nExploit (When this creature enters, you may sacrifice a creature.)\nWhen Sidisi, Undead Vizier exploits a creature, you may search your library for a card, put it into your hand, then shuffle.', p: '4', t: '6', c: ['B'] });
+addCard({ n: 'Channel Test', mc: '{3}{G}', mv: 4, tl: 'Creature — Spirit', ot: '{1}{G}, Discard this card: Draw a card.', p: '3', t: '3', c: ['G'] });
+addCard({ n: 'Plaza Exile Test', mc: '', mv: 0, tl: 'Land', ot: '{1}, {T}, Exile this land: You gain 3 life.' });
+addCard({ n: 'Mentor Test', mc: '{2}{W}', mv: 3, tl: 'Creature — Human Soldier', ot: 'Mentor (Whenever this creature attacks, put a +1/+1 counter on target attacking creature with lesser power.)', p: '3', t: '3', c: ['W'] });
+addCard({ n: 'Saddle Test Mount', mc: '{2}{G}', mv: 3, tl: 'Creature — Horse Mount', ot: 'Whenever this creature attacks while saddled, draw a card.\nSaddle 2 (Tap any number of other creatures you control with total power 2 or more: This Mount becomes saddled until end of turn. Saddle only as a sorcery.)', p: '3', t: '3', c: ['G'] });
+addCard({ n: 'Job Select Test', mc: '{1}', mv: 1, tl: 'Artifact — Equipment', ot: 'Job select (When this Equipment enters, create a 1/1 colorless Hero creature token, then attach this to it.)\nEquipped creature gets +1/+0.\nEquip {3}' });
+t('lettura: girata a faccia in su, stappare, costi di zona, sacrifica a meno che paghi, sfruttare, mentore, sellare, scegli il mestiere', () => {
+  assert.deepEqual(compileCard(C('Rattleclaw Mystic')).triggers.map((x) => x.ev), ['turnedFaceUp']);
+  assert.equal(compileCard(C('Key to the City')).triggers[0].ev, 'untapped');
+  const fd = compileCard(C('Faerie Dreamthief'));
+  assert.ok(fd.abilities[0].fromGy && fd.abilities[0].cost.exileSelfGy); assert.equal(fd.level, 'full');
+  assert.ok(compileCard(C('Channel Test')).abilities[0].fromHand);
+  assert.deepEqual(compileCard(C('Krosan Cloudscraper')).triggers[0].effects, [{ op: 'sacUnless', mana: '{G}{G}' }]);
+  for (const n of ['Sidisi, Undead Vizier', 'Mentor Test', 'Saddle Test Mount', 'Job Select Test', 'Rattleclaw Mystic', 'Key to the City', 'Krosan Cloudscraper']) assert.equal(compileCard(C(n)).level, 'full', n);
+  // costo ridotto dal testo: non si automatizza (si pagherebbe troppo)
+  assert.equal(compileCard({ id: 'x-bos', n: 'Testland', tl: 'Land', ot: 'Channel — {1}{G}, Discard this card: Draw a card. This ability costs {1} less to activate for each legendary creature you control.' }).manual.length, 1);
+});
+t('girata a faccia in su: l\'abilità va in pila e aggiunge il mana (708.8: non è un\'entrata)', () => {
+  const s = game({ [id('Forest')]: 30, [id('Rattleclaw Mystic')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s); advance(s, 0, 'main1');
+  for (let k = 0; k < 2; k++) toBattlefield(s, 0, 'Forest');
+  const rm = toBattlefield(s, 0, 'Rattleclaw Mystic'); s.objects[rm].faceDown = 'morph';
+  assert.ok(R.act(s, 0, { type: 'unmorph', iid: rm }).ok);
+  assert.equal(s.stack.length, 1, 'innesco in pila');
+  passBoth(s);
+  assert.deepEqual([s.players[0].pool.G, s.players[0].pool.U, s.players[0].pool.R], [1, 1, 1]);
+});
+t('"becomes untapped": si innesca nello stap (solo se era tappato) e chiede di pagare {2}', () => {
+  const s = game({ [id('Island')]: 30, [id('Key to the City')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s);
+  const key = toBattlefield(s, 0, 'Key to the City');
+  for (let k = 0; k < 2; k++) toBattlefield(s, 0, 'Island');
+  advance(s, 1, 'main1');
+  assert.equal(advance(s, 0, 'main1'), null, 'non tappata: nessun innesco');
+  s.objects[key].tapped = true;
+  const d = advance(s, 1, 'main1') || advance(s, 0, 'draw');
+  assert.equal(d?.kind, 'mayCost');
+  assert.equal(s.step, 'upkeep');
+  const h = s.players[0].hand.length;
+  assert.ok(R.act(s, 0, { type: 'mayCost', yes: true }).ok);
+  assert.equal(s.players[0].hand.length, h + 1);
+});
+t('costi di zona: scartare dalla mano, esiliare dal cimitero, esiliare dal campo (113.6m)', () => {
+  const s = game({ [id('Island')]: 20, [id('Forest')]: 10, [id('Channel Test')]: 1, [id('Faerie Dreamthief')]: 1, [id('Plaza Exile Test')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s); advance(s, 0, 'main1');
+  for (let k = 0; k < 3; k++) { toBattlefield(s, 0, 'Island'); toBattlefield(s, 0, 'Forest'); }
+  const ch = toHand(s, 0, 'Channel Test');
+  assert.ok(R.legal(s, 0).some((a) => a.type === 'activate' && a.iid === ch), 'attivabile dalla mano');
+  const h = s.players[0].hand.length;
+  assert.ok(R.act(s, 0, { type: 'activate', iid: ch, idx: 0 }).ok);
+  assert.equal(s.objects[ch].zone, 'graveyard');
+  resolveStack(s);
+  assert.equal(s.players[0].hand.length, h, 'scartata una, pescata una');
+  const fd = toHand(s, 0, 'Faerie Dreamthief'); R.move(s, fd, 'graveyard');
+  s.players[0].pool.B += 1; // mana nero (nei dati di prova non c'è la Palude)
+  const life = s.players[0].life;
+  assert.ok(R.act(s, 0, { type: 'activate', iid: fd, idx: 0 }).ok);
+  assert.equal(s.objects[fd].zone, 'exile');
+  resolveStack(s);
+  assert.equal(s.players[0].life, life - 1);
+  const pz = toBattlefield(s, 0, 'Plaza Exile Test');
+  assert.ok(R.act(s, 0, { type: 'activate', iid: pz, idx: 0 }).ok);
+  assert.equal(s.objects[pz].zone, 'exile');
+  resolveStack(s);
+  assert.equal(s.players[0].life, life + 2);
+});
+t('"sacrifice ~ unless you pay {G}{G}": senza mana si sacrifica, con il mana si sceglie', () => {
+  for (const lands of [0, 2]) {
+    const s = game({ [id('Forest')]: 30, [id('Krosan Cloudscraper')]: 1 }, { [id('Plains')]: 30 });
+    keepBoth(s);
+    const kc = toBattlefield(s, 0, 'Krosan Cloudscraper');
+    for (let k = 0; k < lands; k++) toBattlefield(s, 0, 'Forest');
+    advance(s, 1, 'main1');
+    const d = advance(s, 0, 'draw');
+    if (!lands) { assert.equal(s.objects[kc].zone, 'graveyard'); continue; }
+    assert.equal(d?.kind, 'mayCost');
+    assert.ok(R.act(s, 0, { type: 'mayCost', yes: false }).ok);
+    assert.equal(s.objects[kc].zone, 'graveyard', 'non pagato: sacrificata');
+  }
+});
+t('sfruttare: sacrificando (anche se stessa) si innesca "exploits"; senza sacrificio no (702.110)', () => {
+  for (const pick of ['self', 'none']) {
+    const s = game({ [id('Island')]: 30, [id('Sidisi, Undead Vizier')]: 1 }, { [id('Plains')]: 30 });
+    keepBoth(s); advance(s, 0, 'main1');
+    for (let k = 0; k < 3; k++) toBattlefield(s, 0, 'Island');
+    const sd = toHand(s, 0, 'Sidisi, Undead Vizier');
+    s.players[0].pool.B += 2;
+    assert.ok(R.act(s, 0, { type: 'cast', iid: sd, targets: [] }).ok);
+    resolveStack(s);
+    assert.equal(s.decision?.kind, 'mayCost');
+    assert.ok(R.act(s, 0, pick === 'self' ? { type: 'mayCost', yes: true, sacrifice: sd } : { type: 'mayCost', yes: false }).ok);
+    if (pick === 'self') { assert.equal(s.objects[sd].zone, 'graveyard'); assert.equal(s.stack.length, 1, '"exploits" in pila'); resolveStack(s); assert.equal(s.decision?.kind, 'may'); }
+    else assert.equal(s.stack.length, 0);
+  }
+});
+t('mentore: bersaglio attaccante con forza minore, ricontrollata alla risoluzione (702.134a)', () => {
+  const s = game({ [id('Plains')]: 30, [id('Mentor Test')]: 1, [id('Grizzly Bears')]: 1 }, { [id('Island')]: 30 });
+  keepBoth(s); advance(s, 0, 'combat_begin');
+  const m = toBattlefield(s, 0, 'Mentor Test'); const bear = toBattlefield(s, 0, 'Grizzly Bears');
+  passBoth(s);
+  assert.ok(R.act(s, 0, { type: 'declareAttackers', attackers: [m, bear] }).ok);
+  assert.equal(s.decision?.kind, 'chooseTargets');
+  assert.ok(!R.act(s, 0, { type: 'chooseTargets', targets: [{ iid: m }] }).ok, 'non se stessa');
+  assert.ok(R.act(s, 0, { type: 'chooseTargets', targets: [{ iid: bear }] }).ok);
+  s.objects[bear].mods.push({ p: 5, t: 0, eot: true }); // ora l'orso ha più forza: il bersaglio non è più valido
+  resolveStack(s);
+  assert.equal(s.objects[bear].counters, 0);
+});
+t('sellare: tappa altre creature con forza 2+, come stregoneria; "attacks while saddled" (702.171)', () => {
+  const s = game({ [id('Forest')]: 30, [id('Saddle Test Mount')]: 1, [id('Grizzly Bears')]: 1 }, { [id('Island')]: 30 });
+  keepBoth(s); advance(s, 0, 'main1');
+  const mt = toBattlefield(s, 0, 'Saddle Test Mount'); const bear = toBattlefield(s, 0, 'Grizzly Bears', { sick: true });
+  assert.ok(R.act(s, 0, { type: 'activate', iid: mt, idx: 0 }).ok);
+  assert.ok(s.objects[bear].tapped, 'l\'orso (anche appena entrato) sella');
+  resolveStack(s);
+  assert.equal(s.objects[mt].saddled, s.turn);
+  advance(s, 0, 'combat_begin'); passBoth(s);
+  const h = s.players[0].hand.length;
+  assert.ok(R.act(s, 0, { type: 'declareAttackers', attackers: [mt] }).ok);
+  resolveStack(s);
+  assert.equal(s.players[0].hand.length, h + 1);
+});
+t('scegli il mestiere: pedina Eroe 1/1 incolore con l\'Equipaggiamento attaccato (702.182a)', () => {
+  const s = game({ [id('Plains')]: 30, [id('Job Select Test')]: 1 }, { [id('Island')]: 30 });
+  keepBoth(s); advance(s, 0, 'main1');
+  toBattlefield(s, 0, 'Plains');
+  const eq = toHand(s, 0, 'Job Select Test');
+  assert.ok(R.act(s, 0, { type: 'cast', iid: eq, targets: [] }).ok);
+  resolveStack(s);
+  const hero = s.objects[eq].attachedTo;
+  assert.ok(hero && s.objects[hero].token);
+  assert.equal(R.power(s, hero), 2);
+  assert.deepEqual(s.objects[hero].token.c, []);
+});
 console.log(`\n${pass} test superati`);

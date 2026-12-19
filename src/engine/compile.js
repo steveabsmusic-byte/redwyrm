@@ -235,6 +235,8 @@ function parseOne(s, N1) {
   if ((m = R(`(each opponent|each player|target player|target opponent) sacrifices ${N} (creature|artifact|enchantment|land|permanent|nonland permanent)s?`))) return [{ op: 'sacrifice', who: m[1].toLowerCase(), n: N1(m[2]), what: m[3].toLowerCase(), ...(/target/.test(m[1]) ? { target: parseTarget(m[1]) } : {}) }];
   if ((m = R(`sacrifice ${N} (creature|artifact|enchantment|land|permanent)s?`))) return [{ op: 'sacrifice', who: 'you', n: N1(m[1]), what: m[2].toLowerCase() }];
   if ((m = R('sacrifice ~'))) return [{ op: 'sacSelf' }];
+  // "sacrifice ~ unless you pay {G}{G}" (Krosan Cloudscraper): paga o sacrifica, come l'Eco
+  if ((m = R('sacrifice ~ unless you pay ((?:\\{[WUBRGC\\d]\\})+)'))) return [{ op: 'sacUnless', mana: m[1] }];
   if ((m = R('(?:it|~) can\'t be regenerated'))) return []; // nessuna rigenerazione nel motore: frase senza effetto
   if ((m = R('proliferate'))) return [{ op: 'proliferate' }];
   if ((m = R('you become the monarch'))) return [{ op: 'monarch' }];
@@ -369,6 +371,10 @@ function parseCost(cost) {
     if (p === '{T}') c.tap = true;
     else if (/^(\{[^}]+\})+$/.test(p) && !/\{T\}|\{Q\}|\{E\}/.test(p)) c.mana += p;
     else if (/^Sacrifice ~$/i.test(p)) c.sacSelf = true;
+    // costi che spostano la carta da una zona: l'abilità funziona solo da quella zona (113.6m)
+    else if (/^Discard ~$/i.test(p)) c.discardSelf = true;
+    else if (/^Exile ~ from your graveyard$/i.test(p)) c.exileSelfGy = true;
+    else if (/^Exile ~$/i.test(p)) c.exileSelf = true;
     else if ((m = p.match(/^Pay (\d+) life$/i))) c.life = Number(m[1]);
     else if ((m = p.match(/^Pay ((?:\{E\})+)$/i))) c.energy = (m[1].match(/\{E\}/g) || []).length;
     else if ((m = p.match(/^Remove (a|one|two|three|\d+) \+1\/\+1 counters? from ~$/i))) c.removeCounters = num(m[1]);
@@ -468,6 +474,14 @@ const TRIGGERS = [
   [/^Whenever ~ attacks alone, (.+)$/i, () => ({ ev: 'attacks', alone: true })],
   // Fama (702.112): "becomes renowned"
   [/^When(?:ever)? ~ becomes renowned, (.+)$/i, () => ({ ev: 'renowned' })],
+  // girata a faccia in su (708.8: non è un'entrata, gli inneschi di entrata non scattano)
+  [/^When(?:ever)? ~ is turned face up, (.+)$/i, () => ({ ev: 'turnedFaceUp' })],
+  // "becomes untapped" (ruling di Key to the City: anche nel passo di stap, in pila con gli inneschi del mantenimento)
+  [/^Whenever ~ becomes untapped, (.+)$/i, () => ({ ev: 'untapped' })],
+  // Sfruttare (702.110b): si innesca solo dal sacrificio fatto con la sua abilità di sfruttare
+  [/^When(?:ever)? ~ exploits a creature, (.+)$/i, () => ({ ev: 'exploits' })],
+  // Sellare (702.171): "attacks while saddled"
+  [/^Whenever ~ attacks while saddled, (.+)$/i, () => ({ ev: 'attacks', saddled: true })],
 ];
 
 // ----------------------------------------------------------------- statiche
@@ -588,7 +602,7 @@ export function compileCard(card) {
     if (cyclingLine(l) || addCostLine(l)) return;
     // parole chiave: "Flying, vigilance"
     const parts = l.split(/,\s*|;\s*/).map((x) => x.toLowerCase());
-    if (parts.every((p) => KEYWORDS.includes(p) || EXTRA_KW.includes(p) || /^partner with /.test(p) || /^(ward \{\d+\}|toxic \d+|annihilator \d+|afflict \d+|bushido \d+|renown \d+|vanishing(?: \d+)?|protection from (white|blue|black|red|green|everything|creatures|artifacts))$/.test(p))) {
+    if (parts.every((p) => KEYWORDS.includes(p) || EXTRA_KW.includes(p) || /^partner with /.test(p) || /^(ward \{\d+\}|toxic \d+|annihilator \d+|afflict \d+|bushido \d+|renown \d+|vanishing(?: \d+)?|mentor|exploit|job select|saddle \d+|protection from (white|blue|black|red|green|everything|creatures|artifacts))$/.test(p))) {
       for (const p of parts) {
         let k;
         if ((k = p.match(/^ward \{(\d+)\}$/))) out.ward = Number(k[1]);
@@ -601,6 +615,14 @@ export function compileCard(card) {
         else if ((k = p.match(/^renown (\d+)$/))) out.triggers.push({ ev: 'combatDamagePlayer', ifNotRenowned: true, effects: [{ op: 'renown', n: Number(k[1]) }], text: line });
         // Svanire (702.63a/b): segnalini tempo all'entrata (solo con il numero), uno in meno a ogni tuo mantenimento, sacrificio quando si toglie l'ultimo
         else if ((k = p.match(/^vanishing(?: (\d+))?$/))) { if (k[1]) out.entersTime = (out.entersTime || 0) + Number(k[1]); out.triggers.push({ ev: 'upkeep', yours: true, ifTime: true, effects: [{ op: 'vanish' }], text: line }); }
+        // Mentore (702.134a): bersaglio "attacking creature with power less than this creature's power", ricontrollato alla risoluzione
+        else if (p === 'mentor') out.triggers.push({ ev: 'attacks', effects: [{ op: 'counters', n: 1, target: { label: 'target attacking creature with power less than ~\'s power', types: ['Creature'], attacking: true, lessPowerThanSource: true } }], text: line });
+        // Sfruttare (702.110a): "When this creature enters, you may sacrifice a creature"; 702.110b: "exploits a creature" solo se lo sacrifichi alla risoluzione
+        else if (p === 'exploit') out.triggers.push({ ev: 'etb', effects: [{ op: 'exploitCheck' }, { op: 'mayCost', cost: { sacrifice: { what: 'creature', another: false } }, then: [{ op: 'exploited' }] }], text: line });
+        // Scegli il mestiere (702.182a): pedina Eroe 1/1 incolore, poi l'Equipaggiamento le si attacca
+        else if (p === 'job select') out.triggers.push({ ev: 'etb', effects: [{ op: 'token', n: 1, p: 1, t: 1, colors: [], subtypes: 'Hero', kws: [], artifact: false, tapped: false }, { op: 'attach', ref: 'created' }], text: line });
+        // Sellare N (702.171a): tappa altre creature stappate con forza totale N o più; sellata fino alla fine del turno; solo come stregoneria
+        else if ((k = p.match(/^saddle (\d+)$/))) out.abilities.push({ cost: { mana: '', tap: false, saddle: Number(k[1]) }, effects: [{ op: 'saddle' }], sorcery: true, text: line });
         else if (p === 'persist' || p === 'undying') { out.keywords.add(p); out.triggers.push({ ev: 'dies', effects: [{ op: 'returnCounter', kind: p }], text: line }); }
         else out.keywords.add(p.startsWith('partner') ? 'partner' : p);
       }
@@ -734,6 +756,8 @@ export function compileCard(card) {
         const spend = eff.match(/\s*Spend this mana only [^.]+\.?/i)?.[0].trim() || null;
         eff = eff.replace(/\.? ?Activate only if you control (?:three|four|five|two) or more [a-z]+\.?/i, '').replace(/\.? ?Activate only (as a sorcery|once each turn|during your turn|if you control an? [a-z ]+?)\.?(?=\s|$)/gi, '').replace(/\s*Spend this mana only [^.]+\.?/i, '').trim().replace(/\.$/, '');
         if (spend) out.guided.push(spend); // la restrizione sull'uso del mana resta un promemoria
+        // costo ridotto o aumentato dal testo ("This ability costs {1} less to activate..."), o abilità di mana da mano/cimitero: non si automatizza
+        if (/This ability costs /i.test(eff) || ((cost.discardSelf || cost.exileSelfGy) && /^Add /i.test(eff))) { out.manual.push(line); return; }
         let mm;
         const tapOnly = cost.tapOther && cost.tapOther.n === 1 && !cost.tap && !cost.mana && !cost.life && !cost.sacrifice && !cost.sacSelf && !cost.discard && !cost.removeCounters;
         if (tapOnly && (mm = eff.match(/^Add ((?:\{[WUBRGC]\})+)$/))) out.manaTapOther.push({ ...cost.tapOther, produce: [...mm[1].matchAll(/\{(\w)\}/g)].map((x) => x[1]) });
@@ -753,7 +777,8 @@ export function compileCard(card) {
         if ((mm = eff.match(/^Add \{([WUBRG])\}\{([WUBRG])\}, \{([WUBRG])\}\{([WUBRG])\}, or \{([WUBRG])\}\{([WUBRG])\}$/))) { out.abilities.push({ cost, mana: { pairs: [[mm[1], mm[2]], [mm[3], mm[4]], [mm[5], mm[6]]] }, text: line }); return; }
         const full = parseSentences(eff);
         const effects = full || parsePartial(eff);
-        out.abilities.push({ cost, effects, sorcery, once, text: line, ...cond, ...(effects?.[0]?.op === 'returnSelf' ? { fromGy: true } : {}) });
+        const zone = cost.discardSelf ? { fromHand: true } : cost.exileSelfGy || effects?.[0]?.op === 'returnSelf' ? { fromGy: true } : {};
+        out.abilities.push({ cost, effects, sorcery, once, text: line, ...cond, ...zone });
         if (!full) out.guided.push(line);
         return;
       }

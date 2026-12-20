@@ -26,7 +26,9 @@ export function botAction(R, s, pid) {
       }
       case 'manualResolve': return { type: 'done' };
       case 'chooseMode': return { type: 'chooseMode', mode: d.options[0] };
-      case 'payOrCounter': return { type: 'payOrCounter', pay: true };
+      case 'payOrCounter': return { type: 'payOrCounter', pay: !d.life || s.players[pid].life - d.n >= 8 };
+      // Fabbricare: segnalini sulla creatura se resta grande abbastanza, altrimenti i Servi (più corpi)
+      case 'fabricate': return { type: 'fabricate', counters: d.n === 1 };
       case 'payOrElse': return { type: 'payOrCounter', pay: d.n <= 2 };
       case 'mayCost': {
         const c = d.cost;
@@ -113,13 +115,13 @@ export function botAction(R, s, pid) {
         return { type: 'cast', iid: a.iid, targets, x: maxX(R, s, pid, a.iid, extra.sacrifice), mode, kicked, ...extra };
       }
     }
-    // abilità: fedeltà dei planeswalker ed equipaggiamenti
+    // abilità: fedeltà dei planeswalker, equipaggiamenti e livelli delle Classi
     for (const a of legal.filter((x) => x.type === 'activate')) {
       const ab = R.info(s, a.iid).abilities[a.idx];
       if (!ab.effects || ab.cost.discard || ab.cost.sacrifice || ab.cost.tapCreature || ab.cost.sacSelf) continue;
       if (ab.loyalty && !(typeof ab.cost.loyalty === 'number' && ab.cost.loyalty >= 0)) continue;
       if (ab.equip && s.objects[a.iid].attachedTo) continue;
-      if (!ab.loyalty && !ab.equip && !ab.unearth) continue;
+      if (!ab.loyalty && !ab.equip && !ab.unearth && !ab.classLevel) continue;
       const specs = R.targetSpecs(ab.effects);
       const fx = targetEffects(ab.effects);
       const targets = specs.map((sp, i) => pickTarget(R, s, pid, sp, fx[i], a.iid));

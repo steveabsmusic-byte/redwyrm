@@ -831,4 +831,127 @@ t('scegli il mestiere: pedina Eroe 1/1 incolore con l\'Equipaggiamento attaccato
   assert.equal(R.power(s, hero), 2);
   assert.deepEqual(s.objects[hero].token.c, []);
 });
+
+// ---------- Classi, fabbricare, dissolvenza, ward in vita, ripagare (buyback), "whenever you discard a card"
+// testi Oracle letti su Scryfall (Wizard Class, Glint-Sleeve Artisan, Capsize, Liliana's Caress); le altre sono carte di prova
+addCard({ n: 'Wizard Class', mc: '{U}', mv: 1, tl: 'Enchantment — Class', lay: 'class', ot: '(Gain the next level as a sorcery to add its ability.)\nYou have no maximum hand size.\n{2}{U}: Level 2\nWhen this Class becomes level 2, draw two cards.\n{4}{U}: Level 3\nWhenever you draw a card, put a +1/+1 counter on target creature you control.', c: ['U'] });
+addCard({ n: 'Glint-Sleeve Artisan', mc: '{2}{W}', mv: 3, tl: 'Creature — Dwarf Artificer', ot: 'Fabricate 1 (When this creature enters, put a +1/+1 counter on it or create a 1/1 colorless Servo artifact creature token.)', p: '2', t: '2', c: ['W'] });
+addCard({ n: 'Capsize', mc: '{1}{U}{U}', mv: 3, tl: 'Instant', ot: 'Buyback {3} (You may pay an additional {3} as you cast this spell. If you do, put this card into your hand as it resolves.)\nReturn target permanent to its owner\'s hand.', c: ['U'] });
+addCard({ n: 'Liliana\'s Caress', mc: '{1}{B}', mv: 2, tl: 'Enchantment', ot: 'Whenever an opponent discards a card, that player loses 2 life.', c: ['B'] });
+addCard({ n: 'Fading Test', mc: '{1}{G}', mv: 2, tl: 'Creature — Beast', ot: 'Fading 2 (This creature enters with two fade counters on it. At the beginning of your upkeep, remove a fade counter from it. If you can\'t, sacrifice it.)', p: '3', t: '3', c: ['G'] });
+addCard({ n: 'Ward Life Test', mc: '{1}{B}', mv: 2, tl: 'Creature — Horror', ot: 'Ward—Pay 2 life.', p: '2', t: '2', c: ['B'] });
+t('lettura: Classe, fabbricare, dissolvenza, ward in vita, buyback, scartare', () => {
+  const wc = compileCard(C('Wizard Class'));
+  assert.equal(wc.level, 'full');
+  assert.deepEqual(wc.abilities.map((a) => [a.classLevel, a.minLevel]), [[2, undefined], [3, 2]]);
+  assert.deepEqual(wc.triggers.map((x) => [x.ev, x.minLevel]), [['classLevel', 2], ['drawCard', 3]]);
+  assert.deepEqual(compileCard(C('Glint-Sleeve Artisan')).triggers[0].effects, [{ op: 'fabricate', n: 1 }]);
+  const cs = compileCard(C('Capsize')); assert.ok(cs.buyback && cs.kicker === '{3}'); assert.equal(cs.level, 'full');
+  assert.deepEqual(compileCard(C('Liliana\'s Caress')).triggers.map((x) => [x.ev, x.opp]), [['discard', true]]);
+  assert.equal(compileCard(C('Fading Test')).entersFade, 2);
+  assert.equal(compileCard(C('Ward Life Test')).wardLife, 2);
+  // una riga di livello che cambia qualcosa di non limitabile (parola chiave) resta manuale
+  const k = compileCard({ id: 'cls-kw', n: 'Test Class', tl: 'Enchantment — Class', ot: '{1}: Level 2\nFlying' });
+  assert.deepEqual(k.manual, ['Flying']); assert.equal(k.keywords.size, 0);
+});
+t('Classe: livello 2 solo da livello 1 e come stregoneria, "becomes level 2" si innesca, il livello 3 dopo (717.2)', () => {
+  const s = game({ [id('Island')]: 30, [id('Wizard Class')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s); advance(s, 0, 'main1');
+  const wc = toBattlefield(s, 0, 'Wizard Class');
+  for (let k = 0; k < 8; k++) toBattlefield(s, 0, 'Island');
+  assert.equal(R.info(s, wc).abilities.length, 1, 'a livello 1 solo la barra del livello 2');
+  const h = s.players[0].hand.length;
+  assert.ok(R.act(s, 0, { type: 'activate', iid: wc, idx: 0 }).ok);
+  resolveStack(s);
+  assert.equal(s.objects[wc].classLevel, 2);
+  assert.equal(s.players[0].hand.length, h + 2, 'pesca due carte');
+  assert.ok(!R.canActivate(s, 0, wc, 0), 'il livello 2 non si riattiva');
+  assert.ok(R.canActivate(s, 0, wc, 1));
+  assert.ok(R.act(s, 0, { type: 'activate', iid: wc, idx: 1 }).ok);
+  resolveStack(s);
+  assert.equal(s.objects[wc].classLevel, 3);
+  assert.equal(R.info(s, wc).triggers.length, 2);
+  R.move(s, wc, 'hand'); R.move(s, wc, 'battlefield');
+  assert.equal(R.info(s, wc).triggers.length, 0, 'nuovo oggetto: di nuovo livello 1 (400.7)');
+});
+t('fabbricare: segnalini o Servi alla risoluzione; se ha lasciato il campo solo Servi (702.123a, ruling)', () => {
+  for (const choice of [true, false, 'gone']) {
+    const s = game({ [id('Plains')]: 30, [id('Glint-Sleeve Artisan')]: 1 }, { [id('Island')]: 30 });
+    keepBoth(s); advance(s, 0, 'main1');
+    for (let k = 0; k < 3; k++) toBattlefield(s, 0, 'Plains');
+    const ga = toHand(s, 0, 'Glint-Sleeve Artisan');
+    assert.ok(R.act(s, 0, { type: 'cast', iid: ga, targets: [] }).ok);
+    passBoth(s); // la creatura entra, l'innesco va in pila
+    assert.equal(s.stack.length, 1);
+    if (choice === 'gone') R.move(s, ga, 'graveyard');
+    passBoth(s);
+    const servos = () => s.battlefield.filter((i) => s.objects[i].token?.n === 'Servo');
+    if (choice === 'gone') { assert.equal(s.decision, null); assert.equal(servos().length, 1); continue; }
+    assert.equal(s.decision?.kind, 'fabricate');
+    assert.ok(R.act(s, 0, { type: 'fabricate', counters: choice }).ok);
+    if (choice) { assert.equal(R.power(s, ga), 3); assert.equal(servos().length, 0); } else { assert.equal(R.power(s, ga), 2); assert.equal(servos().length, 1); assert.ok(R.is(s, servos()[0], 'Artifact')); }
+  }
+});
+t('dissolvenza: entra con N segnalini, uno in meno a ogni mantenimento, sacrificata quando non si può togliere (702.32a)', () => {
+  const s = game({ [id('Forest')]: 30, [id('Fading Test')]: 1 }, { [id('Island')]: 30 });
+  keepBoth(s); advance(s, 0, 'main1');
+  for (let k = 0; k < 2; k++) toBattlefield(s, 0, 'Forest');
+  const f = toHand(s, 0, 'Fading Test');
+  assert.ok(R.act(s, 0, { type: 'cast', iid: f, targets: [] }).ok);
+  resolveStack(s);
+  assert.equal(s.objects[f].fade, 2);
+  for (const left of [1, 0]) { advance(s, 1, 'main1'); advance(s, 0, 'upkeep'); resolveStack(s); assert.equal(s.objects[f].fade, left); assert.equal(s.objects[f].zone, 'battlefield'); }
+  advance(s, 1, 'main1'); advance(s, 0, 'upkeep'); resolveStack(s);
+  assert.equal(s.objects[f].zone, 'graveyard', 'terzo mantenimento: nessun segnalino da togliere');
+});
+t('ward in vita: neutralizzata a meno che paghi N vita; senza abbastanza vita non si può pagare (702.21a, 119.4)', () => {
+  for (const mode of ['pay', 'no', 'poor']) {
+    const s = game({ [id('Mountain')]: 30, [id('Lightning Bolt')]: 1 }, { [id('Plains')]: 30, [id('Ward Life Test')]: 1 });
+    keepBoth(s); advance(s, 0, 'main1');
+    toBattlefield(s, 0, 'Mountain');
+    const w = toBattlefield(s, 1, 'Ward Life Test');
+    if (mode === 'poor') s.players[0].life = 1;
+    const b = toHand(s, 0, 'Lightning Bolt');
+    assert.ok(R.act(s, 0, { type: 'cast', iid: b, targets: [{ iid: w }] }).ok);
+    assert.equal(s.stack.length, 2, 'innesco di ward sopra la magia');
+    passBoth(s);
+    if (mode === 'poor') { assert.equal(s.decision, null); assert.equal(s.objects[b].zone, 'graveyard'); assert.equal(s.stack.length, 0); continue; }
+    assert.equal(s.decision?.kind, 'payOrCounter'); assert.ok(s.decision.life);
+    assert.ok(R.act(s, 0, { type: 'payOrCounter', pay: mode === 'pay' }).ok);
+    resolveStack(s);
+    if (mode === 'pay') { assert.equal(s.players[0].life, 18); assert.equal(s.objects[w].zone, 'graveyard'); } else { assert.equal(s.players[0].life, 20); assert.equal(s.objects[w].zone, 'battlefield'); }
+  }
+});
+t('buyback: pagato torna in mano mentre si risolve; non pagato va al cimitero (702.27a)', () => {
+  for (const bb of [true, false]) {
+    const s = game({ [id('Island')]: 30, [id('Capsize')]: 1 }, { [id('Plains')]: 30 });
+    keepBoth(s); advance(s, 0, 'main1');
+    for (let k = 0; k < 6; k++) toBattlefield(s, 0, 'Island');
+    const tgt = toBattlefield(s, 1, 'Plains');
+    const c = toHand(s, 0, 'Capsize');
+    assert.ok(R.act(s, 0, { type: 'cast', iid: c, targets: [{ iid: tgt }], kicked: bb }).ok);
+    assert.equal(s.battlefield.filter((i) => s.objects[i].controller === 0 && s.objects[i].tapped).length, bb ? 6 : 3);
+    resolveStack(s);
+    assert.equal(s.objects[tgt].zone, 'hand');
+    assert.equal(s.objects[c].zone, bb ? 'hand' : 'graveyard');
+  }
+});
+t('scartare: un innesco per carta, anche nella sottofase di cancellazione, con priorità e nuova cancellazione (ruling di Liliana\'s Caress, 514.3a)', () => {
+  const s = game({ [id('Plains')]: 30, [id('Liliana\'s Caress')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s);
+  toBattlefield(s, 0, 'Liliana\'s Caress');
+  advance(s, 1, 'main1');
+  for (let k = 0; k < 2; k++) toHand(s, 1, 'Plains');
+  const n = s.players[1].hand.length - 7;
+  assert.ok(n >= 2);
+  advance(s, 1, 'end'); passBoth(s);
+  assert.equal(s.decision?.kind, 'discard');
+  assert.ok(R.act(s, 1, { type: 'discard', iids: s.players[1].hand.slice(0, n) }).ok);
+  assert.equal(s.step, 'cleanup'); assert.equal(s.stack.length, n, 'un innesco per carta scartata');
+  resolveStack(s);
+  assert.equal(s.players[1].life, 20 - 2 * n);
+  assert.equal(s.step, 'cleanup'); assert.equal(s.priority, 1, 'il giocatore attivo ha la priorità nella cancellazione');
+  passBoth(s);
+  assert.equal(s.active, 0, 'poi un\'altra cancellazione e il turno passa');
+});
 console.log(`\n${pass} test superati`);

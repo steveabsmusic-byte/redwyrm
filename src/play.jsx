@@ -2,7 +2,7 @@
 import React, { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { Rules, STEPS } from './engine/game.js';
 import { botAction } from './engine/bot.js';
-import { compileCard } from './engine/compile.js';
+import { compileCard, levelView } from './engine/compile.js';
 import { ManaCost } from './components.jsx';
 import { cardImg } from './lib/art.js';
 import { deckCount } from './lib/decks.js';
@@ -206,7 +206,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
   };
 
   const card = (iid) => { const o = s.objects[iid]; return o?.token || (o?.cid ? engine.byId.get(o.cid) : null); };
-  const info = (iid) => { const c = card(iid); return c ? compileCard(c) : null; };
+  const info = (iid) => { const c = card(iid); const inf = c ? compileCard(c) : null; return inf?.isClass ? levelView(inf, s.objects[iid]?.classLevel) : inf; };
   const nameOfCid = (cid, fallback) => (cid ? ltext?.[cid]?.[0] || engine.byId.get(cid)?.n : fallback) || '?';
   const nameOf = (iid) => { const o = s.objects[iid]; return o?.token ? o.token.n : nameOfCid(o?.cid); };
 
@@ -258,7 +258,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
     if (inf.xSpell) { maxX = 0; while (maxX < 30 && R.planPayment(s, me, card(iid).mc, maxX + 1, R.castCost(s, me, iid), null, iid)) maxX++; }
     setSel(null);
     const kicker = inf.kicker && R.planPayment(s, me, R.manaCostOf(s, me, iid) + inf.kicker, 0, R.castCost(s, me, iid), null, iid) ? inf.kicker : null;
-    advance({ kind: 'cast', iid, modes: inf.modes, needX: inf.xSpell, maxX, discardN: inf.addCost?.discard || 0, sacWhat: inf.addCost?.sacrifice || null, kicker: opt.evoke ? null : kicker, evoke: !!opt.evoke });
+    advance({ kind: 'cast', iid, modes: inf.modes, needX: inf.xSpell, maxX, discardN: inf.addCost?.discard || 0, sacWhat: inf.addCost?.sacrifice || null, kicker: opt.evoke ? null : kicker, buyback: !!inf.buyback, evoke: !!opt.evoke });
   };
   const startActivate = (iid, idx) => {
     const ab = info(iid).abilities[idx];
@@ -510,6 +510,8 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
             {R.is(s, iid, 'Planeswalker') && <span>⟡ {o.loyalty || 0}</span>}
             {o.age > 0 && <span title={t('ageCounters')}>⏳ {o.age}</span>}
             {o.time > 0 && <span title={t('timeCounters')}>⌛ {o.time}</span>}
+            {o.fade > 0 && <span title={t('fadeCounters')}>◐ {o.fade}</span>}
+            {info(iid)?.isClass && <span title={t('classLevel')}>Lv {o.classLevel || 1}</span>}
             {o.renowned && <span title={t('renowned')}>★</span>}
             {o.saddled === s.turn && <span title={t('saddled')}>🐎</span>}
             {o.prevent?.turn === s.turn && o.prevent.n > 0 && <span title={t('preventShield')}>🛡 {o.prevent.n}</span>}
@@ -584,8 +586,8 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
         return <button key={i} className={`btn ${on ? 'on' : ''}`} disabled={!ok || (!on && sel.length >= rng.max)} onClick={() => setPend({ ...pend, modeSel: on ? sel.filter((x) => x !== i) : [...sel, i].sort((a, b) => a - b) })}>{on ? '✓ ' : ''}{label(i)}</button>;
       })}{multi && <button className="btn primary" disabled={sel.length < Math.max(1, rng.min)} onClick={() => advance({ ...pend, mode: sel })}>{t('confirm')}</button>}</div>;
     } else if (pend.step === 'kicker') {
-      prompt = `${nm} · Kicker ${pend.kicker}`;
-      buttons = <div className="g-choices"><button className="btn" onClick={() => advance({ ...pend, kicked: false })}>{t('noKicker')}</button><button className="btn primary" onClick={() => advance({ ...pend, kicked: true })}>{t('withKicker')} <ManaCost cost={pend.kicker} /></button></div>;
+      prompt = `${nm} · ${pend.buyback ? 'Buyback' : 'Kicker'} ${pend.kicker}`;
+      buttons = <div className="g-choices"><button className="btn" onClick={() => advance({ ...pend, kicked: false })}>{t(pend.buyback ? 'noBuyback' : 'noKicker')}</button><button className="btn primary" onClick={() => advance({ ...pend, kicked: true })}>{t(pend.buyback ? 'withBuyback' : 'withKicker')} <ManaCost cost={pend.kicker} /></button></div>;
     } else if (pend.step === 'x') {
       prompt = `${nm} · ${t('valueX')}`;
       buttons = <div className="x-pick">{Array.from({ length: (pend.maxX ?? 0) + 1 }, (_, x) => <button key={x} className="chip" onClick={() => advance({ ...pend, x })}>{x}</button>)}</div>;
@@ -684,8 +686,12 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
         buttons = <><button className="btn" onClick={() => act({ type: 'payOrCounter', pay: false })}>{t('dontPay')}</button><button className="btn primary" onClick={() => act({ type: 'payOrCounter', pay: true })}>{t('payN', { n: d.n })}</button></>;
         break;
       case 'payOrCounter':
-        prompt = t('payOrCounterQ', { c: nameOfCid(d.cid), n: d.n });
-        buttons = <><button className="btn" onClick={() => act({ type: 'payOrCounter', pay: false })}>{t('dontPay')}</button><button className="btn primary" onClick={() => act({ type: 'payOrCounter', pay: true })}>{t('payN', { n: d.n })}</button></>;
+        prompt = t(d.life ? 'payLifeOrCounterQ' : 'payOrCounterQ', { c: nameOfCid(d.cid), n: d.n });
+        buttons = <><button className="btn" onClick={() => act({ type: 'payOrCounter', pay: false })}>{t('dontPay')}</button><button className="btn primary" onClick={() => act({ type: 'payOrCounter', pay: true })}>{d.life ? `${d.n} ♥` : t('payN', { n: d.n })}</button></>;
+        break;
+      case 'fabricate':
+        prompt = `${nameOfCid(d.cid, d.name)} · ${t('fabricateQ', { n: d.n })}`;
+        buttons = <><button className="btn" onClick={() => act({ type: 'fabricate', counters: true })}>{t('fabricateCounters', { n: d.n })}</button><button className="btn" onClick={() => act({ type: 'fabricate', counters: false })}>{t('fabricateServos', { n: d.n })}</button></>;
         break;
       case 'chooseMode':
         prompt = `${nameOfCid(d.cid, d.name)} · ${t('chooseMode')}`;

@@ -358,7 +358,7 @@ function normalize(text, name) {
   let t = (text || '').replace(/\([^)]*\)/g, '').replace(/[ \t]+/g, ' ').replace(/ +([.,:])/g, '$1');
   const names = [name, name.split(',')[0], name.split(' of ')[0]].filter((n) => n && n.length > 2 && n.split(' ').length <= 6).sort((a, b) => b.length - a.length);
   for (const n of [...new Set(names)]) t = t.split(n).join('~');
-  t = t.replace(/\bthis (creature|spell|enchantment|artifact|land|permanent|token|equipment|aura|vehicle|planeswalker|card|siege|battle)\b/gi, '~');
+  t = t.replace(/\bthis (creature|spell|enchantment|artifact|land|permanent|token|equipment|aura|vehicle|planeswalker|card|siege|battle|class)\b/gi, '~');
   return t.replace(/−/g, '-');
 }
 
@@ -482,6 +482,11 @@ const TRIGGERS = [
   [/^When(?:ever)? ~ exploits a creature, (.+)$/i, () => ({ ev: 'exploits' })],
   // Sellare (702.171): "attacks while saddled"
   [/^Whenever ~ attacks while saddled, (.+)$/i, () => ({ ev: 'attacks', saddled: true })],
+  // Classi (717): "When this Class becomes level N" (nella sezione del livello N: vale solo da quel livello in su)
+  [/^When ~ becomes level (\d+), (.+)$/i, (m) => ({ ev: 'classLevel', level: Number(m[1]) })],
+  // scartare: un innesco per ogni carta scartata, anche più carte insieme o nella sottofase di cancellazione (ruling di Liliana's Caress)
+  [/^Whenever you discard a card, (.+)$/i, () => ({ ev: 'discard' })],
+  [/^Whenever an opponent discards a card, (.+)$/i, () => ({ ev: 'discard', opp: true })],
 ];
 
 // ----------------------------------------------------------------- statiche
@@ -602,7 +607,7 @@ export function compileCard(card) {
     if (cyclingLine(l) || addCostLine(l)) return;
     // parole chiave: "Flying, vigilance"
     const parts = l.split(/,\s*|;\s*/).map((x) => x.toLowerCase());
-    if (parts.every((p) => KEYWORDS.includes(p) || EXTRA_KW.includes(p) || /^partner with /.test(p) || /^(ward \{\d+\}|toxic \d+|annihilator \d+|afflict \d+|bushido \d+|renown \d+|vanishing(?: \d+)?|mentor|exploit|job select|saddle \d+|protection from (white|blue|black|red|green|everything|creatures|artifacts))$/.test(p))) {
+    if (parts.every((p) => KEYWORDS.includes(p) || EXTRA_KW.includes(p) || /^partner with /.test(p) || /^(ward \{\d+\}|toxic \d+|annihilator \d+|afflict \d+|bushido \d+|renown \d+|vanishing(?: \d+)?|mentor|exploit|job select|saddle \d+|fading \d+|fabricate \d+|protection from (white|blue|black|red|green|everything|creatures|artifacts))$/.test(p))) {
       for (const p of parts) {
         let k;
         if ((k = p.match(/^ward \{(\d+)\}$/))) out.ward = Number(k[1]);
@@ -623,11 +628,17 @@ export function compileCard(card) {
         else if (p === 'job select') out.triggers.push({ ev: 'etb', effects: [{ op: 'token', n: 1, p: 1, t: 1, colors: [], subtypes: 'Hero', kws: [], artifact: false, tapped: false }, { op: 'attach', ref: 'created' }], text: line });
         // Sellare N (702.171a): tappa altre creature stappate con forza totale N o più; sellata fino alla fine del turno; solo come stregoneria
         else if ((k = p.match(/^saddle (\d+)$/))) out.abilities.push({ cost: { mana: '', tap: false, saddle: Number(k[1]) }, effects: [{ op: 'saddle' }], sorcery: true, text: line });
+        // Dissolvenza (702.32a): entra con N segnalini dissolvenza; a ogni tuo mantenimento ne togli uno, se non puoi la sacrifichi
+        else if ((k = p.match(/^fading (\d+)$/))) { out.entersFade = (out.entersFade || 0) + Number(k[1]); out.triggers.push({ ev: 'upkeep', yours: true, effects: [{ op: 'fade' }], text: line }); }
+        // Fabbricare N (702.123a/b): all'entrata, N segnalini +1/+1 oppure N pedine Servo 1/1; ogni istanza si innesca da sola
+        else if ((k = p.match(/^fabricate (\d+)$/))) out.triggers.push({ ev: 'etb', effects: [{ op: 'fabricate', n: Number(k[1]) }], text: line });
         else if (p === 'persist' || p === 'undying') { out.keywords.add(p); out.triggers.push({ ev: 'dies', effects: [{ op: 'returnCounter', kind: p }], text: line }); }
         else out.keywords.add(p.startsWith('partner') ? 'partner' : p);
       }
       return;
     }
+    // Ward con costo in vita (702.21a): neutralizzata a meno che chi la controlla paghi N punti vita (119.4: solo se ne ha almeno N)
+    if ((m = l.match(/^Ward—Pay (\d+) life$/i))) { out.wardLife = Number(m[1]); return; }
     if (/^~ can be your commander$/i.test(l) || /^Choose a Background$/i.test(l)) return; // regola di costruzione del mazzo
     if (/^If ~ is in your opening hand, you may begin the game with it on the battlefield$/i.test(l)) { out.leyline = true; return; }
     if ((m = l.match(/^\{T\}: Add one mana of any (?:color|type) that a land (an opponent|you) controls? could produce$/))) { out.mana.push({ landColors: m[1] === 'you' ? 'you' : 'opp' }); return; }
@@ -799,6 +810,8 @@ export function compileCard(card) {
       else if (/^If you control a commander, you may cast ~ without paying its mana cost\.?$/i.test(l)) out.freeIfCommander = true;
       else if (/^Kicker ((?:\{[^}]+\})+)$/i.test(l)) out.kicker = l.match(/^Kicker ((?:\{[^}]+\})+)$/i)[1];
       else if (/^Delve$/i.test(l)) out.keywords.add('delve');
+      // Ripagare (702.27a): costo aggiuntivo facoltativo; se pagato, la magia torna in mano mentre si risolve (riusa la scelta del Kicker)
+      else if (/^Buyback ((?:\{[^}]+\})+)$/i.test(l) && !out.kicker && !lines.some((z) => /^Kicker /i.test(z))) { out.kicker = l.match(/^Buyback ((?:\{[^}]+\})+)$/i)[1]; out.buyback = true; }
       else if (/^(Spectacle|Surge|Prowl|Overload|Buyback|Entwine|Replicate|Splice onto Arcane) /i.test(l)) out.guided.push(l); // costo alternativo/aggiuntivo da gestire a mano
       else if (parseCostLine(l)?.kind === 'selfCost') out.statics.push(parseCostLine(l));
       else rest.push(line);
@@ -811,7 +824,46 @@ export function compileCard(card) {
       else out.manual.push(...rest);
     }
   } else {
+    // Classi (717.2): "[Costo]: Level N" = il livello diventa N, solo se è N-1 e solo come stregoneria;
+    // le abilità sotto la barra valgono solo "as long as this Class is level N or greater" (717.2a)
+    const BAR = /^((?:\{[^}]+\})+): Level (\d+)$/;
+    const isClass = /\bClass\b/.test(front) && lines.some((l) => BAR.test(l));
+    let curLevel = 1;
+    const GATED = ['triggers', 'abilities', 'statics', 'mana'];
+    const snapshot = () => {
+      const keep = {};
+      for (const [k, v] of Object.entries(out)) if (!GATED.includes(k) && k !== 'guided' && k !== 'manual') keep[k] = v instanceof Set ? new Set(v) : Array.isArray(v) ? [...v] : v;
+      return { keep, len: Object.fromEntries(GATED.map((k) => [k, out[k].length])), sig: sigOf() };
+    };
+    const sigOf = () => JSON.stringify(Object.entries(out).filter(([k]) => !GATED.includes(k) && k !== 'guided' && k !== 'manual').map(([k, v]) => [k, v instanceof Set ? [...v] : v]));
     for (let i = 0; i < lines.length; i++) {
+      const bar = isClass && lines[i].match(BAR);
+      if (bar) {
+        const n = Number(bar[2]);
+        const cost = parseCost(bar[1]);
+        if (cost) out.abilities.push({ cost, effects: [{ op: 'classLevel', n }], sorcery: true, classLevel: n, ...(n > 2 ? { minLevel: n - 1 } : {}), text: lines[i] });
+        else out.manual.push(lines[i]);
+        curLevel = n;
+        continue;
+      }
+      const snap = curLevel > 1 ? snapshot() : null;
+      const i0 = i;
+      i = compileLine(i);
+      if (!snap) continue;
+      // ciò che la riga ha aggiunto vale solo dal livello curLevel; se ha cambiato altro (parole chiave, entrata...) non si può limitare: resta manuale
+      if (sigOf() !== snap.sig) {
+        for (const k of Object.keys(out)) if (!GATED.includes(k) && k !== 'guided' && k !== 'manual' && !(k in snap.keep)) delete out[k];
+        Object.assign(out, snap.keep);
+        for (const k of GATED) out[k].length = snap.len[k];
+        out.manual.push(...lines.slice(i0, i + 1));
+        continue;
+      }
+      for (const k of GATED) for (const x of out[k].slice(snap.len[k])) x.minLevel = curLevel;
+    }
+    if (isClass) out.isClass = true;
+  }
+  function compileLine(i) {
+    {
       const line = lines[i];
       // abilità attivata modale: "{1}, Sacrifice ~: Choose one —" + punti
       const am = line.match(/^([^:"“]+?): Choose one —$/);
@@ -821,7 +873,7 @@ export function compileCard(card) {
         const modes = bullets.map((b) => parseSentences(b));
         if (bullets.length && modes.every(Boolean)) out.abilities.push({ cost: parseCost(am[1]), effects: modes[0], modes, modeTexts: bullets, text: [line, ...bullets.map((b) => `• ${b}`)].join('\n') });
         else out.guided.push([line, ...bullets].join(' '));
-        continue;
+        return i;
       }
       // innesco modale: "When ~ enters, choose one —" seguito dai punti "• ..."
       if (/, choose one —$/i.test(line)) {
@@ -838,9 +890,10 @@ export function compileCard(card) {
           break;
         }
         if (!done) out.guided.push([line, ...bullets.map((b) => `• ${b}`)].join(' '));
-        continue;
+        return i;
       }
       handleLine(line);
+      return i;
     }
   }
 
@@ -863,6 +916,21 @@ export function compileCard(card) {
   out.level = !out.manual.length && !out.guided.length ? 'full' : anyAuto ? 'partial' : 'manual';
   cache.set(card.id, out);
   return out;
+}
+
+/**
+ * Le abilità di una Classe al suo livello attuale (717.2a: quelle sotto la barra del livello N valgono da N in su; 717.2d: senza livello vale 1).
+ * L'ordine resta quello della carta e i livelli si aggiungono in coda, quindi gli indici delle abilità già attive non cambiano.
+ */
+export function levelView(info, level) {
+  if (!info?.isClass) return info;
+  const lv = Math.max(1, level || 1);
+  info._lv ||= new Map();
+  if (!info._lv.has(lv)) {
+    const ok = (x) => (x.minLevel || 1) <= lv;
+    info._lv.set(lv, { ...info, triggers: info.triggers.filter(ok), abilities: info.abilities.filter(ok), statics: info.statics.filter(ok), mana: info.mana.filter(ok) });
+  }
+  return info._lv.get(lv);
 }
 
 /** Carta virtuale di una pedina (per compilarne le abilità come una carta qualsiasi). */

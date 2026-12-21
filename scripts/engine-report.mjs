@@ -40,9 +40,9 @@ function coverage(list, collect) {
   return { lv, pats };
 }
 const pct = (lv) => { const t = lv.full + lv.partial + lv.manual; return `automatiche ${(100 * lv.full / t).toFixed(1)}% · in parte ${(100 * lv.partial / t).toFixed(1)}% · manuali ${(100 * lv.manual / t).toFixed(1)}%`; };
-const top3 = coverage(pop.slice(0, 3000), false);
+const top10 = coverage(pop.slice(0, 10000), false);
 const all = coverage(pop, true);
-console.log(`COPERTURA top 3000: ${pct(top3.lv)}`);
+console.log(`COPERTURA top 10000: ${pct(top10.lv)}`);
 console.log(`COPERTURA tutte (${pop.length}): ${pct(all.lv)}`);
 console.log('FRASI NON CAPITE PIÙ FREQUENTI (S = riga, E = effetto, T = innesco sconosciuto, C = costo sconosciuto):');
 for (const [k, v] of [...all.pats.entries()].sort((a, b) => b[1].n - a[1].n).slice(0, arg('top', 80))) console.log(`  ${v.n}× ${k.slice(0, 150)} [${v.ex}]`);
@@ -50,7 +50,7 @@ for (const [k, v] of [...all.pats.entries()].sort((a, b) => b[1].n - a[1].n).sli
 // ---------- partite casuali
 const R = new Rules({ byId, cards });
 const games = arg('games', 1500);
-const pool0 = pop.filter((c) => c.er != null && c.er < 4000 && (c.leg || []).includes('commander'));
+const pool0 = pop.filter((c) => c.er != null && c.er < 10000 && (c.leg || []).includes('commander'));
 const basicId = Object.fromEntries(Object.entries({ W: 'Plains', U: 'Island', B: 'Swamp', R: 'Mountain', G: 'Forest' }).map(([k, n]) => [k, cards.find((c) => c.n === n)?.id]).filter(([, v]) => v));
 let seed = 12345;
 const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);

@@ -514,6 +514,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
             {info(iid)?.isClass && <span title={t('classLevel')}>Lv {o.classLevel || 1}</span>}
             {info(iid)?.isLeveler && <span title={t('levelCounters')}>Lv {o.levelCtr || 0}</span>}
             {o.dashed && <span title={t('dashed')}>»</span>}
+            {Object.entries(o.named || {}).filter(([, n]) => n > 0).map(([k, n]) => <span key={`nc${k}`} title={t('namedCounters')}>◆ {k} {n}</span>)}
             {o.renowned && <span title={t('renowned')}>★</span>}
             {o.saddled === s.turn && <span title={t('saddled')}>🐎</span>}
             {o.prevent?.turn === s.turn && o.prevent.n > 0 && <span title={t('preventShield')}>🛡 {o.prevent.n}</span>}
@@ -548,7 +549,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
   const fmtLog = (e) => {
     const p = e.pid != null ? s.players[e.pid]?.name : '';
     const key = `lg_${e.type}`;
-    const data = { p, c: e.name || nameOfCid(e.cid, '?'), to: nameOfCid(e.to, '?'), n: e.type === 'turn' ? e.turn : e.n, op: t(`m_${e.op}`) === `m_${e.op}` ? e.op : t(`m_${e.op}`), value: e.value };
+    const data = { p, c: e.name || nameOfCid(e.cid, '?'), to: nameOfCid(e.to, '?'), n: e.type === 'turn' ? e.turn : e.n, op: t(`m_${e.op}`) === `m_${e.op}` ? e.op : t(`m_${e.op}`), value: e.value, kind: e.kind };
     if (e.type === 'start') data.p = s.players[e.first]?.name;
     const v = t(key, data);
     return v === key ? null : v;

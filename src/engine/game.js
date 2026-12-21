@@ -247,7 +247,7 @@ export class Rules {
     if (zone !== 'stack') o.faceDown = false;
     o.evoked = false;
     o.zc = (o.zc || 0) + 1; // nuovo oggetto a ogni cambio di zona (400.7)
-    Object.assign(o, { age: 0, echoDue: false, unearthed: false, prevent: null, time: 0, fade: 0, classLevel: 0, levelCtr: 0, renowned: false, saddled: 0, dashed: false }); // "sellata" finisce se lascia il campo (702.171b)
+    Object.assign(o, { age: 0, echoDue: false, unearthed: false, prevent: null, time: 0, fade: 0, classLevel: 0, levelCtr: 0, named: {}, renowned: false, saddled: 0, dashed: false }); // "sellata" finisce se lascia il campo (702.171b)
     Object.assign(o, { zone, tapped: false, damage: 0, counters: 0, regen: 0, lore: 0, monstrous: false, kicked: false, loyalty: 0, mods: [], attacking: false, blocking: null, deathtouched: false, attachedTo: null, controller: o.owner, used: {}, kwCounters: [], face: zone === 'battlefield' ? o.face : 0, chosenColor: null });
     if (zone === 'battlefield') { s.battlefield.push(iid); o.sick = true; }
     else { const arr = s.players[o.owner][zone]; if (top) arr.push(iid); else arr.unshift(iid); }
@@ -448,6 +448,8 @@ export class Rules {
     if (info.entersTime) o.time = info.entersTime * this.counterMult(s, controller);
     // Dissolvenza (702.32a): entra con N segnalini dissolvenza (anche qui valgono i raddoppiatori di segnalini generici)
     if (info.entersFade) o.fade = info.entersFade * this.counterMult(s, controller);
+    // entra con segnalini con nome (122.6: anche questo è "mettere segnalini", valgono i raddoppiatori)
+    for (const en of info.entersNamed || []) o.named = { ...(o.named || {}), [en.kind]: ((o.named || {})[en.kind] || 0) + en.n * this.counterMult(s, controller) };
     if (info.echo) o.echoDue = true; // Eco: va pagata al prossimo mantenimento di chi lo controlla
     if (this.is(s, iid, 'Planeswalker')) o.loyalty = Number.parseInt(this.card(s, iid)?.l, 10) || 0;
     if (info.shock && !tapped) { o.tapped = true; this.pushDecision(s, { kind: 'shock', player: controller, iid, n: info.shock, cid: o.cid }); }
@@ -738,6 +740,7 @@ export class Rules {
     if (c.tap && !this.canTap(s, iid)) return false;
     if (c.life && s.players[pid].life < c.life) return false;
     if (c.removeCounters && o.counters < c.removeCounters) return false;
+    if (c.removeNamed && ((o.named || {})[c.removeNamed.kind] || 0) < c.removeNamed.n) return false;
     if (c.discard && s.players[pid].hand.length < c.discard) return false;
     if (c.sacrifice && !this.sacrificeOptions(s, pid, c.sacrifice, iid).length) return false;
     if (c.tapCreature && !this.creatures(s, pid).some((i) => i !== iid && !s.objects[i].tapped)) return false;
@@ -821,6 +824,22 @@ export class Rules {
     let m = 1;
     for (const i of s.battlefield) if (s.objects[i].controller === pid) for (const st of this.info(s, i).statics) if (st.kind === 'tokenDouble') m *= 2;
     return m;
+  }
+  /**
+   * Riporta sul campo, sotto il controllo del proprietario, le carte esiliate da "exile ..., then return it/that card" (oggetti nuovi, 400.7).
+   * Solo se sono ancora lo stesso oggetto in esilio (o il comandante appena spostato nella zona di comando). Un'Aura va attaccata
+   * a qualcosa scelto da chi la controllerà (303.4f): diventa un passo manuale. Ritorna true se il motore si ferma per quel passo.
+   */
+  flickerBack(s, objs, controller, pause) {
+    for (const r of objs) {
+      const ob = s.objects[r.iid];
+      if (!ob || (ob.zc || 0) !== r.zc || !(ob.zone === 'exile' || (ob.zone === 'command' && ob.isCommander))) continue;
+      if (this.is(s, r.iid, 'Aura')) { pause({ kind: 'manualResolve', player: controller, cid: ob.cid, text: ["Return that card to the battlefield under its owner's control (Aura)"], step: true }); return true; }
+      this.move(s, r.iid, 'battlefield');
+      this.enter(s, r.iid, ob.owner);
+      this.log(s, 'flickerBack', { cid: ob.cid });
+    }
+    return false;
   }
   /** Rigenerazione (701.15): se c'è uno scudo, il permanente invece di essere distrutto si tappa e si cura. */
   useRegen(s, iid) {
@@ -1049,6 +1068,7 @@ export class Rules {
     if (c.life) s.players[pid].life -= c.life;
     if (c.energy) s.players[pid].energy -= c.energy;
     if (c.removeCounters) o.counters -= c.removeCounters;
+    if (c.removeNamed) o.named = { ...o.named, [c.removeNamed.kind]: o.named[c.removeNamed.kind] - c.removeNamed.n };
     if (c.tapCreature) s.objects[a.tapCreature].tapped = true;
     if (c.crew) for (const i of this.crewChoice(s, pid, a.iid, c.crew) || []) s.objects[i].tapped = true;
     if (c.saddle) for (const i of this.crewChoice(s, pid, a.iid, c.saddle) || []) s.objects[i].tapped = true;
@@ -1213,7 +1233,7 @@ export class Rules {
           s.objects[source].counters += e.kind === 'persist' ? -1 : 1;
           break;
         }
-        case 'exile': if (subj?.iid) this.move(s, subj.iid, 'exile'); break;
+        case 'exile': if (subj?.iid) { this.move(s, subj.iid, 'exile'); if (s.objects[subj.iid]) ctx.exiled = [{ iid: subj.iid, zc: s.objects[subj.iid].zc || 0 }]; } break;
         case 'bounce': if (subj?.iid) this.move(s, subj.iid, 'hand'); break;
         case 'destroyAll': case 'exileAll':
           for (const iid of [...s.battlefield]) {
@@ -1333,6 +1353,7 @@ export class Rules {
             else if (!mine && ob.counters < 0) ob.counters--;
             if (mine && this.is(s, iid, 'Planeswalker')) ob.loyalty = (ob.loyalty || 0) + 1;
             if (mine && ob.levelCtr > 0) ob.levelCtr++; // segnalini livello dei tuoi permanenti
+            if (mine) for (const k of Object.keys(ob.named || {})) if (ob.named[k] > 0) ob.named = { ...ob.named, [k]: ob.named[k] + 1 }; // un segnalino di ogni tipo già presente (701.34a)
           }
           const op = s.players[other(controller)];
           if (op.poison) op.poison++;
@@ -1385,6 +1406,21 @@ export class Rules {
           this.fire(s, 'renowned', { iid: source, pid: me.controller });
           break;
         }
+        case 'namedCounter': {
+          const me = s.objects[source];
+          if (me?.zone !== 'battlefield') break;
+          me.named = { ...(me.named || {}), [e.kind]: ((me.named || {})[e.kind] || 0) + e.n * this.counterMult(s, me.controller) };
+          this.log(s, 'namedCounter', { cid: me.cid, kind: e.kind, n: me.named[e.kind] });
+          break;
+        }
+        case 'flickerReturn': {
+          const back = (ctx.exiled || []).filter((r) => { const ob = s.objects[r.iid]; return ob && (ob.zc || 0) === r.zc && (ob.zone === 'exile' || (ob.zone === 'command' && ob.isCommander)); });
+          if (!back.length) break;
+          if (e.delayed) { (s.delayed ||= []).push({ when: 'end', turn: s.step === 'end' || s.step === 'cleanup' ? s.turn + 1 : s.turn, controller, source, cid: s.objects[source]?.cid ?? null, text: 'Return', effects: [{ op: 'flickerBack', objs: back }] }); break; }
+          if (this.flickerBack(s, back, controller, pause)) return;
+          break;
+        }
+        case 'flickerBack': if (this.flickerBack(s, e.objs, controller, pause)) return; break;
         case 'levelUp': {
           // Salire di livello (702.87a): un segnalino livello; valgono i raddoppiatori di segnalini generici (122.6)
           const me = s.objects[source];

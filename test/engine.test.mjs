@@ -1021,4 +1021,51 @@ t('"All creatures get -4/-4" colpisce le creature di tutti; "During your turn" v
   assert.ok(R.act(s, 0, { type: 'cast', iid: l, targets: [] }).ok); resolveStack(s);
   assert.equal(s.objects[r].zone, 'graveyard', 'la propria creatura 3/3 muore'); assert.equal(s.objects[a].zone, 'graveyard', 'anche quella avversaria 4/4');
 });
+// ---------- segnalini con nome, esilia e ritorna (carte di prova)
+addCard({ n: 'Charge Relic Test', mc: '{2}', mv: 2, tl: 'Artifact', ot: 'This artifact enters with two charge counters on it.\n{T}: Put a charge counter on this artifact.\nRemove three charge counters from this artifact: Draw a card.' });
+addCard({ n: 'Wisp Test', mc: '{1}{W}{W}', mv: 3, tl: 'Creature — Elemental', ot: 'Flying\nWhen this creature enters, exile another target permanent. Return that card to the battlefield under its owner\'s control at the beginning of the next end step.', p: '3', t: '1', c: ['W'] });
+addCard({ n: 'Blink Test', mc: '{W}', mv: 1, tl: 'Instant', ot: 'Exile target creature you control, then return that card to the battlefield under its owner\'s control.', c: ['W'] });
+t('segnalini con nome: entrata, abilità che li mette, costo che li toglie, proliferare (122.1, 122.6, 701.34a)', () => {
+  const ci = compileCard(C('Charge Relic Test'));
+  assert.equal(ci.level, 'full'); assert.deepEqual(ci.entersNamed, [{ kind: 'charge', n: 2 }]);
+  assert.deepEqual(ci.abilities[1].cost.removeNamed, { kind: 'charge', n: 3 });
+  for (const w of ['shield', 'stun', 'loyalty', 'time', 'flying']) assert.notEqual(parseEffect(`Put a ${w} counter on ~`)?.[0]?.op, 'namedCounter', `${w}: segnalino con regole proprie`);
+  const s = game({ [id('Plains')]: 30, [id('Charge Relic Test')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s); advance(s, 0, 'main1');
+  const r = toHand(s, 0, 'Charge Relic Test'); R.move(s, r, 'battlefield'); R.enter(s, r, 0); resolveStack(s);
+  assert.equal(s.objects[r].named.charge, 2);
+  assert.equal(R.canActivate(s, 0, r, 1), false, 'servono 3 segnalini');
+  assert.ok(R.act(s, 0, { type: 'activate', iid: r, idx: 0, targets: [] }).ok); resolveStack(s);
+  assert.equal(s.objects[r].named.charge, 3);
+  const h = s.players[0].hand.length;
+  assert.ok(R.act(s, 0, { type: 'activate', iid: r, idx: 1, targets: [] }).ok);
+  assert.equal(s.objects[r].named.charge, 0, 'tolti pagando il costo');
+  resolveStack(s); assert.equal(s.players[0].hand.length, h + 1);
+  R.move(s, r, 'hand'); assert.deepEqual(s.objects[r].named, {}, 'i segnalini spariscono cambiando zona (122.2)');
+});
+t('esilia e ritorna: subito (oggetto nuovo) e alla prossima sottofase finale; le pedine non tornano (ruling di Flickerwisp)', () => {
+  const s = game({ [id('Plains')]: 30, [id('Blink Test')]: 1, [id('Wisp Test')]: 1, [id('Serra Angel')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s); advance(s, 0, 'main1');
+  for (let k = 0; k < 4; k++) toBattlefield(s, 0, 'Plains');
+  const a = toBattlefield(s, 0, 'Serra Angel');
+  s.objects[a].counters = 2; s.objects[a].tapped = true;
+  const zc0 = s.objects[a].zc;
+  const b = toHand(s, 0, 'Blink Test');
+  assert.ok(R.act(s, 0, { type: 'cast', iid: b, targets: [{ iid: a }] }).ok); resolveStack(s);
+  assert.equal(s.objects[a].zone, 'battlefield'); assert.equal(s.objects[a].counters, 0); assert.equal(s.objects[a].tapped, false); assert.ok(s.objects[a].zc > zc0);
+  // innesco alla sottofase finale: torna la carta, non la pedina; risolto nella sottofase finale torna alla successiva
+  const tokIid = R.makeToken(s, 1, { p: 1, t: 1, subtypes: 'Soldier', kws: [], colors: [] });
+  const w = toHand(s, 0, 'Wisp Test');
+  const w2 = toBattlefield(s, 1, 'Plains');
+  assert.ok(R.act(s, 0, { type: 'cast', iid: w, targets: [] }).ok); passBoth(s);
+  assert.equal(s.decision?.kind, 'chooseTargets');
+  assert.ok(R.act(s, 0, { type: 'chooseTargets', targets: [{ iid: w2 }] }).ok); resolveStack(s);
+  assert.equal(s.objects[w2].zone, 'exile');
+  advance(s, 0, 'end'); resolveStack(s);
+  assert.equal(s.objects[w2].zone, 'battlefield'); assert.equal(s.objects[w2].controller, 1, 'sotto il controllo del proprietario');
+  // pedina
+  const r = R.applyEffects(s, [{ op: 'exile', target: { any: true } }, { op: 'flickerReturn', delayed: false }], [{ iid: tokIid }], 0, w, 0, {});
+  void r;
+  assert.equal(s.objects[tokIid], undefined, 'la pedina esiliata smette di esistere e non torna');
+});
 console.log(`\n${pass} test superati`);

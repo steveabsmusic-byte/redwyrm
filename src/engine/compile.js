@@ -23,6 +23,9 @@ const OWN = '(?: (?:you control|an opponent controls|you don\'t control|your opp
 export const TGT = `(?:any (?:other )?target|(?:up to one )?(?:another )?target (?:${ADJ} )*(?:${TYPEW})(?:(?:,|,? or|,? and/or) (?:${ADJ} )*(?:${TYPEW}))*(?: spell| card)?${OWN})`;
 const OBJ = `(?:${TGT}|~|it|that creature|enchanted creature|equipped creature|that player)`;
 
+// segnalini senza regole proprie (122.1): esclusi quelli con un significato nelle regole (122.1a-j) e quelli che il motore tiene a parte
+const SPECIAL_CTR = new Set(['shield', 'stun', 'loyalty', 'poison', 'defense', 'finality', 'rad', 'hone', 'time', 'fade', 'age', 'level', 'lore', 'energy', 'experience', ...KEYWORDS]);
+export const namedCounter = (k) => { const w = String(k || '').toLowerCase(); return /^[a-z]+$/.test(w) && !SPECIAL_CTR.has(w) ? w : null; };
 const CAP = (w) => w.charAt(0).toUpperCase() + w.slice(1);
 /** Frase di bersaglio → specifica controllabile dal motore. */
 export function parseTarget(phrase) {
@@ -260,13 +263,19 @@ function parseOne(s, N1) {
   if ((m = R('attach ~ to (?:it|that token)'))) return [{ op: 'attach', ref: 'created' }];
   // "Sacrifica/Esilia quella pedina all'inizio della prossima sottofase finale" (vale solo subito dopo averla creata o riportata: vedi checkRefs)
   if ((m = R('(sacrifice|exile) (?:it|them|that token|those tokens|that creature) at the beginning of the next end step'))) return [{ op: 'atEndStep', fate: m[1].toLowerCase() === 'exile' ? 'exile' : 'sacrifice' }];
+  // segnalini con nome su questo permanente ("Put a charge counter on ~", 122.1/122.6)
+  if ((m = R(`put ${N} ([a-z]+) counters? on ~`)) && namedCounter(m[2]) && typeof N1(m[1]) === 'number') return [{ op: 'namedCounter', kind: namedCounter(m[2]), n: N1(m[1]) }];
+  // "esilia ..., poi riportala sul campo sotto il controllo del proprietario" (subito o all'inizio della prossima sottofase finale):
+  // la carta torna come oggetto nuovo (400.7); una pedina esiliata smette di esistere e non torna (ruling di Flickerwisp)
+  if ((m = R('return (?:it|that card) to the battlefield under its owner\'s control( at the beginning of the next end step)?'))) return [{ op: 'flickerReturn', delayed: !!m[1] }];
   void lc;
   return null;
 }
 /** "Sacrifica/esilia (pronome) alla prossima sottofase finale" ha senso solo dopo un effetto che crea o riporta quell'oggetto. */
 const REF_OK = new Set(['token', 'reanimate', 'returnSelf']);
 function checkRefs(list) {
-  return list.every((e, i) => (e.op !== 'atEndStep' || REF_OK.has(list[i - 1]?.op)) && !(e.op === 'attach' && e.ref === 'created' && list[i - 1]?.op !== 'token'));
+  return list.every((e, i) => (e.op !== 'atEndStep' || REF_OK.has(list[i - 1]?.op)) && !(e.op === 'attach' && e.ref === 'created' && list[i - 1]?.op !== 'token')
+    && !(e.op === 'flickerReturn' && !(list[i - 1]?.op === 'exile' && !list[i - 1].optional)));
 }
 
 /** Azioni facoltative non di costo che il motore unisce al loro "If you do" (solo pescare: l'esito della scelta è sempre chiaro). */
@@ -380,6 +389,7 @@ function parseCost(cost) {
     else if ((m = p.match(/^Pay (\d+) life$/i))) c.life = Number(m[1]);
     else if ((m = p.match(/^Pay ((?:\{E\})+)$/i))) c.energy = (m[1].match(/\{E\}/g) || []).length;
     else if ((m = p.match(/^Remove (a|one|two|three|\d+) \+1\/\+1 counters? from ~$/i))) c.removeCounters = num(m[1]);
+    else if ((m = p.match(/^Remove (an?|one|two|three|four|five|six|seven|eight|nine|ten|\d+) ([a-z]+) counters? from ~$/i)) && namedCounter(m[2])) c.removeNamed = { kind: namedCounter(m[2]), n: num(m[1]) };
     else if ((m = p.match(/^Discard (a|one|two|\d+) cards?$/i))) c.discard = num(m[1]);
     else if ((m = p.match(/^Sacrifice (a|an|another) (creature|artifact|land|permanent|enchantment|nontoken creature|[A-Z][a-z]+)$/))) c.sacrifice = { what: m[2].toLowerCase(), another: m[1].toLowerCase() === 'another' };
     else if ((m = p.match(/^Tap an untapped creature you control$/i))) c.tapCreature = true;
@@ -722,6 +732,7 @@ export function compileCard(card) {
     if (/^~ enters(?: the battlefield)? tapped unless you have two or more opponents$/i.test(l)) { out.entersTapped = true; return; }
     if ((m = l.match(/^~ enters(?: the battlefield)? tapped unless you control an? (Plains|Island|Swamp|Mountain|Forest)(?: or an? (Plains|Island|Swamp|Mountain|Forest))?$/i))) { out.tappedUnless = { types: [m[1], m[2]].filter(Boolean) }; return; }
     if ((m = l.match(/^~ enters(?: the battlefield)? with (a|one|two|three|four|five|six|\d+|X) \+1\/\+1 counters? on it$/i))) { out.entersCounters = num(m[1]); return; }
+    if ((m = l.match(/^~ enters(?: the battlefield)? with (an?|one|two|three|four|five|six|seven|eight|nine|ten|\d+) ([a-z]+) counters? on it$/i)) && namedCounter(m[2])) { (out.entersNamed ||= []).push({ kind: namedCounter(m[2]), n: num(m[1]) }); return; }
     // Aure ed Equipaggiamenti
     if ((m = l.match(/^Enchant (creature you control|creature an opponent controls|creature|permanent|artifact|land|enchantment|nonland permanent|artifact or creature|creature or planeswalker)$/i))) { out.aura = parseTarget(`target ${m[1]}`); return; }
     if ((m = l.match(/^Equip (\{[^—]+\})$/))) { out.abilities.push({ cost: { mana: m[1], tap: false }, effects: [{ op: 'attach', target: parseTarget('target creature you control') }], sorcery: true, equip: true, text: line }); return; }
@@ -778,12 +789,12 @@ export function compileCard(card) {
         // costo ridotto o aumentato dal testo ("This ability costs {1} less to activate..."), o abilità di mana da mano/cimitero: non si automatizza
         if (/This ability costs /i.test(eff) || ((cost.discardSelf || cost.exileSelfGy) && /^Add /i.test(eff))) { out.manual.push(line); return; }
         let mm;
-        const tapOnly = cost.tapOther && cost.tapOther.n === 1 && !cost.tap && !cost.mana && !cost.life && !cost.sacrifice && !cost.sacSelf && !cost.discard && !cost.removeCounters;
+        const tapOnly = cost.tapOther && cost.tapOther.n === 1 && !cost.tap && !cost.mana && !cost.life && !cost.sacrifice && !cost.sacSelf && !cost.discard && !cost.removeCounters && !cost.removeNamed;
         if (tapOnly && (mm = eff.match(/^Add ((?:\{[WUBRGC]\})+)$/))) out.manaTapOther.push({ ...cost.tapOther, produce: [...mm[1].matchAll(/\{(\w)\}/g)].map((x) => x[1]) });
         if (tapOnly && /^Add one mana of any color$/.test(eff)) out.manaTapOther.push({ ...cost.tapOther, choice: ['W', 'U', 'B', 'R', 'G'] });
         const cond = { ...(upkeepOnly ? { upkeepOnly: true } : {}), ...(beforeAttackers ? { beforeAttackers: true } : {}), ...(yourTurn ? { yourTurn: true } : {}), ...(ifControl ? { ifControl } : {}), ...(ifCount ? { ifCount } : {}) };
         // {T}: Add ... senza altri costi né condizioni → fonte di mana normale (anche col promemoria sul mana)
-        const plainTap = cost.tap && !cost.mana && !cost.life && !cost.sacrifice && !cost.sacSelf && !cost.discard && !cost.removeCounters && !cost.tapOther && !cost.tapCreature && !cost.energy && !yourTurn && !ifControl && !ifCount && !upkeepOnly && !beforeAttackers;
+        const plainTap = cost.tap && !cost.mana && !cost.life && !cost.sacrifice && !cost.sacSelf && !cost.discard && !cost.removeCounters && !cost.removeNamed && !cost.tapOther && !cost.tapCreature && !cost.energy && !yourTurn && !ifControl && !ifCount && !upkeepOnly && !beforeAttackers;
         if (plainTap && (mm = eff.match(/^Add ((?:\{[WUBRGC]\})+)$/))) { out.mana.push({ produce: [...mm[1].matchAll(/\{(\w)\}/g)].map((x) => x[1]) }); return; }
         if (plainTap && /^Add one mana of any color$/.test(eff)) { out.mana.push({ choice: ['W', 'U', 'B', 'R', 'G'] }); return; }
         if (plainTap && (mm = eff.match(/^Add \{([WUBRGC])\} or \{([WUBRGC])\}$/))) { out.mana.push({ choice: [mm[1], mm[2]] }); return; }
@@ -938,7 +949,7 @@ export function compileCard(card) {
     if (['split', 'flip', 'aftermath'].includes(layout)) out.manual.push('(altra faccia)'); else out.guided.push('(altra faccia)');
   }
   out.landBack = landBack;
-  const anyAuto = out.spell || out.modes || out.keywords.size || out.mana.length || out.abilities.length || out.triggers.length || out.statics.length || out.aura || out.entersTapped || out.tappedUnless || out.shock || out.attackUnless || out.bloodthirst || out.stateSac;
+  const anyAuto = out.spell || out.modes || out.keywords.size || out.mana.length || out.abilities.length || out.triggers.length || out.statics.length || out.aura || out.entersTapped || out.tappedUnless || out.shock || out.attackUnless || out.bloodthirst || out.stateSac || out.entersNamed;
   out.level = !out.manual.length && !out.guided.length ? 'full' : anyAuto ? 'partial' : 'manual';
   cache.set(card.id, out);
   return out;

@@ -954,4 +954,71 @@ t('scartare: un innesco per carta, anche nella sottofase di cancellazione, con p
   passBoth(s);
   assert.equal(s.active, 0, 'poi un\'altra cancellazione e il turno passa');
 });
+// ---------- livellatrici, Dash, "All creatures get", "During your turn"
+// testo Oracle letto su Scryfall per Languish e Radha, Heart of Keld; le altre sono carte di prova
+if (!C('Swamp')) addCard({ n: 'Swamp', mc: '', mv: 0, tl: 'Basic Land — Swamp', ot: '({T}: Add {B}.)' });
+addCard({ n: 'Languish', mc: '{2}{B}{B}', mv: 4, tl: 'Sorcery', ot: 'All creatures get -4/-4 until end of turn.', c: ['B'] });
+addCard({ n: 'Radha, Heart of Keld', mc: '{1}{R}{G}', mv: 3, tl: 'Legendary Creature — Elf Warrior', ot: 'During your turn, Radha has first strike.', p: '3', t: '3', c: ['R', 'G'] });
+addCard({ n: 'Leveler Test', mc: '{W}', mv: 1, tl: 'Creature — Human Soldier', ot: 'Level up {W} ({W}: Put a level counter on this. Level up only as a sorcery.)\nLEVEL 2-3\n3/3\nFirst strike\nLEVEL 4+\n4/4\nDouble strike', p: '1', t: '1', c: ['W'] });
+addCard({ n: 'Dash Test Goblin', mc: '{3}{R}', mv: 4, tl: 'Creature — Goblin', ot: 'Dash {R} (You may cast this spell for its dash cost. If you do, it gains haste, and it\'s returned from the battlefield to its owner\'s hand at the beginning of the next end step.)', p: '2', t: '2', c: ['R'] });
+t('lettura: livellatrici (711), Dash (702.109a), "All creatures get", "During your turn"', () => {
+  const lv = compileCard(C('Leveler Test'));
+  assert.equal(lv.level, 'full'); assert.ok(lv.isLeveler);
+  assert.deepEqual(lv.levelPT, [{ min: 2, max: 3, p: 3, t: 3 }, { min: 4, max: null, p: 4, t: 4 }]);
+  assert.ok(lv.abilities[0].levelUp && lv.abilities[0].sorcery);
+  assert.equal(compileCard(C('Dash Test Goblin')).dash, '{R}');
+  assert.deepEqual(compileCard(C('Languish')).spell, [{ op: 'pumpAll', p: '-4', t: '-4', all: true }]);
+  const radha = compileCard(C('Radha, Heart of Keld'));
+  assert.equal(radha.level, 'full'); assert.deepEqual(radha.statics, [{ kind: 'kwStatic', kws: ['first strike'], yourTurn: true }]);
+});
+t('livellatrice: segnalini livello come stregoneria, forza/costituzione e abilità della fascia (711.2, 711.5)', () => {
+  const s = game({ [id('Plains')]: 30, [id('Leveler Test')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s); advance(s, 0, 'main1');
+  for (let k = 0; k < 5; k++) toBattlefield(s, 0, 'Plains');
+  const L = toBattlefield(s, 0, 'Leveler Test');
+  const up = () => { assert.ok(R.act(s, 0, { type: 'activate', iid: L, idx: 0, targets: [] }).ok); resolveStack(s); };
+  assert.equal(R.power(s, L), 1); assert.equal(R.kw(s, L, 'first strike'), false);
+  up(); assert.equal(s.objects[L].levelCtr, 1); assert.equal(R.power(s, L), 1, 'sotto la prima fascia: riquadro in alto');
+  up(); assert.equal(R.power(s, L), 3); assert.equal(R.toughness(s, L), 3); assert.ok(R.kw(s, L, 'first strike'));
+  up(); up(); assert.equal(R.power(s, L), 4); assert.ok(R.kw(s, L, 'double strike')); assert.equal(R.kw(s, L, 'first strike'), false, 'la fascia 2-3 non vale più');
+  // solo come stregoneria: non con una magia in pila / nel turno avversario
+  advance(s, 1, 'main1');
+  assert.equal(R.canActivate(s, 1, L, 0), false);
+  R.move(s, L, 'hand'); assert.equal(s.objects[L].levelCtr, 0, 'i segnalini spariscono cambiando zona');
+});
+t('Dash: costo alternativo, rapidità, torna in mano alla prossima sottofase finale (702.109a)', () => {
+  const s = game({ [id('Mountain')]: 30, [id('Dash Test Goblin')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s); advance(s, 0, 'main1');
+  toBattlefield(s, 0, 'Mountain');
+  const g = toHand(s, 0, 'Dash Test Goblin');
+  assert.ok(!R.legal(s, 0).some((a) => a.type === 'cast' && a.iid === g && !a.dash), 'con un solo mana non si lancia normalmente');
+  assert.ok(R.legal(s, 0).some((a) => a.type === 'cast' && a.iid === g && a.dash));
+  assert.ok(R.act(s, 0, { type: 'cast', iid: g, targets: [], dash: true }).ok);
+  resolveStack(s);
+  assert.equal(s.objects[g].zone, 'battlefield'); assert.ok(R.kw(s, g, 'haste')); assert.ok(s.objects[g].dashed);
+  advance(s, 0, 'end'); resolveStack(s);
+  assert.equal(s.objects[g].zone, 'hand', 'torna in mano del proprietario');
+  // lanciata normalmente: niente rapidità, resta sul campo
+  const s2 = game({ [id('Mountain')]: 30, [id('Dash Test Goblin')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s2); advance(s2, 0, 'main1');
+  for (let k = 0; k < 4; k++) toBattlefield(s2, 0, 'Mountain');
+  const g2 = toHand(s2, 0, 'Dash Test Goblin');
+  assert.ok(R.act(s2, 0, { type: 'cast', iid: g2, targets: [] }).ok); resolveStack(s2);
+  assert.equal(R.kw(s2, g2, 'haste'), false);
+  advance(s2, 0, 'end'); resolveStack(s2); advance(s2, 1, 'main1');
+  assert.equal(s2.objects[g2].zone, 'battlefield');
+});
+t('"All creatures get -4/-4" colpisce le creature di tutti; "During your turn" vale solo nel tuo turno', () => {
+  const s = game({ [id('Swamp')]: 30, [id('Languish')]: 1, [id('Radha, Heart of Keld')]: 1 }, { [id('Plains')]: 30, [id('Serra Angel')]: 1 });
+  keepBoth(s); advance(s, 0, 'main1');
+  const r = toBattlefield(s, 0, 'Radha, Heart of Keld');
+  const a = toBattlefield(s, 1, 'Serra Angel');
+  assert.ok(R.kw(s, r, 'first strike'));
+  advance(s, 1, 'main1'); assert.equal(R.kw(s, r, 'first strike'), false);
+  advance(s, 0, 'main1');
+  for (let k = 0; k < 4; k++) toBattlefield(s, 0, 'Swamp');
+  const l = toHand(s, 0, 'Languish');
+  assert.ok(R.act(s, 0, { type: 'cast', iid: l, targets: [] }).ok); resolveStack(s);
+  assert.equal(s.objects[r].zone, 'graveyard', 'la propria creatura 3/3 muore'); assert.equal(s.objects[a].zone, 'graveyard', 'anche quella avversaria 4/4');
+});
 console.log(`\n${pass} test superati`);

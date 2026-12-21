@@ -71,7 +71,7 @@ export function botAction(R, s, pid) {
   if (s.stack.length && s.stack[s.stack.length - 1].controller !== pid) {
     const top = s.stack[s.stack.length - 1];
     const topMv = top.kind === 'spell' ? R.card(s, top.iid).mv || 0 : 0;
-    for (const a of legal.filter((x) => x.type === 'cast' && !x.evoke)) {
+    for (const a of legal.filter((x) => x.type === 'cast' && !x.evoke && !x.dash)) {
       const info = R.info(s, a.iid);
       const modes = modeChoices(R, s, pid, a.iid);
       for (const mode of modes) {
@@ -91,7 +91,9 @@ export function botAction(R, s, pid) {
     const land = legal.find((a) => a.type === 'playLand' && !a.face) || legal.find((a) => a.type === 'playLand');
     if (land) return land;
     // magie: prima la rimozione, poi i permanenti più costosi che si possono pagare
-    const casts = legal.filter((a) => a.type === 'cast' && !a.evoke).map((a) => {
+    // Scatto: solo se la carta non si può lanciare normalmente (o costa meno con lo Scatto)
+    const normal = new Set(legal.filter((a) => a.type === 'cast' && !a.evoke && !a.dash).map((a) => a.iid));
+    const casts = legal.filter((a) => a.type === 'cast' && !a.evoke && !(a.dash && normal.has(a.iid))).map((a) => {
       const c = R.card(s, a.iid);
       const fx = R.spellEffects(s, a.iid, 0) || [];
       const removal = fx.some((e) => ['destroy', 'exile', 'damage', 'bounce'].includes(e.op));
@@ -111,8 +113,8 @@ export function botAction(R, s, pid) {
         const extra = addCostChoice(R, s, pid, a.iid);
         if (!extra) continue;
         const kinf = R.info(s, a.iid);
-        const kicked = !!kinf.kicker && !kinf.xSpell && !!R.planPayment(s, pid, R.manaCostOf(s, pid, a.iid) + kinf.kicker, 0, R.castCost(s, pid, a.iid), extra.sacrifice || null, a.iid);
-        return { type: 'cast', iid: a.iid, targets, x: maxX(R, s, pid, a.iid, extra.sacrifice), mode, kicked, ...extra };
+        const kicked = !!kinf.kicker && !kinf.xSpell && !!R.planPayment(s, pid, (a.dash ? kinf.dash : R.manaCostOf(s, pid, a.iid)) + kinf.kicker, 0, R.castCost(s, pid, a.iid), extra.sacrifice || null, a.iid);
+        return { type: 'cast', iid: a.iid, targets, x: a.dash ? 0 : maxX(R, s, pid, a.iid, extra.sacrifice), mode, kicked, ...(a.dash ? { dash: true } : {}), ...extra };
       }
     }
     // abilità: fedeltà dei planeswalker, equipaggiamenti e livelli delle Classi
@@ -121,7 +123,9 @@ export function botAction(R, s, pid) {
       if (!ab.effects || ab.cost.discard || ab.cost.sacrifice || ab.cost.tapCreature || ab.cost.sacSelf) continue;
       if (ab.loyalty && !(typeof ab.cost.loyalty === 'number' && ab.cost.loyalty >= 0)) continue;
       if (ab.equip && s.objects[a.iid].attachedTo) continue;
-      if (!ab.loyalty && !ab.equip && !ab.unearth && !ab.classLevel) continue;
+      if (!ab.loyalty && !ab.equip && !ab.unearth && !ab.classLevel && !ab.levelUp) continue;
+      // livellatrici: si sale solo finché serve a raggiungere l'ultima fascia
+      if (ab.levelUp && (s.objects[a.iid].levelCtr || 0) >= Math.max(0, ...(R.info(s, a.iid).levelPT || []).map((b) => b.min))) continue;
       const specs = R.targetSpecs(ab.effects);
       const fx = targetEffects(ab.effects);
       const targets = specs.map((sp, i) => pickTarget(R, s, pid, sp, fx[i], a.iid));

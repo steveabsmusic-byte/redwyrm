@@ -192,6 +192,8 @@ function parseOne(s, N1) {
   if ((m = R(`creatures you control gain (${KW_RE})(?: and (${KW_RE}))? until end of turn`))) return [{ op: 'pumpAll', p: '+0', t: '+0', kw: m[1].toLowerCase(), kw2: m[2]?.toLowerCase() }];
   if ((m = R('(other )?([A-Z][a-z]+?)s? you control get ([+-]\\d+)\\/([+-]\\d+) until end of turn', ''))) return [{ op: 'pumpAll', p: m[3], t: m[4], subtype: m[2], other: !!m[1] }];
   if ((m = R('creatures your opponents control get ([+-]\\d+)\\/([+-]\\d+) until end of turn'))) return [{ op: 'pumpAll', p: m[1], t: m[2], theirs: true }];
+  // "All creatures get -4/-4 until end of turn" (Languish): tutte le creature sul campo alla risoluzione, di ogni giocatore
+  if ((m = R('all creatures get ([+-]\\d+|[+-]X)\\/([+-]\\d+|[+-]X) until end of turn'))) return [{ op: 'pumpAll', p: m[1], t: m[2], all: true }];
   // pila
   if ((m = R(`counter (${TGT})`))) return [{ op: 'counter', target: parseTarget(m[1]) }];
   if ((m = R(`counter (${TGT}) unless its controller pays \\{(\\d+|X)\\}`))) return [{ op: 'counter', target: parseTarget(m[1]), unless: N1(m[2]) }];
@@ -527,6 +529,8 @@ function parseStatic(l) {
   if ((m = l.match(/^Enchanted creature doesn't untap during its controller's untap step$/i))) return { kind: 'attached', p: 0, t: 0, kws: ['noUntap'] };
   if ((m = l.match(/^As long as your devotion to ((?:white|blue|black|red|green)(?: and (?:white|blue|black|red|green))?) is less than (\w+), ~ isn't a creature$/i))) return { kind: 'devotionGod', colors: m[1].toLowerCase().split(' and ').map((c) => COLOR[c]), n: num(m[2]) };
   if (/^You may play an additional land on each of your turns$/i.test(l)) return { kind: 'extraLand' };
+  // "During your turn, ~ has first strike" (anche la vecchia forma "As long as it's your turn"): parola chiave solo nel turno di chi lo controlla
+  if ((m = l.match(new RegExp(`^(?:During your turn|As long as it's your turn), ~ has (${KW_RE})(?:,? and (${KW_RE}))?$`, 'i')))) return { kind: 'kwStatic', kws: [m[1], m[2]].filter(Boolean).map((x) => x.toLowerCase()), yourTurn: true };
   if (/^~ can't block$/i.test(l)) return { kind: 'selfKw', kw: 'cantBlock' };
   if (/^~ can't be blocked$/i.test(l)) return { kind: 'selfKw', kw: 'unblockable' };
   if (/^~ can't be blocked by more than one creature$/i.test(l)) return { kind: 'selfKw', kw: 'maxOneBlocker' }; // restrizione di blocco (509.1b)
@@ -647,6 +651,10 @@ export function compileCard(card) {
     if ((m = l.match(/^Kicker ((?:\{[^}]+\})+)$/i))) { out.kicker = m[1]; return; }
     if ((m = l.match(/^(Morph|Megamorph|Disguise) ((?:\{[^}]+\})+)$/i))) { out.morph = { cost: m[2], mega: /mega/i.test(m[1]), disguise: /disguise/i.test(m[1]) }; return; }
     if ((m = l.match(/^Evoke ((?:\{[^}]+\})+)$/i))) { out.evoke = m[1]; return; }
+    // Scatto (702.109a): costo alternativo; se pagato, rapidità finché resta sul campo e ritorno in mano all'inizio della prossima sottofase finale
+    if ((m = l.match(/^Dash ((?:\{[^}]+\})+)$/i))) { out.dash = m[1]; return; }
+    // Salire di livello (702.87a): "[Costo]: metti un segnalino livello su questo permanente. Attiva solo come una stregoneria"
+    if ((m = l.match(/^Level up ((?:\{[^}]+\})+)$/i))) { out.abilities.push({ cost: { mana: m[1], tap: false }, effects: [{ op: 'levelUp' }], sorcery: true, levelUp: true, text: line }); return; }
     if (/^Delve$/i.test(l)) { out.keywords.add('delve'); return; }
     if (/^If one or more \+1\/\+1 counters would be put on a creature you control, that many plus one \+1\/\+1 counters are put on it instead$/i.test(l)) { out.statics.push({ kind: 'counterPlus', n: 1 }); return; }
     if (/^If (?:one or more tokens would be created under your control|an effect would create one or more tokens under your control), (?:twice that many of those tokens are created instead|it creates twice that many of those tokens instead)$/i.test(l)) { out.statics.push({ kind: 'tokenDouble' }); return; }
@@ -829,6 +837,11 @@ export function compileCard(card) {
     const BAR = /^((?:\{[^}]+\})+): Level (\d+)$/;
     const isClass = /\bClass\b/.test(front) && lines.some((l) => BAR.test(l));
     let curLevel = 1;
+    // Carte livellatrici (711): "LEVEL N1-N2" / "LEVEL N3+" seguiti dal riquadro forza/costituzione e dalle abilità della fascia (711.2a/b);
+    // con meno segnalini livello di N1 valgono il riquadro in alto e le sole abilità fuori dalle fasce (711.4, 711.5)
+    const LVL = /^LEVEL (\d+)(?:[-–](\d+)|(\+))$/;
+    const isLeveler = !isClass && lines.some((l) => LVL.test(l)) && lines.some((l) => /^Level up /i.test(l));
+    let band = null;
     const GATED = ['triggers', 'abilities', 'statics', 'mana'];
     const snapshot = () => {
       const keep = {};
@@ -846,7 +859,19 @@ export function compileCard(card) {
         curLevel = n;
         continue;
       }
-      const snap = curLevel > 1 ? snapshot() : null;
+      const lv = isLeveler && lines[i].match(LVL);
+      if (lv) {
+        band = { min: Number(lv[1]), max: lv[3] ? null : Number(lv[2]) };
+        const pt = lines[i + 1]?.match(/^(\d+)\/(\d+)$/);
+        if (pt) { (out.levelPT ||= []).push({ ...band, p: Number(pt[1]), t: Number(pt[2]) }); i++; } else out.manual.push(lines[i]);
+        continue;
+      }
+      // parole chiave in una fascia: valgono solo con quel numero di segnalini livello
+      if (band) {
+        const kws = lines[i].replace(/\.$/, '').split(/,\s*/).map((x) => x.toLowerCase());
+        if (kws.every((k) => KEYWORDS.includes(k))) { out.statics.push({ kind: 'kwStatic', kws, lvMin: band.min, lvMax: band.max }); continue; }
+      }
+      const snap = curLevel > 1 || band ? snapshot() : null;
       const i0 = i;
       i = compileLine(i);
       if (!snap) continue;
@@ -858,9 +883,10 @@ export function compileCard(card) {
         out.manual.push(...lines.slice(i0, i + 1));
         continue;
       }
-      for (const k of GATED) for (const x of out[k].slice(snap.len[k])) x.minLevel = curLevel;
+      for (const k of GATED) for (const x of out[k].slice(snap.len[k])) { if (band) { x.lvMin = band.min; x.lvMax = band.max; } else x.minLevel = curLevel; }
     }
     if (isClass) out.isClass = true;
+    if (isLeveler) out.isLeveler = true;
   }
   function compileLine(i) {
     {
@@ -931,6 +957,24 @@ export function levelView(info, level) {
     info._lv.set(lv, { ...info, triggers: info.triggers.filter(ok), abilities: info.abilities.filter(ok), statics: info.statics.filter(ok), mana: info.mana.filter(ok) });
   }
   return info._lv.get(lv);
+}
+
+/** Le abilità di una carta livellatrice con n segnalini livello (711.2a/b): solo quelle della fascia raggiunta, più quelle fuori dalle fasce. */
+export function levelerView(info, n) {
+  if (!info?.isLeveler) return info;
+  const k = Math.max(0, n || 0);
+  info._lvl ||= new Map();
+  if (!info._lvl.has(k)) {
+    const ok = (x) => x.lvMin == null || (k >= x.lvMin && (x.lvMax == null || k <= x.lvMax));
+    info._lvl.set(k, { ...info, triggers: info.triggers.filter(ok), abilities: info.abilities.filter(ok), statics: info.statics.filter(ok), mana: info.mana.filter(ok) });
+  }
+  return info._lvl.get(k);
+}
+/** Vista delle abilità secondo lo stato del permanente (livello della Classe o segnalini livello). */
+export function viewOf(info, o) {
+  if (info?.isClass) return levelView(info, o?.classLevel);
+  if (info?.isLeveler) return levelerView(info, o?.zone === 'battlefield' ? o.levelCtr : 0);
+  return info;
 }
 
 /** Carta virtuale di una pedina (per compilarne le abilità come una carta qualsiasi). */

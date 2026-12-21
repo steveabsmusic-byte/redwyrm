@@ -1,6 +1,6 @@
 // Motore di gioco a due giocatori con regole applicate automaticamente.
 // Stato serializzabile (JSON) così la stessa partita può viaggiare in rete.
-import { compileCard, tokenCard, levelView } from './compile.js';
+import { compileCard, tokenCard, viewOf } from './compile.js';
 
 export const STEPS = ['untap', 'upkeep', 'draw', 'main1', 'combat_begin', 'attackers', 'blockers', 'damage_first', 'damage', 'combat_end', 'main2', 'end', 'cleanup'];
 const NO_PRIORITY = new Set(['untap', 'cleanup']);
@@ -77,7 +77,7 @@ export class Rules {
   }
   info(s, iid) {
     const inf = compileCard(this.card(s, iid));
-    return inf?.isClass ? levelView(inf, s.objects[iid]?.classLevel) : inf; // Classi: solo le abilità del livello raggiunto (717.2a)
+    return viewOf(inf, s.objects[iid]); // Classi (717.2a) e livellatrici (711.2): solo le abilità del livello raggiunto
   }
   /** Scartare (701.9a): dalla mano al cimitero; "Whenever you discard a card" si innesca per ogni carta (ruling di Liliana's Caress). */
   discardCard(s, iid) {
@@ -144,7 +144,11 @@ export class Rules {
     const res = { base: null, baseT: null, p: 0, t: 0, kws: [] };
     const o = s.objects[iid];
     if (!o || o.zone !== 'battlefield') return res;
-    for (const st of this.info(s, iid).statics) {
+    const inf0 = this.info(s, iid);
+    // livellatrici (711.2a/b, 711.5): forza e costituzione base della fascia raggiunta; sotto la prima fascia quelle stampate in alto
+    if (inf0.levelPT) { const lv = o.levelCtr || 0; const b = inf0.levelPT.find((x) => lv >= x.min && (x.max == null || lv <= x.max)); if (b) { res.base = b.p; res.baseT = b.t; } }
+    for (const st of inf0.statics) {
+      if (st.kind === 'kwStatic') { if (!st.yourTurn || s.active === o.controller) res.kws.push(...st.kws); continue; }
       if (st.kind === 'selfPT') {
         const n = st.count.hand ? s.players[o.controller].hand.length : this.countType(s, o.controller, `${st.count.other ? 'other ' : ''}${st.count.type}`, iid);
         res.base = n; if (!st.powerOnly) res.baseT = n;
@@ -243,7 +247,7 @@ export class Rules {
     if (zone !== 'stack') o.faceDown = false;
     o.evoked = false;
     o.zc = (o.zc || 0) + 1; // nuovo oggetto a ogni cambio di zona (400.7)
-    Object.assign(o, { age: 0, echoDue: false, unearthed: false, prevent: null, time: 0, fade: 0, classLevel: 0, renowned: false, saddled: 0 }); // "sellata" finisce se lascia il campo (702.171b)
+    Object.assign(o, { age: 0, echoDue: false, unearthed: false, prevent: null, time: 0, fade: 0, classLevel: 0, levelCtr: 0, renowned: false, saddled: 0, dashed: false }); // "sellata" finisce se lascia il campo (702.171b)
     Object.assign(o, { zone, tapped: false, damage: 0, counters: 0, regen: 0, lore: 0, monstrous: false, kicked: false, loyalty: 0, mods: [], attacking: false, blocking: null, deathtouched: false, attachedTo: null, controller: o.owner, used: {}, kwCounters: [], face: zone === 'battlefield' ? o.face : 0, chosenColor: null });
     if (zone === 'battlefield') { s.battlefield.push(iid); o.sick = true; }
     else { const arr = s.players[o.owner][zone]; if (top) arr.push(iid); else arr.unshift(iid); }
@@ -682,6 +686,7 @@ export class Rules {
     const fb = o.zone === 'graveyard' && this.info(s, iid).flashback;
     if (!(o.zone === 'hand' || o.zone === 'command' || fb || (o.zone === 'exile' && this.playableFromExile(s, pid, iid)))) return false;
     if (opt.evoke && (o.zone !== 'hand' || !this.info(s, iid).evoke)) return false;
+    if (opt.dash && (fb || !this.info(s, iid).dash)) return false; // Scatto: costo alternativo, non insieme al Flashback (118.9a)
     if (this.splitSecond(s)) return false;
     if (this.is(s, iid, 'Land')) return false;
     const instant = this.is(s, iid, 'Instant') || this.kw(s, iid, 'flash');
@@ -696,7 +701,7 @@ export class Rules {
       && !(ac.discard && s.players[pid].hand.filter((i) => i !== iid).length < ac.discard) && !(ac.life && s.players[pid].life < ac.life);
     if (ac?.discard && s.players[pid].hand.filter((i) => i !== iid).length < ac.discard) return false;
     if (ac?.life && s.players[pid].life < ac.life) return false;
-    const mc = opt.evoke ? this.info(s, iid).evoke : this.manaCostOf(s, pid, iid);
+    const mc = opt.evoke ? this.info(s, iid).evoke : opt.dash ? this.info(s, iid).dash : this.manaCostOf(s, pid, iid);
     const extra = this.castCost(s, pid, iid);
     return !!this.planPayment(s, pid, mc, 0, extra - this.delveUse(s, pid, iid, mc, 0, extra), null, iid);
   }
@@ -885,6 +890,7 @@ export class Rules {
       if (inf.morph && this.canSorcery(s, pid) && this.planPayment(s, pid, '{3}')) acts.push({ type: 'castFaceDown', iid });
       if (inf.evoke && this.castable(s, pid, iid, { evoke: true })) acts.push({ type: 'cast', iid, evoke: true });
     }
+    for (const iid of [...p.hand, ...p.command]) if (this.info(s, iid).dash && this.castable(s, pid, iid, { dash: true })) acts.push({ type: 'cast', iid, dash: true });
     for (const iid of s.battlefield) { const ob = s.objects[iid]; if (ob.controller === pid && ob.faceDown && this.planPayment(s, pid, this.db.byId.get(ob.cid) && compileCard(this.db.byId.get(ob.cid)).morph?.cost || '{99}')) acts.push({ type: 'unmorph', iid }); }
     for (const iid of p.graveyard) this.info(s, iid).abilities.forEach((ab, idx) => { if (ab.fromGy && this.canActivate(s, pid, iid, idx)) acts.push({ type: 'activate', iid, idx }); });
     for (const iid of p.hand) this.info(s, iid).abilities.forEach((ab, idx) => { if (ab.fromHand && this.canActivate(s, pid, iid, idx)) acts.push({ type: 'activate', iid, idx }); }); // Canalizzare e simili
@@ -971,7 +977,8 @@ export class Rules {
 
   cast(s, pid, a) {
     const o = s.objects[a.iid];
-    if (!o || !this.castable(s, pid, a.iid, { evoke: !!a.evoke })) return { ok: false, why: 'not_castable' };
+    if (a.evoke && a.dash) return { ok: false, why: 'not_castable' }; // un solo costo alternativo (118.9a)
+    if (!o || !this.castable(s, pid, a.iid, { evoke: !!a.evoke, dash: !!a.dash })) return { ok: false, why: 'not_castable' };
     const info = this.info(s, a.iid);
     if (info.modes && !this.validModes(s, pid, a.iid, a.mode)) return { ok: false, why: 'choose_mode' };
     const effects = this.spellEffects(s, a.iid, a.mode);
@@ -984,7 +991,7 @@ export class Rules {
     if (ac?.sacrifice && (!a.sacrifice || !this.sacrificeOptions(s, pid, ac.sacrifice, a.iid).includes(a.sacrifice))) return { ok: false, why: 'choose_sacrifice' };
     const flashback = o.zone === 'graveyard';
     const kicked = !!(a.kicked && info.kicker);
-    const mcost = (a.evoke ? info.evoke : this.manaCostOf(s, pid, a.iid)) + (kicked ? info.kicker : '');
+    const mcost = (a.evoke ? info.evoke : a.dash ? info.dash : this.manaCostOf(s, pid, a.iid)) + (kicked ? info.kicker : '');
     const extra0 = this.castCost(s, pid, a.iid);
     const delve = this.delveUse(s, pid, a.iid, mcost, x, extra0);
     const plan = this.planPayment(s, pid, mcost, x, extra0 - delve, ac?.sacrifice ? a.sacrifice : null, a.iid);
@@ -1001,7 +1008,7 @@ export class Rules {
     from.splice(from.indexOf(a.iid), 1);
     o.zone = 'stack';
     const spellLike = this.is(s, a.iid, 'Instant') || this.is(s, a.iid, 'Sorcery');
-    s.stack.push({ sid: s.nextStack++, kind: 'spell', iid: a.iid, controller: pid, effects, targets, x, mode: a.mode, manual: spellLike && !effects ? info.manual : null, flashback, kicked });
+    s.stack.push({ sid: s.nextStack++, kind: 'spell', iid: a.iid, controller: pid, effects, targets, x, mode: a.mode, manual: spellLike && !effects ? info.manual : null, flashback, kicked, ...(a.dash ? { dashed: true } : {}) });
     if (kicked) o.kicked = true;
     this.log(s, 'cast', { pid, cid: o.cid, targets });
     const top = s.stack[s.stack.length - 1];
@@ -1108,6 +1115,13 @@ export class Rules {
         this.log(s, 'resolve', { cid: o.cid });
         if (this.info(s, it.iid).aura) { const t = it.targets[0]; if (t?.iid) o.attachedTo = t.iid; }
         this.enter(s, it.iid, it.controller, { x: it.x });
+        if (it.dashed && o.zone === 'battlefield') {
+          // Scatto (702.109a): rapidità finché resta sul campo; torna in mano al proprietario all'inizio della prossima sottofase finale
+          o.dashed = true;
+          o.mods.push({ kw: 'haste' });
+          (s.delayed ||= []).push({ when: 'end', turn: s.step === 'end' || s.step === 'cleanup' ? s.turn + 1 : s.turn, controller: it.controller, source: it.iid, cid: o.cid, text: 'Dash', effects: [{ op: 'endFate', fate: 'hand', objs: [{ iid: it.iid, zc: o.zc || 0 }] }] });
+          this.log(s, 'dash', { pid: it.controller, cid: o.cid });
+        }
       } else {
         this.log(s, 'resolve', { cid: o.cid, manual: !it.effects });
         // Ripagare (702.27a): pagato → in mano mentre si risolve; con Flashback resta comunque l'esilio
@@ -1237,7 +1251,7 @@ export class Rules {
         case 'loseLifeSelf': s.players[controller].life -= n; break;
         case 'loseLifeAll': for (const p of s.players) p.life -= n; break;
         case 'pump': if (subj?.iid) s.objects[subj.iid].mods.push({ p: signed(e.p, x), t: signed(e.t, x), kw: e.kw, kw2: e.kw2, eot: true }); break;
-        case 'pumpAll': for (const iid of this.creatures(s, e.theirs ? other(controller) : controller)) if (!(e.subtype && !this.matchesWord(s, iid, e.subtype)) && !(e.other && iid === source)) s.objects[iid].mods.push({ p: signed(e.p, x), t: signed(e.t, x), kw: e.kw, kw2: e.kw2, eot: true }); break;
+        case 'pumpAll': for (const iid of e.all ? s.battlefield.filter((i) => this.is(s, i, 'Creature')) : this.creatures(s, e.theirs ? other(controller) : controller)) if (!(e.subtype && !this.matchesWord(s, iid, e.subtype)) && !(e.other && iid === source)) s.objects[iid].mods.push({ p: signed(e.p, x), t: signed(e.t, x), kw: e.kw, kw2: e.kw2, eot: true }); break;
         case 'grant': if (subj?.iid) s.objects[subj.iid].mods.push({ kw: e.kw, kw2: e.kw2, eot: true }); break;
         case 'counter': {
           const it = s.stack.find((z) => z.sid === t.stack);
@@ -1318,6 +1332,7 @@ export class Rules {
             if (mine && ob.time > 0) ob.time++; // segnalini tempo dei tuoi permanenti (scelta lecita: si può scegliere chi ha segnalini)
             else if (!mine && ob.counters < 0) ob.counters--;
             if (mine && this.is(s, iid, 'Planeswalker')) ob.loyalty = (ob.loyalty || 0) + 1;
+            if (mine && ob.levelCtr > 0) ob.levelCtr++; // segnalini livello dei tuoi permanenti
           }
           const op = s.players[other(controller)];
           if (op.poison) op.poison++;
@@ -1368,6 +1383,14 @@ export class Rules {
           me.renowned = true;
           this.log(s, 'renowned', { cid: me.cid });
           this.fire(s, 'renowned', { iid: source, pid: me.controller });
+          break;
+        }
+        case 'levelUp': {
+          // Salire di livello (702.87a): un segnalino livello; valgono i raddoppiatori di segnalini generici (122.6)
+          const me = s.objects[source];
+          if (me?.zone !== 'battlefield') break;
+          me.levelCtr = (me.levelCtr || 0) + this.counterMult(s, me.controller);
+          this.log(s, 'levelUp', { cid: me.cid, n: me.levelCtr });
           break;
         }
         case 'classLevel': {
@@ -1511,7 +1534,7 @@ export class Rules {
           const ob = s.objects[r.iid];
           if (ob?.zone !== 'battlefield' || (ob.zc || 0) !== r.zc) continue; // è già un altro oggetto (400.7)
           if (e.fate === 'sacrifice' && ob.controller !== controller) continue; // si sacrificano solo i propri permanenti
-          this.move(s, r.iid, e.fate === 'exile' ? 'exile' : 'graveyard');
+          this.move(s, r.iid, e.fate === 'exile' ? 'exile' : e.fate === 'hand' ? 'hand' : 'graveyard');
         } break;
         case 'modular': {
           const k = ctx.lki?.counters || 0;

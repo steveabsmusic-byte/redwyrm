@@ -80,8 +80,8 @@ export function roomCode() {
  * Canale di una stanza. L'host tiene lo stato vero e manda a ciascuno la propria vista;
  * l'ospite manda solo le sue intenzioni. Messaggi: hello, start, state, act, bye.
  */
-export function openRoom(code, { role, onMessage, onPresence }) {
-  const me = `${role}-${Math.random().toString(36).slice(2, 8)}`;
+export function openRoom(code, { role, onMessage, onPresence, id }) {
+  const me = `${role}-${id || Math.random().toString(36).slice(2, 8)}`;
   const ch = sb().channel(`room:${code}`, { config: { broadcast: { self: false, ack: false }, presence: { key: me } } });
   ch.on('broadcast', { event: 'msg' }, ({ payload }) => onMessage(payload));
   ch.on('presence', { event: 'sync' }, () => onPresence?.(Object.keys(ch.presenceState())));
@@ -94,7 +94,7 @@ export function openRoom(code, { role, onMessage, onPresence }) {
   return {
     ready,
     send: (payload) => ch.send({ type: 'broadcast', event: 'msg', payload }),
-    close: () => { try { ch.send({ type: 'broadcast', event: 'msg', payload: { t: 'bye' } }); } catch {} sb().removeChannel(ch); },
+    close: () => { try { ch.send({ type: 'broadcast', event: 'msg', payload: { t: 'bye', role, ...(id ? { id } : {}) } }); } catch {} sb().removeChannel(ch); },
   };
 }
 

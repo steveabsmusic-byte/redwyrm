@@ -1,4 +1,4 @@
-// Motore di gioco a due giocatori con regole applicate automaticamente.
+// Motore di gioco da 2 a 4 giocatori (Commander multigiocatore: tutti contro tutti, si attacca chi si vuole, 903.2) con regole applicate automaticamente.
 // Stato serializzabile (JSON) così la stessa partita può viaggiare in rete.
 import { compileCard, tokenCard, viewOf } from './compile.js';
 
@@ -15,7 +15,6 @@ const rnd = (n) => {
   return Math.floor(Math.random() * n);
 };
 const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = rnd(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
-const other = (pid) => (pid === 0 ? 1 : 0);
 const signed = (v, x) => parseInt(String(v).replace('X', x ?? 0), 10) || 0;
 
 // Creatura a faccia in giù (708): 2/2 senza nome, testo né colore. Travestimento: con Ward {2}.
@@ -26,7 +25,7 @@ export class Rules {
   constructor(db) { this.db = db; }
 
   // ------------------------------------------------------------- creazione
-  newGame({ decks, names = ['Giocatore 1', 'Giocatore 2'], format = 'commander', first = rnd(2) }) {
+  newGame({ decks, names = ['Giocatore 1', 'Giocatore 2'], format = 'commander', first = rnd(names.length) }) {
     const commander = ['commander', 'brawl', 'standardbrawl', 'paupercommander', 'oathbreaker'].includes(format);
     const s = {
       format, commander, objects: {}, nextId: 1, stack: [], battlefield: [], log: [], trigQueue: [],
@@ -36,7 +35,7 @@ export class Rules {
         pid, name, life: commander ? (format === 'paupercommander' ? 30 : format.includes('brawl') ? 25 : 40) : 20,
         library: [], hand: [], graveyard: [], exile: [], command: [],
         pool: emptyPool(), landsPlayed: 0, drewFromEmpty: false,
-        cmdDamage: {}, cmdCasts: {}, mulligans: 0, kept: false, lost: false, identity: [],
+        cmdDamage: {}, cmdCasts: {}, mulligans: 0, kept: false, lost: false, identity: [], turnsTaken: 0,
       })),
     };
     decks.forEach((deck, pid) => {
@@ -56,6 +55,110 @@ export class Rules {
     return iid;
   }
   log(s, type, data = {}) { s.log.push({ type, turn: s.turn, ...data }); if (s.log.length > 400) s.log.shift(); }
+
+  // ------------------------------------------------------------- giocatori (anche più di due)
+  /** Partita a più giocatori (800.1): più di due all'inizio. */
+  multi(s) { return s.players.length > 2; }
+  /** Avversari ancora in partita. */
+  opps(s, pid) { return s.players.filter((p) => p.pid !== pid && !p.lost).map((p) => p.pid); }
+  /** Il prossimo giocatore in partita nell'ordine di turno dopo pid (800.4a, 800.4h). */
+  nextAlive(s, pid) {
+    const n = s.players.length;
+    for (let k = 1; k <= n; k++) { const q = (pid + k) % n; if (!s.players[q].lost) return q; }
+    return pid;
+  }
+  /** Ordine APNAP (101.4): dal giocatore attivo in poi, nell'ordine di turno, solo chi è in partita. */
+  apnap(s) {
+    const n = s.players.length;
+    const out = [];
+    for (let k = 0; k < n; k++) { const q = (s.active + k) % n; if (!s.players[q].lost) out.push(q); }
+    return out;
+  }
+  /** Chi riceve la priorità per primo: il giocatore attivo, o se ha lasciato la partita il prossimo in ordine di turno (800.4j). */
+  firstPrio(s) { return s.players[s.active]?.lost ? this.nextAlive(s, s.active) : s.active; }
+  aliveCount(s) { return s.players.filter((p) => !p.lost).length; }
+  /** Il giocatore attaccato da una creatura (il controllore del planeswalker attaccato, 802.2a). */
+  defenderOf(s, att) {
+    const tg = s.combat?.targets?.[att];
+    if (!tg) return null;
+    if (tg.player != null) return tg.player;
+    const po = s.objects[tg.iid];
+    return po ? po.controller : null;
+  }
+  /** 800.4a: chi perde lascia la partita; se la partita continua, i suoi oggetti la lasciano con lui. */
+  leaveGame(s, pid) {
+    const p = s.players[pid];
+    if (p.left) return;
+    p.left = true;
+    if (this.aliveCount(s) < 2) return; // la partita finisce: niente da sistemare
+    if (s.step === 'mulligan') { // ha lasciato prima di cominciare: tocca al prossimo che deve ancora decidere
+      p.kept = true;
+      for (const z of ['hand', 'library', 'command']) { for (const iid of p[z]) s.objects[iid].zone = 'gone'; p[z] = []; }
+      if (s.decision?.player === pid) { s.decision = null; this.afterMulligans(s); }
+      return;
+    }
+    // gli effetti che gli davano il controllo di qualcosa finiscono
+    for (const iid of s.battlefield) {
+      const o = s.objects[iid];
+      if (o.controller === pid && o.owner !== pid && o.stolen) { o.controller = o.owner; o.mods = o.mods.filter((m) => m.controlBack == null); }
+      if (o.controller !== pid) for (const m of o.mods) if (m.controlBack === pid) m.controlBack = o.owner;
+    }
+    // gli oggetti che possiede lasciano la partita; quelli che controlla ancora vengono esiliati
+    const gone = (iid) => {
+      const o = s.objects[iid];
+      for (const a of s.battlefield) if (s.objects[a].attachedTo === iid) s.objects[a].attachedTo = null;
+      const bi = s.battlefield.indexOf(iid);
+      if (bi >= 0) s.battlefield.splice(bi, 1);
+      if (o.token) { delete s.objects[iid]; return; }
+      Object.assign(o, { zone: 'gone', attacking: false, blocking: null, attachedTo: null });
+    };
+    for (const iid of [...s.battlefield]) if (s.objects[iid].owner === pid) gone(iid);
+    for (const z of ['hand', 'library', 'graveyard', 'exile', 'command']) { for (const iid of p[z]) s.objects[iid].zone = 'gone'; p[z] = []; }
+    for (const iid of [...s.battlefield]) if (s.objects[iid].controller === pid) this.move(s, iid, 'exile');
+    // in pila: le sue magie (carte sue) se ne vanno, le sue abilità smettono di esistere
+    s.stack = s.stack.filter((it) => {
+      if (it.controller !== pid) return true;
+      if (it.kind === 'spell' && s.objects[it.iid]?.owner !== pid) { s.objects[it.iid].zone = 'temp'; this.toOwnerZone(s, it.iid, 'exile'); }
+      else if (it.kind === 'spell') s.objects[it.iid].zone = 'gone';
+      return false;
+    });
+    s.trigQueue = s.trigQueue.filter((q) => q.controller !== pid); // 800.4d
+    if (s.delayed) s.delayed = s.delayed.filter((d) => d.controller !== pid);
+    // monarca (726.4): passa al giocatore attivo, o al prossimo in ordine di turno
+    if (s.monarch === pid) s.monarch = s.active !== pid && !s.players[s.active].lost ? s.active : this.nextAlive(s, s.active === pid ? pid : s.active);
+    // combattimento: le sue creature sono uscite; il danno a lui non si assegna (800.4e)
+    if (s.combat) {
+      s.combat.attackers = s.combat.attackers.filter((a) => s.objects[a]?.zone === 'battlefield');
+      for (const k of Object.keys(s.combat.blocks)) { s.combat.blocks[k] = s.combat.blocks[k].filter((b) => s.objects[b]?.zone === 'battlefield'); if (!s.objects[k] || s.objects[k].zone !== 'battlefield') delete s.combat.blocks[k]; }
+      if (s.combat.blockQueue) s.combat.blockQueue = s.combat.blockQueue.filter((q) => q !== pid);
+    }
+    // le sue decisioni in sospeso: le scelte non si fanno, i costi non si pagano (800.4f)
+    if (s.pendingDecisions) s.pendingDecisions = s.pendingDecisions.filter((d) => d.player !== pid);
+    if (s.decision?.player === pid) {
+      const d = s.decision;
+      s.decision = null;
+      if (d.kind === 'declareBlockers') this.nextBlocker(s);
+      else if (d.kind === 'declareAttackers') { s.combat = null; s.step = 'combat_end'; this.enterStep(s); }
+      else if (d.kind === 'sacrifice' && d.pending?.length) { const nx = d.pending[0]; s.decision = { ...d, player: nx.pid, n: nx.n, what: nx.what, pending: d.pending.slice(1) }; }
+      else {
+        // 800.4f: i costi che avrebbe pagato (o scelto di pagare) non si pagano; le altre scelte non si fanno
+        const no = { payOrElse: { type: 'payOrCounter', pay: false }, payOrCounter: { type: 'payOrCounter', pay: false }, mayCost: { type: 'mayCost', yes: false }, may: { type: 'may', yes: false }, shock: { type: 'shock', pay: false } }[d.kind];
+        s.decision = d;
+        if (no) this.decide(s, pid, no);
+        else { this.closeDecision(s); if (d.rest) this.continueRest(s, d.rest); }
+      }
+    }
+    // il giro di priorità ricomincia (un suo passaggio non vale più): chi aveva la priorità la tiene, se era lui passa al prossimo
+    if (s.priority === pid) s.priority = this.nextAlive(s, pid);
+    s.passes = 0;
+    // se non resta nessun attaccante, nessuno deve più dichiarare bloccanti
+    if (s.combat && !s.combat.attackers.length && (s.decision?.kind === 'declareBlockers' || s.combat.blockQueue?.length)) {
+      s.combat.blockQueue = [];
+      if (s.decision?.kind === 'declareBlockers') { s.decision = null; this.nextBlocker(s); }
+    }
+    p.cleared = true;
+    this.log(s, 'leaves', { pid });
+  }
 
   // ------------------------------------------------------------- caratteristiche
   card(s, iid) {
@@ -247,7 +350,7 @@ export class Rules {
     if (zone !== 'stack') o.faceDown = false;
     o.evoked = false;
     o.zc = (o.zc || 0) + 1; // nuovo oggetto a ogni cambio di zona (400.7)
-    Object.assign(o, { age: 0, echoDue: false, unearthed: false, prevent: null, time: 0, fade: 0, classLevel: 0, levelCtr: 0, named: {}, renowned: false, saddled: 0, dashed: false }); // "sellata" finisce se lascia il campo (702.171b)
+    Object.assign(o, { age: 0, echoDue: false, unearthed: false, prevent: null, time: 0, fade: 0, classLevel: 0, levelCtr: 0, named: {}, renowned: false, saddled: 0, dashed: false, stolen: false }); // "sellata" finisce se lascia il campo (702.171b)
     Object.assign(o, { zone, tapped: false, damage: 0, counters: 0, regen: 0, lore: 0, monstrous: false, kicked: false, loyalty: 0, mods: [], attacking: false, blocking: null, deathtouched: false, attachedTo: null, controller: o.owner, used: {}, kwCounters: [], face: zone === 'battlefield' ? o.face : 0, chosenColor: null });
     if (zone === 'battlefield') { s.battlefield.push(iid); o.sick = true; }
     else { const arr = s.players[o.owner][zone]; if (top) arr.push(iid); else arr.unshift(iid); }
@@ -281,8 +384,8 @@ export class Rules {
     p.mulligans++;
     this.draw(s, pid, 7);
   }
-  // 103.5c: primo mulligan gratuito solo nelle partite a più giocatori e in ogni partita Brawl (qui si gioca in due)
-  toBottomCount(s, pid) { const p = s.players[pid]; return Math.max(0, p.mulligans - (/brawl/.test(s.format) ? 1 : 0)); }
+  // 800.6: nelle partite a più giocatori il primo mulligan non conta; 103.5c: lo stesso in ogni partita Brawl
+  toBottomCount(s, pid) { const p = s.players[pid]; return Math.max(0, p.mulligans - (this.multi(s) || /brawl/.test(s.format) ? 1 : 0)); }
 
   // ------------------------------------------------------------- mana
   canTap(s, iid) {
@@ -535,7 +638,9 @@ export class Rules {
   /** Mette in pila gli inneschi in attesa (prima quelli del giocatore attivo, 603.3b). */
   flushTriggers(s) {
     if (!s.trigQueue.length) return;
-    s.trigQueue.sort((a, b) => (a.controller === s.active ? 0 : 1) - (b.controller === s.active ? 0 : 1));
+    const n = s.players.length;
+    const ord = (pid) => (pid - s.active + n) % n; // APNAP (101.4)
+    s.trigQueue.sort((a, b) => ord(a.controller) - ord(b.controller));
     while (s.trigQueue.length && !s.decision && s.winner == null) {
       const q = s.trigQueue.shift();
       if (q.trig.modes && q.mode == null) {
@@ -788,7 +893,13 @@ export class Rules {
     }
   }
   /** Carte esiliate con "puoi giocarla" (impulso) ancora valide per pid. */
-  playableFromExile(s, pid, iid) { const pl = s.objects[iid]?.playable; return !!pl && pl.pid === pid && s.turn <= pl.until; }
+  playableFromExile(s, pid, iid) {
+    const pl = s.objects[iid]?.playable;
+    if (!pl || pl.pid !== pid) return false;
+    // "until the end of your next turn": fino alla fine del prossimo turno di quel giocatore (anche con più giocatori)
+    if (pl.ownTurn != null) { const tt = s.players[pid].turnsTaken || 0; return tt < pl.ownTurn || (tt === pl.ownTurn && s.active === pid); }
+    return s.turn <= pl.until;
+  }
   /** Delve (702.66): quante carte del cimitero si possono esiliare per pagare il generico. */
   delveUse(s, pid, iid, mc, x, extra) {
     if (!this.info(s, iid).keywords.has('delve')) return 0;
@@ -926,8 +1037,10 @@ export class Rules {
     if (s.winner != null) return { ok: false, why: 'game_over' };
     s.evSeq = (s.evSeq || 0) + 1;
     const d = s.decision;
+    if (s.players[pid]?.lost) return { ok: false, why: 'game_over' }; // chi ha lasciato la partita non agisce più (800.4a)
     if (a.type === 'manual') return this.manual(s, pid, a, !!d); // strumenti manuali: sempre disponibili, sempre registrati
-    if (a.type === 'concede') { s.players[pid].lost = true; this.log(s, 'lose', { pid }); this.checkWinner(s); return { ok: true }; }
+    if (s.players[pid]?.lost) return { ok: false, why: 'game_over' };
+    if (a.type === 'concede') { s.players[pid].lost = true; this.log(s, 'lose', { pid }); this.checkWinner(s); if (s.winner == null && !s.decision) this.sba(s); return { ok: true }; }
     if (d) {
       if (d.player !== pid) return { ok: false, why: 'not_your_decision' };
       const r = this.decide(s, pid, a);
@@ -1104,11 +1217,12 @@ export class Rules {
 
   pass(s, pid) {
     s.passes++;
-    if (s.passes >= 2) {
+    // 117.4: tutti i giocatori in partita passano di seguito
+    if (s.passes >= this.aliveCount(s)) {
       s.passes = 0;
-      if (s.stack.length) { this.resolveTop(s); s.priority = s.active; if (!s.decision) this.sba(s); }
+      if (s.stack.length) { this.resolveTop(s); s.priority = this.firstPrio(s); if (!s.decision) this.sba(s); }
       else this.nextStep(s);
-    } else s.priority = other(pid);
+    } else s.priority = this.nextAlive(s, pid); // 117.3d: al prossimo giocatore nell'ordine di turno
     return { ok: true };
   }
   afterAction(s) { this.sba(s); return { ok: true }; }
@@ -1202,8 +1316,8 @@ export class Rules {
             else if (who === 'creature with flying') hit = cre(iid) && this.kw(s, iid, 'flying');
             if (hit) this.dealDamage(s, source, { iid }, n);
           }
-          if (/player/.test(who)) for (const p of s.players) this.dealDamage(s, source, { player: p.pid }, n);
-          else if (who.startsWith('opponent')) this.dealDamage(s, source, { player: other(controller) }, n);
+          if (/player/.test(who)) for (const p of this.apnap(s)) this.dealDamage(s, source, { player: p }, n);
+          else if (who.startsWith('opponent')) for (const p of this.opps(s, controller)) this.dealDamage(s, source, { player: p }, n);
           break;
         }
         case 'destroy': if (subj?.iid && !this.kw(s, subj.iid, 'indestructible') && !this.useRegen(s, subj.iid)) this.move(s, subj.iid, 'graveyard'); break;
@@ -1211,7 +1325,7 @@ export class Rules {
         case 'gainControl': if (subj?.iid && s.objects[subj.iid].zone === 'battlefield') {
           const ob = s.objects[subj.iid];
           if (e.eot) ob.mods.push({ controlBack: ob.controller, eot: true });
-          ob.controller = controller; ob.sick = true;
+          ob.controller = controller; ob.sick = true; ob.stolen = true;
           if (this.info(s, subj.iid).echo) ob.echoDue = true;
           this.log(s, 'gainControl', { pid: controller, cid: ob.cid });
         } break;
@@ -1251,9 +1365,12 @@ export class Rules {
         case 'toHand': if (subj?.iid) this.move(s, subj.iid, 'hand'); break;
         case 'reanimate': if (subj?.iid) { this.move(s, subj.iid, 'battlefield'); this.enter(s, subj.iid, controller); if (e.tapped) s.objects[subj.iid].tapped = true; ctx.created = [subj.iid]; } break;
         case 'draw': this.draw(s, t ? t.player : controller, n); break;
-        case 'drawEach': for (const p of s.players) this.draw(s, p.pid, n); break;
+        case 'drawEach': for (const p of this.apnap(s)) this.draw(s, p, n); break;
         case 'discard': {
-          const who = t ? t.player : e.ref === 'eventPlayer' && ctx.eventPid != null ? ctx.eventPid : e.who === 'opponents' ? other(controller) : controller;
+          // "each opponent discards": uno alla volta, in ordine di turno
+          if (e.who === 'opponents' && !t) { this.continueRest(s, { ...rest, effects: [...this.opps(s, controller).filter((q) => q !== controller).map((q) => ({ ...e, who: 'pid', pid: q })), ...rest.effects] }); return; }
+          const who = t ? t.player : e.ref === 'eventPlayer' && ctx.eventPid != null ? ctx.eventPid : e.who === 'pid' ? e.pid : controller;
+          if (s.players[who]?.lost) break;
           const hand = s.players[who].hand;
           if (!hand.length || !n) break;
           if (hand.length <= n) { for (const i of [...hand]) this.discardCard(s, i); break; }
@@ -1264,14 +1381,14 @@ export class Rules {
         case 'gain': this.gainLife(s, controller, n); break;
         case 'loseLife': {
           s.lastLost = 0;
-          const victims = e.each ? s.players.filter((p) => p.pid !== controller) : t ? [s.players[t.player]] : e.ref === 'eventPlayer' && ctx.eventPid != null ? [s.players[ctx.eventPid]] : [];
+          const victims = e.each ? s.players.filter((p) => p.pid !== controller && !p.lost) : t ? [s.players[t.player]] : e.ref === 'eventPlayer' && ctx.eventPid != null ? [s.players[ctx.eventPid]] : [];
           for (const p of victims) { p.life -= n; s.lastLost += n; }
           break;
         }
         case 'loseLifeSelf': s.players[controller].life -= n; break;
-        case 'loseLifeAll': for (const p of s.players) p.life -= n; break;
+        case 'loseLifeAll': for (const p of s.players) if (!p.lost) p.life -= n; break;
         case 'pump': if (subj?.iid) s.objects[subj.iid].mods.push({ p: signed(e.p, x), t: signed(e.t, x), kw: e.kw, kw2: e.kw2, eot: true }); break;
-        case 'pumpAll': for (const iid of e.all ? s.battlefield.filter((i) => this.is(s, i, 'Creature')) : this.creatures(s, e.theirs ? other(controller) : controller)) if (!(e.subtype && !this.matchesWord(s, iid, e.subtype)) && !(e.other && iid === source)) s.objects[iid].mods.push({ p: signed(e.p, x), t: signed(e.t, x), kw: e.kw, kw2: e.kw2, eot: true }); break;
+        case 'pumpAll': for (const iid of e.all ? s.battlefield.filter((i) => this.is(s, i, 'Creature')) : (e.theirs ? this.opps(s, controller).flatMap((q) => this.creatures(s, q)) : this.creatures(s, controller))) if (!(e.subtype && !this.matchesWord(s, iid, e.subtype)) && !(e.other && iid === source)) s.objects[iid].mods.push({ p: signed(e.p, x), t: signed(e.t, x), kw: e.kw, kw2: e.kw2, eot: true }); break;
         case 'grant': if (subj?.iid) s.objects[subj.iid].mods.push({ kw: e.kw, kw2: e.kw2, eot: true }); break;
         case 'counter': {
           const it = s.stack.find((z) => z.sid === t.stack);
@@ -1291,14 +1408,15 @@ export class Rules {
         case 'tap': if (subj?.iid) s.objects[subj.iid].tapped = true; break;
         case 'untap': if (subj?.iid) this.untapObj(s, subj.iid); break;
         case 'untapAll': for (const iid of [...s.battlefield]) if (s.objects[iid].controller === controller && (e.what === 'permanents' || this.is(s, iid, e.what === 'lands' ? 'Land' : 'Creature'))) this.untapObj(s, iid); break;
-        case 'tapAll': for (const iid of this.creatures(s, other(controller))) s.objects[iid].tapped = true; break;
+        case 'tapAll': for (const q of this.opps(s, controller)) for (const iid of this.creatures(s, q)) s.objects[iid].tapped = true; break;
         case 'counters': if (subj?.iid && s.objects[subj.iid]?.zone === 'battlefield') s.objects[subj.iid].counters += e.minus ? -Math.abs(n) : this.plusCounters(s, subj.iid, n); break;
         case 'countersAll': for (const iid of this.creatures(s, controller)) if (!(e.other && iid === source)) s.objects[iid].counters += this.plusCounters(s, iid, n); break;
         case 'token': ctx.created = []; for (let k2 = 0; k2 < n * this.tokenMult(s, controller); k2++) ctx.created.push(this.makeToken(s, controller, e)); break;
         case 'tokenArt': ctx.created = []; for (let k2 = 0; k2 < n * this.tokenMult(s, controller); k2++) ctx.created.push(this.makeArtifactToken(s, controller, e.kind, e.tapped)); break;
         case 'unlessPays': {
           // "... a meno che quel giocatore paghi {N}": decide l'avversario (Rhystic Study, Smothering Tithe)
-          const payer = ctx.eventPid != null && ctx.eventPid !== controller ? ctx.eventPid : other(controller);
+          const payer = ctx.eventPid != null && ctx.eventPid !== controller ? ctx.eventPid : this.nextAlive(s, controller);
+          if (payer === controller || s.players[payer].lost) { this.applyEffects(s, e.then, [], controller, source, 0, ctx); break; }
           if (this.planPayment(s, payer, `{${e.n}}`)) { pause({ kind: 'payOrElse', player: payer, n: e.n, cid: s.objects[source]?.cid ?? null, then: e.then, controller, source }); return; }
           this.applyEffects(s, e.then, [], controller, source, 0, ctx);
           break;
@@ -1333,7 +1451,7 @@ export class Rules {
         }
         case 'impulse': {
           const lib = s.players[controller].library;
-          for (const i of lib.slice(0, n)) { this.move(s, i, 'exile'); s.objects[i].playable = { pid: controller, until: e.until === 'next' ? s.turn + 2 : s.turn }; }
+          for (const i of lib.slice(0, n)) { this.move(s, i, 'exile'); s.objects[i].playable = e.until === 'next' ? { pid: controller, ownTurn: (s.players[controller].turnsTaken || 0) + 1 } : { pid: controller, until: s.turn }; }
           this.log(s, 'impulse', { pid: controller, n });
           break;
         }
@@ -1355,8 +1473,7 @@ export class Rules {
             if (mine && ob.levelCtr > 0) ob.levelCtr++; // segnalini livello dei tuoi permanenti
             if (mine) for (const k of Object.keys(ob.named || {})) if (ob.named[k] > 0) ob.named = { ...ob.named, [k]: ob.named[k] + 1 }; // un segnalino di ogni tipo già presente (701.34a)
           }
-          const op = s.players[other(controller)];
-          if (op.poison) op.poison++;
+          for (const q of this.opps(s, controller)) if (s.players[q].poison) s.players[q].poison++;
           this.log(s, 'proliferate', { pid: controller });
           break;
         }
@@ -1473,7 +1590,7 @@ export class Rules {
           return;
         }
         case 'mill': {
-          const victims = t ? [t.player] : e.who === 'opponents' ? [other(controller)] : [controller];
+          const victims = t ? [t.player] : e.who === 'opponents' ? this.opps(s, controller) : [controller];
           for (const v of victims) for (let k2 = 0; k2 < n; k2++) { const iid = s.players[v].library[0]; if (iid) this.move(s, iid, 'graveyard'); }
           break;
         }
@@ -1494,7 +1611,7 @@ export class Rules {
         }
         case 'addMana': for (const c of e.mana) s.players[controller].pool[c]++; break;
         case 'sacrifice': {
-          const who = e.who === 'you' ? [controller] : e.who === 'each player' ? [s.active, other(s.active)] : t ? [t.player] : [other(controller)];
+          const who = e.who === 'you' ? [controller] : e.who === 'each player' ? this.apnap(s) : t ? [t.player] : this.apnap(s).filter((q) => q !== controller);
           const pend = [];
           for (const pid of who) {
             const opts = this.sacrificeOptions(s, pid, { what: e.what, another: e.another }, source);
@@ -1709,6 +1826,7 @@ export class Rules {
       for (const p of s.players) {
         if (!p.lost && (p.life <= 0 || p.drewFromEmpty || Object.values(p.cmdDamage).some((d) => d >= 21))) { p.lost = true; this.log(s, 'lose', { pid: p.pid }); changed = true; }
       }
+      for (const p of s.players) if (p.lost && !p.left) this.leaveGame(s, p.pid); // 800.4: la partita continua senza di lui
       if (!changed) break;
     }
     this.checkWinner(s);
@@ -1716,8 +1834,11 @@ export class Rules {
   }
   checkWinner(s) {
     for (const p of s.players) if (!p.lost && (p.poison || 0) >= 10) { p.lost = true; this.log(s, 'lose', { pid: p.pid }); } // 704.5c
+    for (const p of s.players) if (p.lost && !p.left) this.leaveGame(s, p.pid);
     const alive = s.players.filter((p) => !p.lost);
     if (alive.length === 1 && s.winner == null) { s.winner = alive[0].pid; s.decision = null; this.log(s, 'win', { pid: s.winner }); }
+    // tutti i giocatori rimasti perdono insieme: la partita è un pareggio
+    if (alive.length === 0 && s.winner == null) { s.winner = -1; s.decision = null; this.log(s, 'gameDraw', {}); }
   }
 
   // ------------------------------------------------------------- fasi e passi
@@ -1733,17 +1854,18 @@ export class Rules {
       if (s.winner != null) return;
       if (!s.decision) this.sba(s);
       if (s.decision || s.winner != null) return;
-      if (s.stack.length) { s.priority = s.active; s.passes = 0; if (s.step === 'cleanup') s.cleanupAgain = true; return; } // inneschi del passo in pila
+      if (s.stack.length) { s.priority = this.firstPrio(s); s.passes = 0; if (s.step === 'cleanup') s.cleanupAgain = true; return; } // inneschi del passo in pila
       i = STEPS.indexOf(s.step); // enterStep può aver saltato avanti (nessun attaccante)
       if (skip || NO_PRIORITY.has(s.step)) continue;
-      s.priority = s.active; s.passes = 0;
+      s.priority = this.firstPrio(s); s.passes = 0;
       return;
     }
   }
   newTurn(s) {
     s.turn++;
-    if (s.turn > 1) s.active = other(s.active);
+    if (s.turn > 1) s.active = this.nextAlive(s, s.active); // 800.4k: il turno di chi ha lasciato la partita non comincia
     s.players[s.active].landsPlayed = 0;
+    s.players[s.active].turnsTaken = (s.players[s.active].turnsTaken || 0) + 1;
     for (const iid of s.battlefield) {
       const o = s.objects[iid];
       if (o.controller !== s.active) continue;
@@ -1764,7 +1886,8 @@ export class Rules {
         for (const dl of (s.delayed || []).filter((x) => x.when === 'upkeep' && x.turn <= s.turn)) { s.delayed.splice(s.delayed.indexOf(dl), 1); this.applyEffects(s, dl.effects, [], dl.controller, dl.source, 0, {}); }
         return false;
       case 'draw':
-        if (s.turn === 1) return true; // 103.7a: in una partita a due chi inizia salta la pescata del primo turno
+        if (s.turn === 1 && !this.multi(s)) return true; // 103.7a: in una partita a due chi inizia salta la pescata del primo turno; 800.7: non a più giocatori
+        if (s.players[act].lost) return false;
         this.draw(s, act, 1); this.fire(s, 'drawStep', { pid: act }); return false;
       case 'main1':
         for (const i of [...s.battlefield]) if (s.objects[i].controller === act && this.info(s, i).chapters) this.addLore(s, i);
@@ -1772,14 +1895,16 @@ export class Rules {
         return false;
       case 'combat_begin': this.fire(s, 'beginCombat', { pid: act }); return false;
       case 'attackers': {
-        if (!this.creatures(s, act).some((i) => this.canAttack(s, i))) { s.combat = null; s.step = 'combat_end'; return false; }
+        if (s.players[act].lost || !this.creatures(s, act).some((i) => this.canAttack(s, i))) { s.combat = null; s.step = 'combat_end'; return false; }
         s.decision = { kind: 'declareAttackers', player: act };
         return false;
       }
       case 'blockers':
         if (!s.combat || !s.combat.attackers.length) return true;
-        if (!this.creatures(s, other(act)).some((b) => s.combat.attackers.some((a) => this.canBlock(s, b, a)))) { s.combat.blocks = {}; for (const att of s.combat.attackers) this.fire(s, 'unblocked', { iid: att, pid: act }); return false; }
-        s.decision = { kind: 'declareBlockers', player: other(act) };
+        // 802.4: ogni giocatore in difesa dichiara i bloccanti, in ordine APNAP; blocca solo chi attacca lui o i suoi planeswalker (509.1a)
+        s.combat.blocks = {};
+        s.combat.blockQueue = this.apnap(s).filter((q) => q !== act && this.creatures(s, q).some((b) => s.combat.attackers.some((a) => this.defenderOf(s, a) === q && this.canBlock(s, b, a))));
+        this.nextBlocker(s);
         return false;
       case 'damage_first':
         if (!s.combat) return true;
@@ -1803,7 +1928,7 @@ export class Rules {
       case 'cleanup': {
         const p = s.players[act];
         const noMax = s.battlefield.some((i) => s.objects[i].controller === act && this.info(s, i).noMaxHand);
-        if (p.hand.length > 7 && !noMax) { s.decision = { kind: 'discard', player: act, n: p.hand.length - 7 }; return false; }
+        if (p.hand.length > 7 && !noMax && !p.lost) { s.decision = { kind: 'discard', player: act, n: p.hand.length - 7 }; return false; }
         this.cleanup(s); return true;
       }
       default: return false;
@@ -1862,17 +1987,17 @@ export class Rules {
       return firstStep ? fs || ds : ds || !fs || !s.combat.firstDone;
     };
     if (firstStep) s.combat.firstDone = true;
-    const def = other(s.active);
-    const hitPlayer = new Set();
+    const hitPlayer = new Map();
     const dealt = [];
     const hit = (src, t, n) => { const d = this.dealDamage(s, src, t, n, { combat: true }); if (d > 0) dealt.push({ src, t }); return d; };
     for (const a of s.combat.attackers) {
       if (s.objects[a]?.zone !== 'battlefield' || !strikes(a)) continue;
       const tg = s.combat.targets?.[a];
-      const tgt = tg?.iid && s.objects[tg.iid]?.zone === 'battlefield' ? tg : tg?.iid ? null : { player: def };
+      // 510.1b: al giocatore o planeswalker che attacca; 800.4e: niente danno a chi ha lasciato la partita
+      const tgt = tg?.iid ? (s.objects[tg.iid]?.zone === 'battlefield' ? tg : null) : tg?.player != null && !s.players[tg.player].lost ? tg : null;
       const blockers = (s.combat.blocks[a] || []).filter((b) => s.objects[b]?.zone === 'battlefield');
       let dmg = this.power(s, a);
-      if (!(s.combat.blocks[a] || []).length) { if (tgt) { if (hit(a, tgt, dmg) > 0 && tgt.player != null) hitPlayer.add(a); } continue; }
+      if (!(s.combat.blocks[a] || []).length) { if (tgt) { if (hit(a, tgt, dmg) > 0 && tgt.player != null) hitPlayer.set(a, tgt.player); } continue; }
       for (const b of blockers) {
         if (dmg <= 0) break;
         const lethal = this.kw(s, a, 'deathtouch') ? 1 : Math.max(0, this.toughness(s, b) - s.objects[b].damage);
@@ -1880,16 +2005,47 @@ export class Rules {
         hit(a, { iid: b }, give);
         dmg -= give;
       }
-      if (dmg > 0 && this.kw(s, a, 'trample') && tgt) { if (hit(a, tgt, dmg) > 0 && tgt.player != null) hitPlayer.add(a); }
+      if (dmg > 0 && this.kw(s, a, 'trample') && tgt) { if (hit(a, tgt, dmg) > 0 && tgt.player != null) hitPlayer.set(a, tgt.player); }
     }
     for (const [a, bs] of Object.entries(s.combat.blocks)) for (const b of bs) {
       if (s.objects[b]?.zone !== 'battlefield' || !strikes(b) || s.objects[a]?.zone !== 'battlefield') continue;
       hit(b, { iid: a }, this.power(s, b));
     }
     // "that player" è il giocatore che ha subito il danno (il difensore), non chi attacca
-    for (const a of hitPlayer) this.fire(s, 'combatDamagePlayer', { iid: a, pid: def });
+    for (const [a, def] of hitPlayer) this.fire(s, 'combatDamagePlayer', { iid: a, pid: def });
     this.damageEvents(s, dealt);
     this.sba(s);
+  }
+
+  /** Prossimo giocatore in difesa che dichiara i bloccanti; quando hanno dichiarato tutti, gli inneschi del blocco (509.2-509.5). */
+  nextBlocker(s) {
+    const q = s.combat?.blockQueue || [];
+    while (q.length && s.players[q[0]].lost) q.shift();
+    if (q.length) { s.decision = { kind: 'declareBlockers', player: q.shift() }; return; }
+    if (!s.combat) return;
+    const blocks = {};
+    for (const [att, bs] of Object.entries(s.combat.blocks)) for (const b of bs) if (s.objects[b]?.zone === 'battlefield') blocks[b] = att;
+    for (const b of Object.keys(blocks)) this.fire(s, 'blocks', { iid: b, pid: s.objects[b].controller });
+    // Fiancheggiamento (702.25): ogni creatura senza fiancheggiamento che la blocca prende -1/-1
+    for (const [b, att] of Object.entries(blocks)) if (this.kw(s, att, 'flanking') && !this.kw(s, b, 'flanking')) this.queue(s, att, { ev: 'flanking', effects: [{ op: 'pump', p: '-1', t: '-1', ref: 'event' }], text: 'Flanking' }, s.objects[att].controller, { eventIid: b });
+    for (const att of Object.keys(s.combat.blocks)) if (s.combat.blocks[att].length) this.fire(s, 'becomesBlocked', { iid: att, pid: s.active });
+    for (const att of s.combat.attackers) if (!s.combat.blocks[att]?.length) this.fire(s, 'unblocked', { iid: att, pid: s.active }); // "attacks and isn't blocked"
+    if (s.step === 'blockers') { s.priority = this.firstPrio(s); s.passes = 0; }
+  }
+
+  /** Dopo i mulligan: il prossimo che deve decidere, oppure si comincia. */
+  afterMulligans(s) {
+    const nextP = s.players.find((z) => !z.kept && !z.lost);
+    if (nextP) { s.decision = { kind: 'mulligan', player: nextP.pid }; return; }
+    if (s.players[s.first].lost) s.first = this.nextAlive(s, s.first);
+        // Leyline: dalla mano iniziale direttamente sul campo
+        for (const pl of s.players) for (const i of [...pl.hand]) if (this.info(s, i).leyline) { this.move(s, i, 'battlefield'); s.objects[i].controller = pl.pid; s.objects[i].sick = false; this.log(s, 'leyline', { pid: pl.pid, cid: s.objects[i].cid }); }
+        s.active = s.first;
+        s.turn = 1;
+        s.players[s.first].turnsTaken = 1;
+        this.log(s, 'turn', { pid: s.active, turn: 1 });
+        s.step = 'untap';
+        this.nextStep(s);
   }
 
   // ------------------------------------------------------------- decisioni
@@ -1906,16 +2062,8 @@ export class Rules {
           for (const i of a.bottom) { p.hand.splice(p.hand.indexOf(i), 1); s.objects[i].zone = 'library'; p.library.push(i); }
         }
         p.kept = true;
-        const nextP = s.players.find((z) => !z.kept);
-        if (nextP) { s.decision = { kind: 'mulligan', player: nextP.pid }; return { ok: true }; }
         s.decision = null;
-        // Leyline: dalla mano iniziale direttamente sul campo
-        for (const pl of s.players) for (const i of [...pl.hand]) if (this.info(s, i).leyline) { this.move(s, i, 'battlefield'); s.objects[i].controller = pl.pid; s.objects[i].sick = false; this.log(s, 'leyline', { pid: pl.pid, cid: s.objects[i].cid }); }
-        s.active = s.first;
-        s.turn = 1;
-        this.log(s, 'turn', { pid: s.active, turn: 1 });
-        s.step = 'untap';
-        this.nextStep(s);
+        this.afterMulligans(s);
         return { ok: true };
       }
       case 'declareAttackers': {
@@ -1929,10 +2077,18 @@ export class Rules {
             const po = s.objects[tg.iid];
             if (!po || po.zone !== 'battlefield' || po.controller === pid || !this.is(s, tg.iid, 'Planeswalker')) return { ok: false, why: 'bad_attack_target' };
             targets[i] = { iid: tg.iid };
-          } else targets[i] = { player: other(pid) };
+          } else {
+            // 802.3: ogni attaccante sceglie quale avversario attacca (in due: l'unico avversario)
+            const def = tg?.player != null ? tg.player : this.opps(s, pid)[0];
+            if (def == null || def === pid || s.players[def]?.lost) return { ok: false, why: 'bad_attack_target' };
+            targets[i] = { player: def };
+          }
+          const au = this.info(s, i).attackUnless; // "can't attack unless defending player controls an Island"
+          const dp = targets[i].player ?? s.objects[targets[i].iid].controller;
+          if (au && !s.battlefield.some((b) => s.objects[b].controller === dp && this.matchesWord(s, b, au))) return { ok: false, why: 'bad_attack_target' };
         }
         s.decision = null;
-        if (!list.length) { s.combat = null; s.step = 'combat_end'; this.enterStep(s); s.priority = s.active; s.passes = 0; return { ok: true }; }
+        if (!list.length) { s.combat = null; s.step = 'combat_end'; this.enterStep(s); s.priority = this.firstPrio(s); s.passes = 0; return { ok: true }; }
         s.combat = { attackers: list, blocks: {}, targets, firstDone: false };
         for (const i of list) { const o = s.objects[i]; o.attacking = true; o.attackTarget = targets[i]; if (!this.kw(s, i, 'vigilance')) o.tapped = true; }
         this.log(s, 'attack', { pid, n: list.length });
@@ -1942,28 +2098,24 @@ export class Rules {
           const n = s.battlefield.filter((i) => s.objects[i].controller === pid && this.info(s, i).keywords.has('exalted')).length;
           if (n) { s.objects[list[0]].mods.push({ p: n, t: n, eot: true }); this.log(s, 'exalted', { pid, n }); }
         }
-        s.priority = s.active; s.passes = 0;
+        s.priority = this.firstPrio(s); s.passes = 0;
         return { ok: true };
       }
       case 'declareBlockers': {
         const blocks = a.blocks || {}; // { bloccante: attaccante }
         const byAtt = {};
         for (const [b, att] of Object.entries(blocks)) {
-          if (s.objects[b]?.controller !== pid || !s.combat.attackers.includes(att) || !this.canBlock(s, b, att)) return { ok: false, why: 'bad_block' };
+          if (s.objects[b]?.controller !== pid || !s.combat.attackers.includes(att) || this.defenderOf(s, att) !== pid || !this.canBlock(s, b, att)) return { ok: false, why: 'bad_block' };
           (byAtt[att] ||= []).push(b);
         }
         for (const [att, bs] of Object.entries(byAtt)) if (this.kw(s, att, 'menace') && bs.length < 2) return { ok: false, why: 'menace' };
         for (const [att, bs] of Object.entries(byAtt)) if (this.kw(s, att, 'maxOneBlocker') && bs.length > 1) return { ok: false, why: 'max_one_blocker' }; // "can't be blocked by more than one creature" (509.1b)
-        s.combat.blocks = byAtt;
+        Object.assign(s.combat.blocks, byAtt);
         for (const [b, att] of Object.entries(blocks)) s.objects[b].blocking = att;
+        (s.combat.declared ||= []).push(...Object.keys(blocks));
         s.decision = null;
         this.log(s, 'block', { pid, n: Object.keys(blocks).length });
-        for (const b of Object.keys(blocks)) this.fire(s, 'blocks', { iid: b, pid });
-        // Fiancheggiamento (702.25): ogni creatura senza fiancheggiamento che la blocca prende -1/-1
-        for (const [b, att] of Object.entries(blocks)) if (this.kw(s, att, 'flanking') && !this.kw(s, b, 'flanking')) this.queue(s, att, { ev: 'flanking', effects: [{ op: 'pump', p: '-1', t: '-1', ref: 'event' }], text: 'Flanking' }, s.objects[att].controller, { eventIid: b });
-        for (const att of Object.keys(byAtt)) this.fire(s, 'becomesBlocked', { iid: att, pid: s.active });
-        for (const att of s.combat.attackers) if (!byAtt[att]) this.fire(s, 'unblocked', { iid: att, pid: s.active }); // "attacks and isn't blocked"
-        s.priority = s.active; s.passes = 0;
+        this.nextBlocker(s);
         return { ok: true };
       }
       case 'mayCost': {
@@ -2052,7 +2204,7 @@ export class Rules {
         this.wardCheck(s, d.item);
         this.log(s, 'trigger', { pid, cid: d.item.cid, name: d.item.tokenName });
         s.decision = null;
-        s.priority = s.active; s.passes = 0;
+        s.priority = this.firstPrio(s); s.passes = 0;
         return { ok: true };
       }
       case 'discard': {
@@ -2062,7 +2214,7 @@ export class Rules {
         s.decision = null;
         this.cleanup(s);
         // 514.3a: se qualcosa si è innescato, gli inneschi vanno in pila, il giocatore attivo riceve priorità e poi segue un'altra sottofase di cancellazione
-        s.priority = s.active; s.passes = 0;
+        s.priority = this.firstPrio(s); s.passes = 0;
         this.sba(s);
         if (s.decision || s.stack.length) { s.cleanupAgain = true; return { ok: true }; }
         this.nextStep(s);
@@ -2147,7 +2299,7 @@ export class Rules {
       case 'manualResolve': {
         if (a.type !== 'done') return { ok: false, why: 'bad' };
         this.closeDecision(s);
-        s.priority = s.active; s.passes = 0;
+        s.priority = this.firstPrio(s); s.passes = 0;
         this.continueRest(s, d.rest);
         return { ok: true };
       }
@@ -2186,11 +2338,11 @@ export class Rules {
   /** Vista per un giocatore: la mano e il grimorio dell'avversario sono nascosti. */
   view(s, pid) {
     const v = JSON.parse(JSON.stringify(s));
-    const opp = other(pid);
     const d = s.decision;
     const seen = new Set(d?.player === pid ? (d.kind === 'scry' ? d.iids : d.kind === 'search' ? [...d.options.map((o) => o.iid), ...(d.dig || [])] : []) : []);
     for (const iid of Object.keys(v.objects)) if (v.objects[iid].faceDown && v.objects[iid].controller !== pid) v.objects[iid] = { ...v.objects[iid], cid: null, token: s.objects[iid].faceDown === 'disguise' ? FACE_DOWN_DISGUISE : FACE_DOWN };
-    for (const iid of [...v.players[opp].hand, ...v.players[opp].library, ...v.players[pid].library]) if (!seen.has(iid)) v.objects[iid] = { iid, hidden: true, owner: v.objects[iid].owner, zone: v.objects[iid].zone };
+    const hide = v.players.flatMap((p) => (p.pid === pid ? p.library : [...p.hand, ...p.library]));
+    for (const iid of hide) if (!seen.has(iid)) v.objects[iid] = { iid, hidden: true, owner: v.objects[iid].owner, zone: v.objects[iid].zone };
     if (v.decision && v.decision.player !== pid) {
       if (v.decision.kind === 'scry') v.decision.iids = v.decision.iids.map(() => null);
       if (v.decision.kind === 'search') v.decision.options = [];

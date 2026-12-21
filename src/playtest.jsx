@@ -14,6 +14,7 @@ export function PlaytestView({ engine, deck, ltext, t, onBack, onOpen }) {
   const [sel, setSel] = useState(null); // { key, zone }
   const [bottomSel, setBottomSel] = useState([]);
   const [arena, setArena] = useState(false);
+  const [arenaN, setArenaN] = useState(() => (P.defaultMultiplayer(deck.format) ? 4 : 2)); // giocatori al tavolo: 2, 3 o 4
   const R = useMemo(() => new Rules(engine), [engine]);
   const [note, setNote] = useState('');
   const [sim, setSim] = useState(null);
@@ -76,14 +77,19 @@ export function PlaytestView({ engine, deck, ltext, t, onBack, onOpen }) {
 
   if (arena) {
     const d = { cards: deck.cards, commander: deck.commander };
+    const np = Math.max(2, Math.min(4, arena === true ? 2 : arena));
+    // contro uno o più bot (Commander multigiocatore fino a 4): ogni bot gioca lo stesso mazzo
     return <Match R={R} engine={engine} ltext={ltext} t={t} onOpen={onOpen} onExit={() => setArena(false)}
-      game={{ mode: 'bot', format: deck.format, decks: [d, d], names: [t('youLabel'), `Bot · ${deck.name}`] }} />;
+      game={{ mode: 'bot', format: deck.format, decks: Array(np).fill(d), names: [t('youLabel'), ...Array.from({ length: np - 1 }, (_, k) => (np > 2 ? `Bot ${k + 1}` : `Bot · ${deck.name}`))] }} />;
   }
   return (
     <div className="view playtest">
       <button className="link back" onClick={onBack}>← {t('back')}</button>
       <h1 className="view-title">{t('playtest')} · {deck.name}</h1>
-      <button className="btn primary arena-go" onClick={() => setArena(true)}>⚔ {t('playArena')}</button>
+      <div className="arena-go-row">
+        <button className="btn primary arena-go" onClick={() => setArena(arenaN)}>⚔ {t('playArena')}</button>
+        <div className="row wrap seg">{[2, 3, 4].map((k) => <button key={k} className={`chip ${arenaN === k ? 'on' : ''}`} onClick={() => setArenaN(k)}>{t('playersN', { n: k })}</button>)}</div>
+      </div>
 
       <div className="pt-bar">
         <span>{t('turn')} <b>{g.turn}</b></span>

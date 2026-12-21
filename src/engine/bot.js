@@ -1,5 +1,6 @@
 // Bot: sceglie un'azione legale per il giocatore pid. Euristiche semplici e leggibili.
-const other = (pid) => (pid === 0 ? 1 : 0);
+/** L'avversario da colpire: quello con meno punti vita (a parità, il primo nell'ordine di turno). */
+const focusOpp = (R, s, pid) => R.opps(s, pid).sort((a, b) => s.players[a].life - s.players[b].life)[0];
 const HARM = ['destroy', 'exile', 'damage', 'bounce', 'tap', 'counter', 'loseLife', 'discard', 'mill', 'sacrifice'];
 
 export function botAction(R, s, pid) {
@@ -9,7 +10,7 @@ export function botAction(R, s, pid) {
     if (d.player !== pid) return null;
     switch (d.kind) {
       case 'mulligan': return mulliganChoice(R, s, pid);
-      case 'declareAttackers': return { type: 'declareAttackers', attackers: chooseAttackers(R, s, pid) };
+      case 'declareAttackers': { const atk = chooseAttackers(R, s, pid); return { type: 'declareAttackers', attackers: atk.list, targets: atk.targets }; }
       case 'declareBlockers': return { type: 'declareBlockers', blocks: chooseBlocks(R, s, pid) };
       case 'chooseTargets': {
         const fx = targetEffects(d.item.effects);
@@ -210,8 +211,9 @@ function pickTarget(R, s, pid, spec, effect, source) {
   }
   if (op === 'damage') {
     const n = typeof effect.n === 'number' ? effect.n : 1;
-    const opp = s.players[other(pid)];
-    if (pool.some((t) => t.player === opp.pid) && opp.life <= n) return { player: opp.pid };
+    const lethal = pool.find((t) => t.player != null && t.player !== pid && s.players[t.player].life <= n);
+    if (lethal) return lethal;
+    const opp = s.players[focusOpp(R, s, pid) ?? pid];
     const killable = pool.filter((t) => t.iid && R.is(s, t.iid, 'Creature') && R.toughness(s, t.iid) - s.objects[t.iid].damage <= n).sort((a, b) => value(R, s, b.iid) - value(R, s, a.iid));
     if (killable.length) return killable[0];
     return pool.find((t) => t.player === opp.pid) || pool[0];
@@ -237,21 +239,29 @@ function mulliganChoice(R, s, pid) {
 }
 
 function chooseAttackers(R, s, pid) {
-  const opp = other(pid);
-  const mineC = R.creatures(s, pid).filter((i) => R.canAttack(s, i));
+  // più avversari: si attacca quello con meno punti vita (802.3: ogni attaccante sceglie chi attaccare)
+  const opp = focusOpp(R, s, pid);
+  if (opp == null) return { list: [], targets: {} };
+  const au = (i) => R.info(s, i).attackUnless;
+  const mineC = R.creatures(s, pid).filter((i) => R.canAttack(s, i) && (!au(i) || s.battlefield.some((b) => s.objects[b].controller === opp && R.matchesWord(s, b, au(i)))));
   const blockers = R.creatures(s, opp).filter((i) => !s.objects[i].tapped);
-  if (!blockers.length) return mineC.filter((i) => R.power(s, i) > 0 || R.kw(s, i, 'mustAttack'));
-  return mineC.filter((a) => {
+  const pickList = () => (!blockers.length ? mineC.filter((i) => R.power(s, i) > 0 || R.kw(s, i, 'mustAttack')) : mineC.filter((a) => {
     if (R.kw(s, a, 'mustAttack')) return true;
     if (R.power(s, a) <= 0) return false;
     const can = blockers.filter((b) => R.canBlock(s, b, a));
     if (!can.length) return true;
     return !can.some((b) => R.power(s, b) >= R.toughness(s, a) && (R.power(s, a) < R.toughness(s, b) || R.kw(s, b, 'indestructible')));
-  });
+  }));
+  const list = pickList();
+  // chi deve attaccare per forza ma non può attaccare quell'avversario: un altro avversario valido
+  const must = R.creatures(s, pid).filter((i) => R.canAttack(s, i) && R.kw(s, i, 'mustAttack') && !list.includes(i));
+  const targets = Object.fromEntries(list.map((i) => [i, { player: opp }]));
+  for (const i of must) { const o2 = R.opps(s, pid).find((q) => !au(i) || s.battlefield.some((b) => s.objects[b].controller === q && R.matchesWord(s, b, au(i)))); if (o2 != null) { list.push(i); targets[i] = { player: o2 }; } }
+  return { list, targets };
 }
 
 function chooseBlocks(R, s, pid) {
-  const atts = [...s.combat.attackers].sort((a, b) => R.power(s, b) - R.power(s, a));
+  const atts = s.combat.attackers.filter((a) => R.defenderOf(s, a) === pid).sort((a, b) => R.power(s, b) - R.power(s, a));
   const free = R.creatures(s, pid).filter((i) => !s.objects[i].tapped);
   const blocks = {};
   let incoming = atts.reduce((a, i) => a + R.power(s, i), 0);

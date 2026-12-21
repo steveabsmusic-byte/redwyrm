@@ -6,9 +6,8 @@
 export const KEYWORDS = ['flying', 'reach', 'vigilance', 'haste', 'defender', 'first strike', 'double strike', 'deathtouch', 'lifelink', 'trample', 'menace', 'indestructible', 'flash', 'hexproof', 'prowess', 'shroud'];
 // parole chiave che il motore conosce ma che non sono "evergreen": di mazzo (partner), di colore (devoid) o di costo (convoke, improvise, affinity)
 export const EXTRA_KW = ['changeling', 'devoid', 'partner', 'convoke', 'improvise', 'affinity for artifacts', 'choose a background', 'friends forever', 'doctor\'s companion', 'infect', 'split second', 'wither',
-  'shadow', 'fear', 'intimidate', 'horsemanship', 'swampwalk', 'islandwalk', 'forestwalk', 'mountainwalk', 'plainswalk', 'exalted', 'persist', 'undying', 'storm', 'skulk', 'flanking',
-  // Miriade (702.116a): copie solo "for each opponent other than the defending player": nella partita a due del motore non ce ne sono, quindi nessun effetto
-  'myriad'];
+  'shadow', 'fear', 'intimidate', 'horsemanship', 'swampwalk', 'islandwalk', 'forestwalk', 'mountainwalk', 'plainswalk', 'exalted', 'persist', 'undying', 'storm', 'skulk', 'flanking'];
+// Miriade (702.116a) crea copie "for each opponent other than the defending player": con più giocatori servirebbero copie di pedine, resta manuale
 const NUM = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
 const num = (s) => (s == null ? null : /^\d+$/.test(s) ? Number(s) : s.toLowerCase() === 'x' ? 'X' : NUM[s.toLowerCase()] ?? null);
 const COLOR = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G', colorless: 'C' };

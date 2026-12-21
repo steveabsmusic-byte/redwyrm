@@ -1,5 +1,5 @@
 // Tavolo da gioco in stile Arena: contro il bot (in locale) o contro un amico (stanza online).
-import React, { useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Rules, STEPS } from './engine/game.js';
 import { botAction } from './engine/bot.js';
 import { compileCard, viewOf } from './engine/compile.js';
@@ -16,7 +16,10 @@ export function PlayView({ engine, decks, ltext, t, onOpen }) {
   const R = useMemo(() => new Rules(engine), [engine]);
   const playable = decks.filter((d) => deckCount(d) > 0);
   const [mine, setMine] = useState(() => playable[0]?.id || '');
-  const [bot, setBot] = useState('');
+  const [nPlayers, setNPlayers] = useState(2); // contro i bot: da 2 a 4 giocatori (Commander multigiocatore)
+  const [botDecks, setBotDecks] = useState(['', '', '']);
+  const [seats, setSeats] = useState(2); // stanza online: posti totali
+  const [fillBots, setFillBots] = useState(true);
   const [game, setGame] = useState(null); // { mode:'bot'|'host'|'guest', ... }
   const [code, setCode] = useState('');
   const [err, setErr] = useState('');
@@ -29,15 +32,17 @@ export function PlayView({ engine, decks, ltext, t, onOpen }) {
   const deckOf = (id) => playable.find((d) => d.id === id) || playable[0];
   const me = name || 'Mago';
   const startBot = () => {
-    const a = deckOf(mine), b = bot ? deckOf(bot) : a;
-    setGame({ mode: 'bot', format: a.format, decks: [a, b], names: [me, `Bot · ${b.name}`] });
+    const a = deckOf(mine);
+    const bs = Array.from({ length: nPlayers - 1 }, (_, k) => (botDecks[k] ? deckOf(botDecks[k]) : a));
+    setGame({ mode: 'bot', format: a.format, decks: [a, ...bs], names: [me, ...bs.map((b, k) => (nPlayers > 2 ? `Bot ${k + 1} · ${b.name}` : `Bot · ${b.name}`))] });
   };
-  const host = () => { setErr(''); setGame({ mode: 'host', code: roomCode(), deck: deckOf(mine), name: me }); };
+  const host = () => { setErr(''); setGame({ mode: 'host', code: roomCode(), deck: deckOf(mine), name: me, seats, fillBots, botDeck: deckOf(mine) }); };
   const join = () => {
     const c = code.trim().toUpperCase();
     if (c.length !== 6) return;
     setErr(''); setGame({ mode: 'guest', code: c, deck: deckOf(mine), name: me });
   };
+  const NSel = ({ v, on }) => <div className="row wrap seg">{[2, 3, 4].map((k) => <button key={k} className={`chip ${v === k ? 'on' : ''}`} onClick={() => on(k)}>{t('playersN', { n: k })}</button>)}</div>;
   return (
     <div className="view play-lobby">
       <h1 className="view-title">{t('playTitle')}</h1>
@@ -51,17 +56,25 @@ export function PlayView({ engine, decks, ltext, t, onOpen }) {
       </div>
       <div className="panel">
         <h3>🤖 {t('vsBot')}</h3>
-        <label className="field"><span>{t('botDeck')}</span>
-          <select value={bot} onChange={(e) => setBot(e.target.value)}>
-            <option value="">{t('sameDeck')}</option>
-            {playable.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-          </select>
-        </label>
+        <span className="field"><span>{t('players')}</span></span>
+        <NSel v={nPlayers} on={setNPlayers} />
+        {Array.from({ length: nPlayers - 1 }, (_, k) => (
+          <label key={k} className="field"><span>{nPlayers > 2 ? `${t('botDeck')} ${k + 1}` : t('botDeck')}</span>
+            <select value={botDecks[k]} onChange={(e) => setBotDecks(botDecks.map((x, z) => (z === k ? e.target.value : x)))}>
+              <option value="">{t('sameDeck')}</option>
+              {playable.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+            </select>
+          </label>
+        ))}
+        {nPlayers > 2 && <p className="hint">{t('multiRules')}</p>}
         <button className="btn primary wide" onClick={startBot}>⚔ {t('vsBot')}</button>
       </div>
       <div className="panel">
         <h3>🍺 {t('vsFriend')}</h3>
         <p className="hint">{t('online')}</p>
+        <span className="field"><span>{t('players')}</span></span>
+        <NSel v={seats} on={setSeats} />
+        {seats > 2 && <label className="check"><input type="checkbox" checked={fillBots} onChange={(e) => setFillBots(e.target.checked)} /> {t('fillBots')}</label>}
         <button className="btn wide" onClick={host}>{t('createRoom')}</button>
         <div className="row join">
           <input value={code} maxLength={6} placeholder={t('roomCode')} onChange={(e) => setCode(e.target.value.toUpperCase())} autoCapitalize="characters" autoCorrect="off" />
@@ -74,23 +87,46 @@ export function PlayView({ engine, decks, ltext, t, onOpen }) {
 }
 
 // ================================================================= partita (locale o online)
+// game.mode: 'bot' (tu al posto 0, bot negli altri), 'host' (tu al posto 0, amici e bot negli altri), 'guest' (il posto lo assegna l'host)
 export function Match({ R, engine, ltext, t, onOpen, game, onExit }) {
   const sRef = useRef(null); // stato vero (bot e host)
   const [view, setView] = useState(null); // vista del giocatore locale
   const [status, setStatus] = useState(game.mode === 'bot' ? 'play' : 'connecting');
-  const [, force] = useReducer((x) => x + 1, 0);
   const room = useRef(null);
-  const guestDeck = useRef(null);
-  const me = game.mode === 'guest' ? 1 : 0;
+  const guests = useRef(new Map()); // host: id → { seat, deck, name }
+  const [lobby, setLobby] = useState([]); // host: chi è entrato
+  const [seat, setSeat] = useState(game.mode === 'guest' ? null : 0);
+  // id stabile per stanza: ricaricando la pagina si riprende lo stesso posto
+  const myId = useRef((() => { const k = `rw-room-${game.code}`; try { const v = sessionStorage.getItem(k); if (v) return v; const n = Math.random().toString(36).slice(2, 10); sessionStorage.setItem(k, n); return n; } catch { return Math.random().toString(36).slice(2, 10); } })());
+  const missing = useRef(new Map()); // host: ospiti spariti dalla presenza → da quando
+  const bots = useRef(game.mode === 'bot' ? (game.bots || game.decks.map((_, k) => k).filter((k) => k > 0)) : []);
+  const me = seat ?? 0;
+  const seatRef = useRef(seat);
+  useEffect(() => { seatRef.current = seat; }, [seat]);
 
   const publish = () => {
     const s = sRef.current;
     setView(R.view(s, 0));
-    if (game.mode === 'host') room.current?.send({ t: 'state', v: R.view(s, 1) });
+    if (game.mode === 'host') for (const g of guests.current.values()) room.current?.send({ t: 'state', seat: g.seat, v: R.view(s, g.seat) });
   };
   const newLocal = () => {
     sRef.current = R.newGame({ decks: game.decks, names: game.names, format: game.format });
     publish();
+  };
+  /** Host: tutti i posti (tu, gli amici entrati, poi i bot se richiesti) e via. */
+  const hostStart = () => {
+    const total = Math.max(2, Math.min(4, game.seats || 2));
+    const list = [...guests.current.values()].sort((a, b) => a.seat - b.seat);
+    const decks = [game.deck], names = [game.name];
+    const seatOf = new Map();
+    for (const g of list) { seatOf.set(g, decks.length); decks.push(g.deck); names.push(g.name); }
+    const b = [];
+    if (game.fillBots) while (decks.length < total) { b.push(decks.length); decks.push(game.botDeck || game.deck); names.push(`Bot · ${(game.botDeck || game.deck).name || ''}`.trim()); }
+    if (decks.length < 2) return;
+    for (const [g, k] of seatOf) { g.seat = k; room.current?.send({ t: 'seat', id: g.id, seat: k }); }
+    bots.current = b;
+    sRef.current = R.newGame({ decks, names, format: game.deck.format });
+    setStatus('play'); publish();
   };
 
   useEffect(() => {
@@ -98,54 +134,85 @@ export function Match({ R, engine, ltext, t, onOpen, game, onExit }) {
     let alive = true;
     const r = openRoom(game.code, {
       role: game.mode,
+      id: myId.current,
+      // host: un ospite che chiude la scheda non manda "bye": se sparisce dalla presenza per 20 secondi abbandona la partita
+      onPresence: (keys) => {
+        if (game.mode !== 'host' || !alive) return;
+        const now = Date.now();
+        for (const g of guests.current.values()) {
+          if (keys.includes(`guest-${g.id}`)) { missing.current.delete(g.id); continue; }
+          if (!missing.current.has(g.id)) missing.current.set(g.id, now);
+        }
+      },
       onMessage: (m) => {
         if (!alive) return;
         if (game.mode === 'host') {
-          if (m.t === 'hello' && !sRef.current) {
-            guestDeck.current = m.deck;
-            sRef.current = R.newGame({ decks: [game.deck, m.deck], names: [game.name, m.name], format: game.deck.format });
-            setStatus('play'); publish();
-          } else if (m.t === 'hello' && sRef.current) publish(); // riconnessione
-          else if (m.t === 'act' && sRef.current) { R.act(sRef.current, 1, m.a); publish(); }
-          else if (m.t === 'rematch' && guestDeck.current) { sRef.current = R.newGame({ decks: [game.deck, guestDeck.current], names: sRef.current.players.map((p) => p.name), format: game.deck.format }); publish(); }
-          else if (m.t === 'bye') setStatus('left');
+          const g = m.id ? guests.current.get(m.id) : null;
+          if (m.t === 'hello') {
+            if (g) { room.current?.send({ t: 'seat', id: m.id, seat: g.seat }); if (sRef.current) publish(); return; } // riconnessione
+            const total = Math.max(2, Math.min(4, game.seats || 2));
+            if (sRef.current || guests.current.size >= total - 1) { room.current?.send({ t: 'full', id: m.id }); return; }
+            const ng = { id: m.id, seat: guests.current.size + 1, deck: m.deck, name: m.name || `Mago ${guests.current.size + 1}` };
+            guests.current.set(m.id, ng);
+            room.current?.send({ t: 'seat', id: m.id, seat: ng.seat });
+            setLobby([...guests.current.values()].map((x) => x.name));
+            // in due, come prima: si parte appena entra l'amico
+            if (total === 2) hostStart();
+          } else if (m.t === 'act' && g && sRef.current && !g.gone) { R.act(sRef.current, g.seat, m.a); publish(); }
+          else if (m.t === 'rematch' && g && sRef.current && sRef.current.winner != null) rematch();
+          else if (m.t === 'bye' && g) guestGone(g);
         } else {
-          if (m.t === 'state') { setView(m.v); setStatus('play'); }
-          else if (m.t === 'bye') setStatus('left');
+          if (m.t === 'seat' && m.id === myId.current) { seatRef.current = m.seat; setSeat(m.seat); setStatus((st) => (st === 'connecting' ? 'joined' : st)); }
+          else if (m.t === 'full' && m.id === myId.current) setStatus('full');
+          else if (m.t === 'state' && m.seat === seatRef.current) { setView(m.v); setStatus('play'); }
+          else if (m.t === 'bye' && (m.role === 'host' || (!m.role && !m.id))) setStatus('left'); // l'host ha lasciato la stanza
         }
       },
     });
     room.current = r;
     r.ready.then(() => {
       if (game.mode === 'guest') {
-        const hello = () => r.send({ t: 'hello', deck: { cards: game.deck.cards, commander: game.deck.commander, format: game.deck.format }, name: game.name });
+        const hello = () => r.send({ t: 'hello', id: myId.current, deck: { cards: game.deck.cards, commander: game.deck.commander, format: game.deck.format }, name: game.name });
         hello();
-        const iv = setInterval(() => { if (!alive || sRef.current || view) return clearInterval(iv); hello(); }, 2500);
+        const iv = setInterval(() => { if (!alive || seatRef.current != null) return clearInterval(iv); hello(); }, 2500);
         setTimeout(() => clearInterval(iv), 30000);
       } else setStatus('waiting');
     }).catch(() => alive && setStatus('error'));
-    return () => { alive = false; r.close(); };
+    // controllo periodico degli ospiti spariti dalla presenza
+    const iv2 = game.mode === 'host' ? setInterval(() => {
+      for (const [id, since] of missing.current) { const g = guests.current.get(id); if (g && Date.now() - since > 20000) { missing.current.delete(id); guestGone(g); } }
+    }, 5000) : null;
+    return () => { alive = false; if (iv2) clearInterval(iv2); r.close(); };
   }, []); // eslint-disable-line
-
-  // il guest smette di salutare appena arriva lo stato
-  useEffect(() => { if (view && game.mode === 'guest') sRef.current = true; }, [view]); // eslint-disable-line
+  /** Host: un ospite se ne va. Prima della partita libera il posto; durante abbandona (e al prossimo rematch il posto va a un bot). */
+  const guestGone = (g) => {
+    if (!sRef.current) {
+      guests.current.delete(g.id);
+      [...guests.current.values()].forEach((x, k) => { x.seat = k + 1; room.current?.send({ t: 'seat', id: x.id, seat: x.seat }); });
+      setLobby([...guests.current.values()].map((x) => x.name));
+      return;
+    }
+    g.gone = true;
+    if (!sRef.current.players[g.seat]?.lost) { R.act(sRef.current, g.seat, { type: 'concede' }); publish(); }
+    if (sRef.current.players.length === 2) setStatus('left');
+  };
 
   const act = (a) => {
-    if (game.mode === 'guest') { room.current?.send({ t: 'act', a }); return; }
+    if (game.mode === 'guest') { room.current?.send({ t: a.type === 'rematch' ? 'rematch' : 'act', id: myId.current, a }); return; }
     const r = R.act(sRef.current, 0, a);
     publish();
     return r;
   };
 
-  // turno del bot
+  // turni dei bot (in locale o sull'host)
   useEffect(() => {
-    if (game.mode !== 'bot' || !view) return undefined;
+    if (game.mode === 'guest' || !view || !sRef.current) return undefined;
     const s = sRef.current;
     const who = s.decision ? s.decision.player : s.priority;
-    if (s.winner != null || who !== 1) return undefined;
+    if (s.winner != null || !bots.current.includes(who)) return undefined;
     const id = setTimeout(() => {
-      const a = botAction(R, s, 1);
-      if (a) { const r = R.act(s, 1, a); if (!r.ok) R.act(s, 1, { type: 'pass' }); }
+      const a = botAction(R, s, who);
+      if (a) { const r = R.act(s, who, a); if (!r.ok) R.act(s, who, s.decision ? { type: 'done' } : { type: 'pass' }); } else R.act(s, who, { type: 'pass' });
       publish();
     }, s.stack.length || s.decision ? 650 : 280);
     return () => clearTimeout(id);
@@ -153,16 +220,35 @@ export function Match({ R, engine, ltext, t, onOpen, game, onExit }) {
 
   const rematch = () => {
     if (game.mode === 'bot') newLocal();
-    else if (game.mode === 'host') { sRef.current = R.newGame({ decks: [game.deck, guestDeck.current], names: sRef.current.players.map((p) => p.name), format: game.deck.format }); publish(); }
-    else room.current?.send({ t: 'rematch' });
+    else if (game.mode === 'host') {
+      const old = sRef.current;
+      const guestAt = (pid) => [...guests.current.values()].find((g) => g.seat === pid && !g.gone);
+      // i posti degli ospiti usciti passano a un bot
+      bots.current = old.players.map((p) => p.pid).filter((pid) => pid !== 0 && !guestAt(pid));
+      const decks = old.players.map((p) => (p.pid === 0 ? game.deck : guestAt(p.pid)?.deck || game.botDeck || game.deck));
+      const names = old.players.map((p) => (p.pid === 0 || guestAt(p.pid) ? p.name : `Bot · ${(game.botDeck || game.deck).name || ''}`.trim()));
+      sRef.current = R.newGame({ decks, names, format: game.deck.format }); publish();
+    }
+    else room.current?.send({ t: 'rematch', id: myId.current });
   };
 
   if (status !== 'play' || !view) {
+    const total = Math.max(2, Math.min(4, game.seats || 2));
     return (
       <div className="view play-lobby">
         <button className="btn ghost" onClick={onExit}>← {t('back')}</button>
-        {status === 'waiting' && (<div className="panel room-wait"><p>{t('roomCode')}</p><div className="room-code">{game.code}</div><p className="hint">{t('roomWait')}</p></div>)}
+        {status === 'waiting' && (
+          <div className="panel room-wait">
+            <p>{t('roomCode')}</p><div className="room-code">{game.code}</div><p className="hint">{t(total > 2 ? 'roomWaitMulti' : 'roomWait')}</p>
+            {total > 2 && <>
+              <p className="seats">{t('seatsN', { n: lobby.length + 1, m: total })}: {[game.name, ...lobby].join(' · ')}</p>
+              <button className="btn primary wide" disabled={!lobby.length} onClick={hostStart}>⚔ {t('startGame')}{game.fillBots && lobby.length + 1 < total ? ` · ${t('withBots', { n: total - lobby.length - 1 })}` : ''}</button>
+            </>}
+          </div>
+        )}
         {status === 'connecting' && <p className="hint">{t('waiting')}</p>}
+        {status === 'joined' && <p className="hint">{t('waitHost')}</p>}
+        {status === 'full' && <p className="err">{t('roomNotFound')}</p>}
         {status === 'error' && <p className="err">{t('cloudError')}</p>}
         {status === 'left' && <p className="err">{t('opponentLeft')}</p>}
       </div>
@@ -176,14 +262,21 @@ export function Match({ R, engine, ltext, t, onOpen, game, onExit }) {
 const COLOR_SYM = { W: '⚪', U: '🔵', B: '⚫', R: '🔴', G: '🟢', C: '◇' };
 
 function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
-  const opp = me === 0 ? 1 : 0;
+  // avversari nell'ordine di turno a partire da chi siede dopo di te (anche più di uno: Commander multigiocatore)
+  const n = s.players.length;
+  const oppIds = Array.from({ length: n - 1 }, (_, k) => (me + 1 + k) % n);
+  const aliveOpps = oppIds.filter((q) => !s.players[q].lost);
+  const opp = aliveOpps[0] ?? oppIds[0];
+  const multi = n > 2;
   const P = s.players[me], O = s.players[opp];
-  const d = s.decision && s.decision.player === me ? s.decision : null;
-  const waitingOpp = (s.decision && s.decision.player !== me) || (!s.decision && s.priority !== me);
+  const out = !!P.lost && s.winner == null; // eliminato: guardi la partita degli altri
+  const d = s.decision && s.decision.player === me && !out ? s.decision : null;
+  const waitingOpp = out || (s.decision && s.decision.player !== me) || (!s.decision && s.priority !== me);
   const [sel, setSel] = useState(null); // permanente di cui mostro le abilità
   const [pend, setPend] = useState(null); // azione in costruzione: lancio o attivazione
   const [atk, setAtk] = useState({}); // attaccante -> bersaglio
   const [atkFocus, setAtkFocus] = useState(null);
+  const [atkDef, setAtkDef] = useState(null); // avversario attaccato dagli attaccanti che scegli (802.3)
   const [blk, setBlk] = useState({});
   const [pending, setPending] = useState(null);
   const [pick, setPick] = useState([]);
@@ -337,7 +430,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
         if (o.controller === me && R.canAttack(s, iid)) {
           if (atk[iid] && atkFocus !== iid && oppWalkers.length) { setAtkFocus(iid); return; }
           const n = { ...atk };
-          if (n[iid]) { delete n[iid]; setAtkFocus(null); } else { n[iid] = { player: opp }; setAtkFocus(iid); }
+          if (n[iid]) { delete n[iid]; setAtkFocus(null); } else { n[iid] = { player: defTarget }; setAtkFocus(iid); }
           setAtk(n);
         } else if (atkFocus && oppWalkers.includes(iid)) setAtk({ ...atk, [atkFocus]: { iid } });
         return;
@@ -345,7 +438,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
       if (d.kind === 'declareBlockers') {
         if (o.controller === me && R.is(s, iid, 'Creature') && !o.tapped) {
           if (blk[iid]) { const b = { ...blk }; delete b[iid]; setBlk(b); setPending(null); } else setPending(iid);
-        } else if (o.attacking && pending && R.canBlock(s, pending, iid)) { setBlk({ ...blk, [pending]: iid }); setPending(null); }
+        } else if (o.attacking && pending && R.defenderOf(s, iid) === me && R.canBlock(s, pending, iid)) { setBlk({ ...blk, [pending]: iid }); setPending(null); }
         return;
       }
     }
@@ -365,12 +458,19 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
     if (o.zone === 'graveyard' && o.owner === me) { const ga = legal.find((a) => a.type === 'activate' && a.iid === iid); if (ga) { startActivate(iid, ga.idx); return; } }
     setZoom({ iid, right: true, pinned: true });
   };
-  const onPlayer = (pid) => { if (nextSpec) addTarget({ player: pid }); };
+  const onPlayer = (pid) => {
+    if (nextSpec) { addTarget({ player: pid }); return; }
+    // dichiarando gli attaccanti: scegli chi attaccare (l'attaccante appena scelto e i prossimi)
+    if (d?.kind === 'declareAttackers' && pid !== me && !s.players[pid].lost) { setAtkDef(pid); if (atkFocus) setAtk({ ...atk, [atkFocus]: { player: pid } }); }
+  };
   const onStack = (sid) => { if (nextSpec) addTarget({ stack: sid }); };
   const manual = (op, extra = {}) => act({ type: 'manual', op, ...extra });
 
   // ------------------------------------------------------------- dati derivati
-  const oppWalkers = s.battlefield.filter((i) => s.objects[i].controller === opp && R.is(s, i, 'Planeswalker'));
+  const oppWalkers = s.battlefield.filter((i) => s.objects[i].controller !== me && !s.players[s.objects[i].controller].lost && R.is(s, i, 'Planeswalker'));
+  const defTarget = atkDef != null && !s.players[atkDef]?.lost ? atkDef : opp;
+  const pname = (pid) => s.players[pid]?.name || '?';
+  const initial = (pid) => (pname(pid).replace(/^Bot · /, '')[0] || '?').toUpperCase();
   const attackers = s.combat?.attackers || Object.keys(atk);
   const atkNum = (iid) => attackers.indexOf(iid) + 1;
   const devColors = useMemo(() => {
@@ -397,7 +497,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
     const god = onField && inf?.statics.find((st) => st.kind === 'devotionGod');
     const pickable = (nextSpec && valid(nextSpec, { iid }))
       || (d?.kind === 'declareAttackers' && ((o.controller === me && R.canAttack(s, iid)) || (atkFocus && oppWalkers.includes(iid))))
-      || (d?.kind === 'declareBlockers' && ((o.controller === me && creature && !o.tapped) || (o.attacking && pending && R.canBlock(s, pending, iid))))
+      || (d?.kind === 'declareBlockers' && ((o.controller === me && creature && !o.tapped) || (o.attacking && pending && R.defenderOf(s, iid) === me && R.canBlock(s, pending, iid))))
       || (d?.kind === 'sacrifice' && R.sacrificeOptions(s, me, { what: d.what, another: d.another }, d.except).includes(iid))
       || (d?.kind === 'legend' && d.options.includes(iid))
       || (pend?.step === 'sacrifice' && R.sacrificeOptions(s, me, pend.sacWhat, pend.iid).includes(iid))
@@ -408,7 +508,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
     const cls = ['g-card', small && 'small', big && 'big', o.tapped && 'tapped', (o.attacking || atk[iid]) && 'attacking', chosen && 'chosen', (pending === iid || atkFocus === iid) && 'pending',
       pickable && 'pickable', playable && 'playable', usable && 'usable', sel === iid && 'sel', onField && o.sick && creature && !R.kw(s, iid, 'haste') && 'sick', god && !creature && 'dormant'].filter(Boolean).join(' ');
     const img = o.token ? null : c?.img ? cardImg(c, 's') : null;
-    const n = atkNum(iid);
+    const nA = atkNum(iid);
     const blocking = o.blocking || blk[iid];
     return (
       <button className={cls} onClick={() => onObj(iid)}
@@ -421,7 +521,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
         {onField && R.is(s, iid, 'Planeswalker') && <span className="g-loyalty">{o.loyalty || 0}</span>}
         {creature && onField && <span className={`g-pt ${o.damage ? 'hurt' : pw + th > basePT ? 'buff' : pw + th < basePT ? 'debuff' : ''}`}>{pw}/{th - o.damage}</span>}
         {god && !creature && <span className="g-god" title={t('notCreature', { n: R.devotion(s, o.controller, god.colors), m: god.n })}>✦{R.devotion(s, o.controller, god.colors)}/{god.n}</span>}
-        {n > 0 && (o.attacking || atk[iid]) && <span className="g-num atk">⚔{n}{(s.combat?.targets?.[iid] || atk[iid])?.iid ? '⟡' : ''}</span>}
+        {nA > 0 && (o.attacking || atk[iid]) && <span className="g-num atk">⚔{nA}{(s.combat?.targets?.[iid] || atk[iid])?.iid ? '⟡' : multi && (s.combat?.targets?.[iid] || atk[iid])?.player != null ? `→${initial((s.combat?.targets?.[iid] || atk[iid]).player)}` : ''}</span>}
         {blocking && <span className="g-num blk">⛨{atkNum(blocking)}</span>}
         {onField && o.sick && creature && !R.kw(s, iid, 'haste') && <span className="g-sick">💤</span>}
       </button>
@@ -453,8 +553,8 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
   const PlayerBar = ({ p }) => {
     const target = nextSpec && valid(nextSpec, { player: p.pid });
     return (
-      <div className={`g-player ${s.active === p.pid ? 'active' : ''} ${target ? 'pickable' : ''} ${p.pid === me ? 'mine' : 'opp'}`} onClick={() => onPlayer(p.pid)}>
-        <span className="g-pname">{p.name}</span>
+      <div className={`g-player ${s.active === p.pid ? 'active' : ''} ${target || (d?.kind === 'declareAttackers' && p.pid !== me && !p.lost) ? 'pickable' : ''} ${p.pid === me ? 'mine' : 'opp'} ${p.lost ? 'out' : ''} ${d?.kind === 'declareAttackers' && p.pid === defTarget ? 'attacked' : ''}`} onClick={() => onPlayer(p.pid)}>
+        <span className="g-pname">{p.name}{p.lost && <small> · {t('eliminated')}</small>}</span>
         <span className="g-life" title={t('life')}>♥ {p.life}</span>
         {p.poison > 0 && <span className="g-life" title="Poison">☠ {p.poison}</span>}
         {p.energy > 0 && <span className="g-stat" title={t('energy')}>⚡{p.energy}</span>}
@@ -481,6 +581,16 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
         ))}
       </div>
     );
+    if (multi) {
+      // più giocatori: l'ordine di turno e le fasi di chi gioca ora
+      return (
+        <aside className="g-rail multi">
+          <div className="rail-order">{Array.from({ length: n }, (_, k) => (s.first + k) % n).map((q) => <div key={q} className={`rail-seat ${s.active === q ? 'now' : ''} ${s.players[q].lost ? 'out' : ''} ${q === me ? 'me' : ''}`} title={pname(q)}><b>{initial(q)}</b><span>{pname(q)}</span></div>)}</div>
+          <div className="rail-turn">{t('turnN', { n: s.turn })}</div>
+          {half(s.active, s.active === me ? 'me' : 'opp')}
+        </aside>
+      );
+    }
     return (
       <aside className="g-rail">
         {half(opp, 'opp')}
@@ -570,8 +680,12 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
   };
   let prompt = null, hint = null, buttons = null;
   if (won) {
-    prompt = s.winner === me ? `🏆 ${t('youWin')}` : `☠ ${t('youLose')}`;
+    prompt = s.winner === -1 ? `⚖ ${t('gameDraw')}` : s.winner === me ? `🏆 ${t('youWin')}` : multi ? `☠ ${t('playerWins', { p: pname(s.winner) })}` : `☠ ${t('youLose')}`;
     buttons = <>{onRematch && <button className="btn primary" onClick={onRematch}>{t('rematch')}</button>}<button className="btn" onClick={onExit}>{t('back')}</button></>;
+  } else if (out) {
+    prompt = `☠ ${t('youLose')}`;
+    hint = t('spectating');
+    buttons = <button className="btn" onClick={onExit}>{t('back')}</button>;
   } else if (pend) {
     const nm = nameOf(pend.iid);
     if (pend.step === 'mode') {
@@ -610,7 +724,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
   } else if (d) {
     switch (d.kind) {
       case 'mulligan': {
-        const n = Math.max(0, P.mulligans - (/brawl/.test(s.format) ? 1 : 0));
+        const n = R.toBottomCount(s, me);
         prompt = n ? t('bottomN', { n }) : `${t('keep')} / ${t('mulligan')}`;
         buttons = <>
           <button className="btn" disabled={P.mulligans >= 6} onClick={() => { setPick([]); act({ type: 'mulligan' }); }}>{t('mulligan')}</button>
@@ -622,11 +736,17 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
         const can = R.creatures(s, me).filter((i) => R.canAttack(s, i));
         prompt = t('chooseAttackers');
         if (oppWalkers.length && atkFocus) hint = t('attackPwHint');
-        const n = Object.keys(atk).length;
+        const na = Object.keys(atk).length;
+        if (multi) hint = t('attackWhoHint');
         buttons = <>
+          {multi && <div className="g-choices">{aliveOpps.map((q) => <button key={q} className={`btn ${defTarget === q ? 'on' : ''}`} onClick={() => onPlayer(q)}>⚔→ {pname(q)} ♥{s.players[q].life}</button>)}</div>}
           <button className="btn" onClick={() => act({ type: 'declareAttackers', attackers: [] })}>{t('noAttack')}</button>
-          {n ? <button className="btn primary" onClick={() => { const r = act({ type: 'declareAttackers', attackers: Object.keys(atk), targets: atk }); if (r && !r.ok) setMsg(r.why); }}>{t('attackN', { n })}</button>
-            : <button className="btn primary" onClick={() => setAtk(Object.fromEntries(can.map((i) => [i, { player: opp }])))}>{t('attackAll')}</button>}
+          {na ? <button className="btn primary" onClick={() => { const r = act({ type: 'declareAttackers', attackers: Object.keys(atk), targets: atk }); if (r && !r.ok) setMsg(r.why); }}>{t('attackN', { n: na })}</button>
+            : <button className="btn primary" onClick={() => {
+              // "can't attack unless defending player controls ...": solo se l'avversario scelto lo permette
+              const okFor = (i) => { const au = info(i)?.attackUnless; return !au || s.battlefield.some((b) => s.objects[b].controller === defTarget && R.matchesWord(s, b, au)); };
+              setAtk(Object.fromEntries(can.filter(okFor).map((i) => [i, { player: defTarget }])));
+            }}>{t('attackAll')}</button>}
         </>;
         break;
       }
@@ -722,7 +842,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
   const gyTargets = nextSpec?.zone === 'graveyard' ? s.players.flatMap((p) => p.graveyard).filter((i) => valid(nextSpec, { iid: i })) : null;
 
   return (
-    <div className="game arena">
+    <div className={`game arena ${multi ? 'multi' : ''}`}>
       {portraitTip && <div className="g-rotate"><span>⟲ {t('rotateTip')}</span><button className="btn tiny" onClick={goLandscape}>⛶ {t('fullscreen')}</button><button className="btn ghost tiny" onClick={() => setPortraitTip(false)}>✕</button></div>}
       <div className="g-board">
         <div className="g-top">
@@ -732,9 +852,22 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
           {!won && <button className="btn ghost tiny" onClick={() => act({ type: 'concede' })} title={t('concede')}>⚐</button>}
         </div>
 
-        {PlayerBar({ p: O })}
-        <div className="g-hand opp">{O.hand.map((i) => <div key={i} className="g-card back mini" />)}{O.command.length > 0 && <div className="g-command">{O.command.map((i) => <React.Fragment key={i}>{Obj({ iid: i, small: true })}</React.Fragment>)}</div>}</div>
-        {Field({ pid: opp })}
+        {!multi && <>
+          {PlayerBar({ p: O })}
+          <div className="g-hand opp">{O.hand.map((i) => <div key={i} className="g-card back mini" />)}{O.command.length > 0 && <div className="g-command">{O.command.map((i) => <React.Fragment key={i}>{Obj({ iid: i, small: true })}</React.Fragment>)}</div>}</div>
+          {Field({ pid: opp })}
+        </>}
+        {multi && (
+          <div className={`g-opps n${oppIds.length}`}>
+            {oppIds.map((q) => (
+              <section key={q} className={`g-seat ${s.active === q ? 'active' : ''} ${s.players[q].lost ? 'out' : ''} ${d?.kind === 'declareAttackers' && defTarget === q ? 'attacked' : ''}`}>
+                {PlayerBar({ p: s.players[q] })}
+                {s.players[q].command.length > 0 && <div className="g-command seat">{s.players[q].command.map((i) => <React.Fragment key={i}>{Obj({ iid: i, small: true })}</React.Fragment>)}</div>}
+                {Field({ pid: q })}
+              </section>
+            ))}
+          </div>
+        )}
 
         <div className="g-mid">
           {s.stack.length > 0 && (
@@ -749,7 +882,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
             </div>
           )}
           {s.combat && s.combat.attackers.length > 0 && !s.stack.length && (
-            <div className="g-combat">⚔ {s.combat.attackers.map((a, i) => `${i + 1}. ${nameOf(a)}${s.combat.blocks[a]?.length ? ` ⛨ ${s.combat.blocks[a].map(nameOf).join(', ')}` : ''}`).join(' · ')}</div>
+            <div className="g-combat">⚔ {s.combat.attackers.map((a, i) => `${i + 1}. ${nameOf(a)}${multi && R.defenderOf(s, a) != null ? ` → ${pname(R.defenderOf(s, a))}` : ''}${s.combat.blocks[a]?.length ? ` ⛨ ${s.combat.blocks[a].map(nameOf).join(', ')}` : ''}`).join(' · ')}</div>
           )}
         </div>
 
@@ -770,7 +903,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
               <button className="chip" onClick={() => manual('draw', { n: 1 })}>{t('m_draw')}</button>
               <button className="chip" onClick={() => manual('life', { n: 1, target: { player: me } })}>♥ +1</button>
               <button className="chip" onClick={() => manual('life', { n: -1, target: { player: me } })}>♥ −1</button>
-              <button className="chip" onClick={() => manual('life', { n: -1, target: { player: opp } })}>♥ {O.name} −1</button>
+              {aliveOpps.map((q) => <button key={q} className="chip" onClick={() => manual('life', { n: -1, target: { player: q } })}>♥ {pname(q)} −1</button>)}
               <button className="chip" onClick={() => manual('token', { p: 1, t: 1 })}>{t('m_token')}</button>
               <button className="chip" onClick={() => manual('mill', { n: 1 })}>{t('m_mill')}</button>
               <button className="chip" onClick={() => manual('shuffle', {})}>{t('m_shuffle')}</button>

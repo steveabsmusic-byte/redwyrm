@@ -609,7 +609,7 @@ t('lettura: svanire, fama, un solo bloccante, attacca da sola, miriade, "If you 
   assert.equal(compileCard(C('Vanishing Whale Test')).level, 'full');
   assert.equal(compileCard(C('Renown Seeker Test')).level, 'full');
   assert.ok(compileCard(C('Lone Hydra Test')).keywords.has('maxOneBlocker'));
-  assert.equal(compileCard(C('Myriad Test')).level, 'full');
+  assert.equal(compileCard(C('Myriad Test')).level, 'manual', 'miriade: con più giocatori servono copie, resta manuale');
   assert.deepEqual(compileCard(C('Mask of Memory')).triggers[0].effects[0].op, 'mayDo');
   const mp = compileCard(C('Modal Partial Test'));
   assert.equal(mp.level, 'partial'); assert.equal(mp.modes[1][0].op, 'manualStep'); assert.deepEqual(mp.modes[0], [{ op: 'draw', n: 1 }]);
@@ -1067,5 +1067,77 @@ t('esilia e ritorna: subito (oggetto nuovo) e alla prossima sottofase finale; le
   const r = R.applyEffects(s, [{ op: 'exile', target: { any: true } }, { op: 'flickerReturn', delayed: false }], [{ iid: tokIid }], 0, w, 0, {});
   void r;
   assert.equal(s.objects[tokIid], undefined, 'la pedina esiliata smette di esistere e non torna');
+});
+// ---------- Commander a più giocatori (800, 802, 903)
+function game4(n = 4) {
+  return R.newGame({ decks: Array.from({ length: n }, () => ({ cards: { [id('Plains')]: 30, [id('Grizzly Bears')]: 6 }, commander: [] })), names: Array.from({ length: n }, (_, k) => `G${k}`), format: 'commander', first: 0 });
+}
+const keepAll = (s) => { for (let k = 0; k < s.players.length; k++) assert.ok(R.act(s, s.decision.player, { type: 'keep', bottom: [] }).ok); };
+t('multigiocatore: primo mulligan gratuito (800.6), chi inizia pesca (800.7), priorità e turni in ordine (117.3d)', () => {
+  const s = game4(3);
+  assert.ok(R.act(s, 0, { type: 'mulligan' }).ok);
+  assert.equal(R.toBottomCount(s, 0), 0, 'il primo mulligan non conta');
+  keepAll(s);
+  assert.equal(s.players[0].hand.length, 7);
+  advance(s, 0, 'main1');
+  assert.equal(s.players[0].hand.length, 8, 'chi inizia pesca al primo turno');
+  // la priorità gira fra tutti e tre prima di cambiare passo
+  assert.ok(R.act(s, 0, { type: 'pass' }).ok); assert.equal(s.priority, 1); assert.equal(s.step, 'main1');
+  assert.ok(R.act(s, 1, { type: 'pass' }).ok); assert.equal(s.priority, 2); assert.equal(s.step, 'main1');
+  assert.ok(R.act(s, 2, { type: 'pass' }).ok); assert.notEqual(s.step, 'main1');
+  advance(s, 1, 'main1'); assert.equal(s.active, 1);
+  advance(s, 2, 'main1'); assert.equal(s.active, 2);
+  advance(s, 0, 'main1'); assert.equal(s.turn, 4);
+});
+t('multigiocatore: si attaccano avversari diversi, ognuno blocca solo chi attacca lui (802.3, 509.1a, 510.1b)', () => {
+  const s = game4(3); keepAll(s); advance(s, 0, 'main1');
+  const a1 = toBattlefield(s, 0, 'Grizzly Bears'), a2 = toBattlefield(s, 0, 'Grizzly Bears');
+  const b1 = toBattlefield(s, 1, 'Grizzly Bears'), b2 = toBattlefield(s, 2, 'Grizzly Bears');
+  passBoth(s); R.act(s, s.priority, { type: 'pass' }); // fine della prima fase principale (3 passaggi)
+  while (s.decision?.kind !== 'declareAttackers') R.act(s, s.priority, { type: 'pass' });
+  assert.equal(R.act(s, 0, { type: 'declareAttackers', attackers: [a1], targets: { [a1]: { player: 0 } } }).ok, false, 'non si attacca se stessi');
+  assert.ok(R.act(s, 0, { type: 'declareAttackers', attackers: [a1, a2], targets: { [a1]: { player: 1 }, [a2]: { player: 2 } } }).ok);
+  while (!s.decision) R.act(s, s.priority, { type: 'pass' });
+  assert.equal(s.decision.kind, 'declareBlockers'); assert.equal(s.decision.player, 1, 'prima il difensore dopo il giocatore attivo (APNAP)');
+  assert.equal(R.act(s, 1, { type: 'declareBlockers', blocks: { [b1]: a2 } }).ok, false, 'non può bloccare chi attacca un altro');
+  assert.ok(R.act(s, 1, { type: 'declareBlockers', blocks: {} }).ok);
+  assert.equal(s.decision?.player, 2);
+  assert.ok(R.act(s, 2, { type: 'declareBlockers', blocks: { [b2]: a2 } }).ok);
+  while (s.step !== 'combat_end' && s.step !== 'main2') R.act(s, s.priority, { type: 'pass' });
+  assert.equal(s.players[1].life, 38, 'il danno va al giocatore attaccato');
+  assert.equal(s.players[2].life, 40);
+  void b1;
+});
+t('multigiocatore: chi perde lascia la partita con i suoi oggetti, la partita continua e il suo turno si salta (800.4a, 800.4k)', () => {
+  const s = game4(3); keepAll(s); advance(s, 0, 'main1');
+  const mine = toBattlefield(s, 1, 'Grizzly Bears');
+  const stolen = toBattlefield(s, 2, 'Grizzly Bears');
+  s.objects[stolen].controller = 1; s.objects[stolen].stolen = true; // controllo preso con un effetto
+  const lent = toBattlefield(s, 1, 'Grizzly Bears'); s.objects[lent].controller = 0; // controllato da un altro
+  s.players[1].life = 0; R.sba(s);
+  assert.ok(s.players[1].lost); assert.equal(s.winner, null, 'la partita continua');
+  assert.equal(s.objects[mine].zone, 'gone'); assert.equal(s.objects[lent].zone, 'gone', 'i suoi oggetti lasciano la partita anche se controllati da altri');
+  assert.equal(s.objects[stolen].controller, 2, 'l\'effetto di controllo finisce');
+  assert.equal(s.players[1].hand.length, 0);
+  advance(s, 2, 'main1'); assert.equal(s.turn, 2, 'dopo il giocatore 0 tocca al 2');
+  s.players[0].life = 0; R.sba(s);
+  assert.equal(s.winner, 2);
+});
+t('multigiocatore: "each opponent" colpisce tutti gli avversari in partita', () => {
+  const s = game4(4); keepAll(s); advance(s, 0, 'main1');
+  R.applyEffects(s, [{ op: 'loseLife', n: 2, each: true }], [], 0, null, 0, {});
+  assert.deepEqual(s.players.map((p) => p.life), [40, 38, 38, 38]);
+  s.players[3].lost = true; R.sba(s);
+  R.applyEffects(s, [{ op: 'damageEach', n: 1, who: 'opponent' }], [], 0, null, 0, {});
+  assert.deepEqual(s.players.map((p) => p.life), [40, 37, 37, 38]);
+});
+t('multigiocatore: dopo un abbandono il giro di priorità ricomincia e nessuno viene saltato', () => {
+  const s = game4(3); keepAll(s); advance(s, 0, 'main1');
+  assert.ok(R.act(s, 0, { type: 'pass' }).ok); assert.equal(s.priority, 1);
+  assert.ok(R.act(s, 0, { type: 'concede' }).ok);
+  assert.ok(s.players[0].lost); assert.equal(s.winner, null);
+  assert.ok(R.act(s, 1, { type: 'pass' }).ok);
+  assert.equal(s.priority, 2, 'anche il giocatore 2 riceve la priorità');
+  assert.equal(R.act(s, 0, { type: 'manual', op: 'life', n: 5 }).ok, false, 'chi ha lasciato la partita non agisce più');
 });
 console.log(`\n${pass} test superati`);

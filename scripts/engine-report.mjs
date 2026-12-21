@@ -65,10 +65,12 @@ const errors = [], rejected = new Map();
 let wins = 0;
 const t0 = Date.now();
 for (let g = 0; g < games; g++) {
-  const s = R.newGame({ decks: [deck(), deck()], format: 'modern' });
+  // una partita su cinque è Commander a 3 o 4 giocatori (tutti contro tutti, 800/802/903)
+  const np = g % 5 === 4 ? 3 + ((g / 5 | 0) % 2) : 2;
+  const s = np > 2 ? R.newGame({ decks: Array.from({ length: np }, deck), names: Array.from({ length: np }, (_, k) => `P${k}`), format: 'commander' }) : R.newGame({ decks: [deck(), deck()], format: 'modern' });
   let guard = 0;
   try {
-    while (s.winner == null && guard++ < 4000 && s.turn <= 40) {
+    while (s.winner == null && guard++ < 2500 * np && s.turn <= 20 * np) {
       const pid = s.decision ? s.decision.player : s.priority;
       const a = botAction(R, s, pid) || { type: 'pass' };
       const r = R.act(s, pid, a);

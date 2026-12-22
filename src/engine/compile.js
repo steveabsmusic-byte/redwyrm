@@ -498,6 +498,10 @@ const TRIGGERS = [
   // scartare: un innesco per ogni carta scartata, anche più carte insieme o nella sottofase di cancellazione (ruling di Liliana's Caress)
   [/^Whenever you discard a card, (.+)$/i, () => ({ ev: 'discard' })],
   [/^Whenever an opponent discards a card, (.+)$/i, () => ({ ev: 'discard', opp: true })],
+  // 509.3d: "becomes blocked by a creature" si innesca una volta per ogni creatura che la blocca ("that creature" = quel bloccante)
+  [/^Whenever ~ becomes blocked by a creature, (.+)$/i, () => ({ ev: 'blockedByCreature' })],
+  // "blocks or becomes blocked by a creature" (ruling di Engulfing Slagwurm, 509.3b/509.3d): una volta per ogni creatura bloccata o che la blocca
+  [/^Whenever ~ blocks or becomes blocked by a creature, (.+)$/i, () => ({ ev: 'blockPair' })],
 ];
 
 // ----------------------------------------------------------------- statiche
@@ -526,6 +530,10 @@ function parseStatic(l) {
   if ((m = l.match(new RegExp(`^(?:Metalcraft — )?~ gets ([+-]\\d+)\\/([+-]\\d+)(?: and has (${KW_RE}))? as long as you control (\\w+) or more (artifacts|creatures|lands|enchantments)$`, 'i')))) return { kind: 'selfPump', p: +m[1], t: +m[2], kw: m[3]?.toLowerCase(), cond: { type: m[5].replace(/s$/, ''), min: num(m[4]) } };
   if ((m = l.match(new RegExp(`^(?:Metalcraft — )?As long as you control (\\w+) or more (artifacts|creatures|lands|enchantments), ~ gets ([+-]\\d+)\\/([+-]\\d+)(?: and has (${KW_RE}))?$`, 'i')))) return { kind: 'selfPump', p: +m[3], t: +m[4], kw: m[5]?.toLowerCase(), cond: { type: m[2].replace(/s$/, ''), min: num(m[1]) } };
   if ((m = l.match(new RegExp(`^(?:Metalcraft — )?As long as you control (\\w+) or more (artifacts|creatures|lands|enchantments), ~ has (${KW_RE})(?: and (${KW_RE}))?$`, 'i')))) return { kind: 'selfPump', p: 0, t: 0, kw: m[3].toLowerCase(), kw2: m[4]?.toLowerCase(), cond: { type: m[2].replace(/s$/, ''), min: num(m[1]) } };
+  // benedizione della città (702.131c): "~ gets +3/+0 as long as you have the city's blessing", "~ has flying as long as ..."
+  if ((m = l.match(new RegExp(`^~ gets ([+-]\\d+)\\/([+-]\\d+)(?: and has (${KW_RE}))? as long as you have the city's blessing$`, 'i')))) return { kind: 'selfPump', p: +m[1], t: +m[2], kw: m[3]?.toLowerCase(), cond: { blessing: true } };
+  if ((m = l.match(new RegExp(`^As long as you have the city's blessing, ~ gets ([+-]\\d+)\\/([+-]\\d+)(?: and has (${KW_RE}))?$`, 'i')))) return { kind: 'selfPump', p: +m[1], t: +m[2], kw: m[3]?.toLowerCase(), cond: { blessing: true } };
+  if ((m = l.match(new RegExp(`^~ has (${KW_RE})(?:,? and (${KW_RE}))? as long as you have the city's blessing$`, 'i'))) || (m = l.match(new RegExp(`^As long as you have the city's blessing, ~ has (${KW_RE})(?:,? and (${KW_RE}))?$`, 'i')))) return { kind: 'selfPump', p: 0, t: 0, kw: m[1].toLowerCase(), kw2: m[2]?.toLowerCase(), cond: { blessing: true } };
   const KW2 = (a, b) => [a, b].filter(Boolean).map((x) => x.toLowerCase());
   if ((m = l.match(new RegExp(`^(Other )?creatures you control get ([+-]\\d+)\\/([+-]\\d+)(?: and have (${KW_RE})(?: and (${KW_RE}))?)?$`, 'i')))) return { kind: 'anthem', others: !!m[1], p: +m[2], t: +m[3], kws: KW2(m[4], m[5]) };
   if ((m = l.match(new RegExp(`^(Other )?creatures you control have (${KW_RE})(?:,? and (${KW_RE}))?$`, 'i')))) return { kind: 'anthem', others: !!m[1], p: 0, t: 0, kws: KW2(m[2], m[3]) };
@@ -603,6 +611,14 @@ export function compileCard(card) {
   const cyclingLine = (l) => {
     let m;
     if ((m = l.match(/^Flashback ((?:\{[^}]+\})+)$/i))) { out.flashback = { mana: m[1] }; return true; }
+    // Ripercorrere (702.81a): dal cimitero, scartando una carta terra come costo aggiuntivo; dopo torna dove andrebbe normalmente
+    if (/^Retrace$/i.test(l)) { out.retrace = true; return true; }
+    // Rilancio (702.133a): istantanei e stregonerie dal cimitero scartando una carta; poi la carta va in esilio
+    if (/^Jump-start$/i.test(l) && isSpell) { out.jumpStart = true; return true; }
+    // Fuga (702.138a): costo alternativo dal cimitero (mana + esiliare altre carte dal tuo cimitero)
+    if ((m = l.match(/^Escape—((?:\{[^}]+\})+), Exile (a|one|two|three|four|five|six|seven|eight|nine|ten|\d+) other cards? from your graveyard$/i))) { out.escape = { mana: m[1], exile: num(m[2]) }; return true; }
+    // 702.138c: "escapes with N +1/+1 counters on it" (solo se il permanente è fuggito)
+    if ((m = l.match(/^~ escapes with (a|an|one|two|three|four|five|six|\d+) \+1\/\+1 counters?(?: on it)?$/i))) { out.escapeCounters = num(m[1]); return true; }
     if ((m = l.match(/^Cycling ((?:\{[^}]+\})+)$/i))) { out.cycling = { mana: m[1], effects: [{ op: 'draw', n: 1 }] }; return true; }
     if ((m = l.match(/^(Plains|Island|Swamp|Mountain|Forest|Basic land)cycling ((?:\{[^}]+\})+)$/i))) {
       const w = m[1].toLowerCase();
@@ -665,6 +681,8 @@ export function compileCard(card) {
     // Salire di livello (702.87a): "[Costo]: metti un segnalino livello su questo permanente. Attiva solo come una stregoneria"
     if ((m = l.match(/^Level up ((?:\{[^}]+\})+)$/i))) { out.abilities.push({ cost: { mana: m[1], tap: false }, effects: [{ op: 'levelUp' }], sorcery: true, levelUp: true, text: line }); return; }
     if (/^Delve$/i.test(l)) { out.keywords.add('delve'); return; }
+    // Ascesa (702.131a/b): con dieci o più permanenti ottieni la benedizione della città per il resto della partita
+    if (/^Ascend$/i.test(l)) { out.ascend = true; return; }
     if (/^If one or more \+1\/\+1 counters would be put on a creature you control, that many plus one \+1\/\+1 counters are put on it instead$/i.test(l)) { out.statics.push({ kind: 'counterPlus', n: 1 }); return; }
     if (/^If (?:one or more tokens would be created under your control|an effect would create one or more tokens under your control), (?:twice that many of those tokens are created instead|it creates twice that many of those tokens instead)$/i.test(l)) { out.statics.push({ kind: 'tokenDouble' }); return; }
     if (/^If an effect would put one or more counters on a permanent you control, it puts twice that many of those counters on that permanent instead$/i.test(l)) { out.statics.push({ kind: 'counterDouble', any: true }); return; } // ogni tipo di segnalino (anche tempo, 122.6)
@@ -715,6 +733,8 @@ export function compileCard(card) {
     if ((m = l.match(/^\{T\}: Add \{([WUBRGC])\}, \{([WUBRGC])\}, or \{([WUBRGC])\}$/))) { out.mana.push({ choice: [m[1], m[2], m[3]] }); return; }
     if (/^\{T\}: Add one mana of any color$/.test(l)) { out.mana.push({ choice: ['W', 'U', 'B', 'R', 'G'] }); return; }
     if (/^\{T\}: Add one mana of any color in your commander's color identity$/.test(l)) { out.mana.push({ identity: true }); return; }
+    // abilità di mana con un effetto in più (605.1a, 605.3b: si risolve subito, senza pila): "Each opponent gains 1 life" (Grove of the Burnwillows)
+    if ((m = l.match(/^\{T\}: Add \{([WUBRGC])\}(?: or \{([WUBRGC])\})?\. Each opponent gains (\d+) life$/))) { out.mana.push(m[2] ? { choice: [m[1], m[2]], oppGain: Number(m[3]) } : { produce: [m[1]], oppGain: Number(m[3]) }); return; }
     if ((m = l.match(/^\{T\}: Add \{([WUBRGC])\}(?: or \{([WUBRGC])\})?\. ~ deals (\d+) damage to you$/))) { out.mana.push(m[2] ? { choice: [m[1], m[2]], pain: Number(m[3]) } : { produce: [m[1]], pain: Number(m[3]) }); return; }
     // entrata
     if (/^~ can't be countered$/i.test(l)) { out.uncounterable = true; return; }
@@ -779,6 +799,8 @@ export function compileCard(card) {
         const sorcery = /Activate only as a sorcery\.?/i.test(eff);
         const once = /Activate only once each turn\.?/i.test(eff);
         const yourTurn = /Activate only during your turn\.?/i.test(eff);
+        const ifBlessing = /Activate only if you have the city's blessing\.?/i.test(eff);
+        eff = eff.replace(/\.? ?Activate only if you have the city's blessing\.?/i, '').trim();
         let mm0;
         const ifControl = (mm0 = eff.match(/Activate only if you control an? (Plains|Island|Swamp|Mountain|Forest|artifact|creature|enchantment|legendary creature)\.?/i)) ? mm0[1] : null;
         const ifCount = (mm0 = eff.match(/Activate only if you control (three|four|five|two) or more (artifacts|creatures|lands|enchantments)\.?/i)) ? { type: mm0[2].replace(/s$/, ''), min: num(mm0[1]) } : null;
@@ -791,9 +813,9 @@ export function compileCard(card) {
         const tapOnly = cost.tapOther && cost.tapOther.n === 1 && !cost.tap && !cost.mana && !cost.life && !cost.sacrifice && !cost.sacSelf && !cost.discard && !cost.removeCounters && !cost.removeNamed;
         if (tapOnly && (mm = eff.match(/^Add ((?:\{[WUBRGC]\})+)$/))) out.manaTapOther.push({ ...cost.tapOther, produce: [...mm[1].matchAll(/\{(\w)\}/g)].map((x) => x[1]) });
         if (tapOnly && /^Add one mana of any color$/.test(eff)) out.manaTapOther.push({ ...cost.tapOther, choice: ['W', 'U', 'B', 'R', 'G'] });
-        const cond = { ...(upkeepOnly ? { upkeepOnly: true } : {}), ...(beforeAttackers ? { beforeAttackers: true } : {}), ...(yourTurn ? { yourTurn: true } : {}), ...(ifControl ? { ifControl } : {}), ...(ifCount ? { ifCount } : {}) };
+        const cond = { ...(upkeepOnly ? { upkeepOnly: true } : {}), ...(beforeAttackers ? { beforeAttackers: true } : {}), ...(yourTurn ? { yourTurn: true } : {}), ...(ifControl ? { ifControl } : {}), ...(ifCount ? { ifCount } : {}), ...(ifBlessing ? { ifBlessing: true } : {}) };
         // {T}: Add ... senza altri costi né condizioni → fonte di mana normale (anche col promemoria sul mana)
-        const plainTap = cost.tap && !cost.mana && !cost.life && !cost.sacrifice && !cost.sacSelf && !cost.discard && !cost.removeCounters && !cost.removeNamed && !cost.tapOther && !cost.tapCreature && !cost.energy && !yourTurn && !ifControl && !ifCount && !upkeepOnly && !beforeAttackers;
+        const plainTap = cost.tap && !cost.mana && !cost.life && !cost.sacrifice && !cost.sacSelf && !cost.discard && !cost.removeCounters && !cost.removeNamed && !cost.tapOther && !cost.tapCreature && !cost.energy && !yourTurn && !ifBlessing && !ifControl && !ifCount && !upkeepOnly && !beforeAttackers;
         if (plainTap && (mm = eff.match(/^Add ((?:\{[WUBRGC]\})+)$/))) { out.mana.push({ produce: [...mm[1].matchAll(/\{(\w)\}/g)].map((x) => x[1]) }); return; }
         if (plainTap && /^Add one mana of any color$/.test(eff)) { out.mana.push({ choice: ['W', 'U', 'B', 'R', 'G'] }); return; }
         if (plainTap && (mm = eff.match(/^Add \{([WUBRGC])\} or \{([WUBRGC])\}$/))) { out.mana.push({ choice: [mm[1], mm[2]] }); return; }
@@ -948,7 +970,7 @@ export function compileCard(card) {
     if (['split', 'flip', 'aftermath'].includes(layout)) out.manual.push('(altra faccia)'); else out.guided.push('(altra faccia)');
   }
   out.landBack = landBack;
-  const anyAuto = out.spell || out.modes || out.keywords.size || out.mana.length || out.abilities.length || out.triggers.length || out.statics.length || out.aura || out.entersTapped || out.tappedUnless || out.shock || out.attackUnless || out.bloodthirst || out.stateSac || out.entersNamed;
+  const anyAuto = out.spell || out.modes || out.keywords.size || out.mana.length || out.abilities.length || out.triggers.length || out.statics.length || out.aura || out.retrace || out.jumpStart || out.escape || out.ascend || out.entersTapped || out.tappedUnless || out.shock || out.attackUnless || out.bloodthirst || out.stateSac || out.entersNamed;
   out.level = !out.manual.length && !out.guided.length ? 'full' : anyAuto ? 'partial' : 'manual';
   cache.set(card.id, out);
   return out;

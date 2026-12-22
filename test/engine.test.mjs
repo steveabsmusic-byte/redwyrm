@@ -1140,4 +1140,128 @@ t('multigiocatore: dopo un abbandono il giro di priorità ricomincia e nessuno v
   assert.equal(s.priority, 2, 'anche il giocatore 2 riceve la priorità');
   assert.equal(R.act(s, 0, { type: 'manual', op: 'life', n: 5 }).ok, false, 'chi ha lasciato la partita non agisce più');
 });
+// ---------- blocchi "by a creature", mana con effetto in più, Ascesa, lancio dal cimitero (Ripercorrere, Rilancio, Fuga)
+// testi Oracle letti su Scryfall: Evil Eye of Urborg, Grove of the Burnwillows, Snubhorn Sentry, Skymarcher Aspirant; Raven's Crime su mtg.wtf
+addCard({ n: 'Evil Eye of Urborg', mc: '{4}{B}', mv: 5, tl: 'Creature — Eye', ot: 'Non-Eye creatures you control can\'t attack.\nWhenever Evil Eye of Urborg becomes blocked by a creature, destroy that creature.', p: '6', t: '3', c: ['B'] });
+addCard({ n: 'Slagwurm Test', mc: '{5}{G}{G}', mv: 7, tl: 'Creature — Wurm', ot: 'Whenever this creature blocks or becomes blocked by a creature, destroy that creature.', p: '7', t: '7', c: ['G'] });
+addCard({ n: 'Grove of the Burnwillows', mc: '', mv: 0, tl: 'Land', ot: '{T}: Add {C}.\n{T}: Add {R} or {G}. Each opponent gains 1 life.' });
+addCard({ n: 'Snubhorn Sentry', mc: '{W}', mv: 1, tl: 'Creature — Dinosaur', ot: 'Ascend (If you control ten or more permanents, you get the city\'s blessing for the rest of the game.)\nSnubhorn Sentry gets +3/+0 as long as you have the city\'s blessing.', p: '0', t: '3', c: ['W'] });
+addCard({ n: 'Skymarcher Aspirant', mc: '{W}', mv: 1, tl: 'Creature — Human Soldier', ot: 'Ascend (If you control ten or more permanents, you get the city\'s blessing for the rest of the game.)\nSkymarcher Aspirant has flying as long as you have the city\'s blessing.', p: '2', t: '1', c: ['W'] });
+addCard({ n: 'Raven\'s Crime', mc: '{B}', mv: 1, tl: 'Sorcery', ot: 'Target player discards a card.\nRetrace (You may cast this card from your graveyard by discarding a land card in addition to paying its other costs.)', c: ['B'] });
+addCard({ n: 'Insight Test', mc: '{3}{U}', mv: 4, tl: 'Instant', ot: 'Draw two cards.\nJump-start (You may cast this card from your graveyard by discarding a card in addition to paying its other costs. Then exile this card.)', c: ['U'] });
+addCard({ n: 'Charger Test', mc: '{2}{B}', mv: 3, tl: 'Creature — Nightmare Horse', ot: 'Escape—{4}{B}, Exile three other cards from your graveyard. (You may cast this card from your graveyard for its escape cost.)\nThis creature escapes with two +1/+1 counters on it.', p: '3', t: '3', c: ['B'] });
+t('"becomes blocked by a creature": un innesco per ogni bloccante, "that creature" è il bloccante (509.3d)', () => {
+  const s = game({ [id('Swamp')]: 30, [id('Evil Eye of Urborg')]: 1 }, { [id('Plains')]: 28, [id('Grizzly Bears')]: 2 });
+  keepBoth(s); advance(s, 0, 'main1');
+  const eye = toBattlefield(s, 0, 'Evil Eye of Urborg');
+  const b1 = toBattlefield(s, 1, 'Grizzly Bears'), b2 = toBattlefield(s, 1, 'Grizzly Bears');
+  s.combat = { attackers: [eye], blocks: {}, targets: { [eye]: { player: 1 } }, firstDone: false };
+  s.objects[eye].attacking = true;
+  s.decision = { kind: 'declareBlockers', player: 1 };
+  assert.ok(R.act(s, 1, { type: 'declareBlockers', blocks: { [b1]: eye, [b2]: eye } }).ok);
+  assert.equal(s.stack.filter((it) => it.cid === id('Evil Eye of Urborg')).length, 2, 'due bloccanti, due inneschi');
+  resolveStack(s);
+  assert.equal(s.objects[b1].zone, 'graveyard'); assert.equal(s.objects[b2].zone, 'graveyard');
+  assert.equal(s.objects[eye].zone, 'battlefield');
+});
+t('"blocks or becomes blocked by a creature": anche quando blocca, distrugge l\'attaccante (ruling di Engulfing Slagwurm)', () => {
+  const s = game({ [id('Plains')]: 29, [id('Grizzly Bears')]: 1 }, { [id('Forest')]: 29, [id('Slagwurm Test')]: 1 });
+  keepBoth(s); advance(s, 0, 'main1');
+  const bear = toBattlefield(s, 0, 'Grizzly Bears');
+  const wurm = toBattlefield(s, 1, 'Slagwurm Test');
+  assert.equal(compileCard(C('Slagwurm Test')).level, 'full');
+  s.combat = { attackers: [bear], blocks: {}, targets: { [bear]: { player: 1 } }, firstDone: false };
+  s.objects[bear].attacking = true;
+  s.decision = { kind: 'declareBlockers', player: 1 };
+  assert.ok(R.act(s, 1, { type: 'declareBlockers', blocks: { [wurm]: bear } }).ok);
+  resolveStack(s);
+  assert.equal(s.objects[bear].zone, 'graveyard');
+  assert.equal(s.objects[wurm].zone, 'battlefield', 'non distrugge se stesso');
+});
+t('abilità di mana con effetto in più: Grove of the Burnwillows fa guadagnare 1 punto vita a ogni avversario (605.3b)', () => {
+  assert.deepEqual(compileCard(C('Grove of the Burnwillows')).mana, [{ produce: ['C'] }, { choice: ['R', 'G'], oppGain: 1 }]);
+  const s = game({ [id('Mountain')]: 30, [id('Grove of the Burnwillows')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s); advance(s, 0, 'main1');
+  const g = toBattlefield(s, 0, 'Grove of the Burnwillows');
+  assert.ok(R.act(s, 0, { type: 'tapMana', iid: g, color: 'C' }).ok);
+  assert.equal(s.players[1].life, 20, '{C}: nessun effetto in più');
+  s.objects[g].tapped = false; s.players[0].pool.C = 0;
+  assert.ok(R.act(s, 0, { type: 'tapMana', iid: g, color: 'G' }).ok);
+  assert.equal(s.players[0].pool.G, 1); assert.equal(s.players[1].life, 21);
+  // pagando un costo: le altre fonti vengono prima, e se serve la Grove l'avversario guadagna vita
+  s.players[0].pool.G = 0; s.objects[g].tapped = false;
+  const plan = R.planPayment(s, 0, '{G}');
+  assert.ok(plan); R.pay(s, 0, plan);
+  assert.equal(s.players[1].life, 22);
+});
+t('Ascesa (702.131b): la benedizione arriva con il decimo permanente e resta per sempre', () => {
+  const s = game({ [id('Plains')]: 30, [id('Snubhorn Sentry')]: 1, [id('Skymarcher Aspirant')]: 1 }, { [id('Swamp')]: 30 });
+  keepBoth(s); advance(s, 0, 'main1');
+  const sn = toBattlefield(s, 0, 'Snubhorn Sentry');
+  const sk = toBattlefield(s, 0, 'Skymarcher Aspirant');
+  const lands = Array.from({ length: 7 }, () => toBattlefield(s, 0, 'Plains'));
+  R.sba(s);
+  assert.ok(!s.players[0].blessing); assert.equal(R.power(s, sn), 0); assert.ok(!R.kw(s, sk, 'flying'));
+  toBattlefield(s, 0, 'Plains'); R.sba(s); // decimo permanente
+  assert.ok(s.players[0].blessing); assert.equal(R.power(s, sn), 3); assert.ok(R.kw(s, sk, 'flying'));
+  for (const l of lands) R.move(s, l, 'graveyard');
+  R.sba(s);
+  assert.ok(s.players[0].blessing, 'per il resto della partita'); assert.equal(R.power(s, sn), 3);
+  assert.ok(!s.players[1].blessing);
+});
+t('Ripercorrere (702.81a): dal cimitero scartando una carta terra, poi torna nel cimitero', () => {
+  const s = game({ [id('Swamp')]: 29, [id('Raven\'s Crime')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s); advance(s, 0, 'main1');
+  toBattlefield(s, 0, 'Swamp');
+  const rc = toHand(s, 0, 'Raven\'s Crime'); R.move(s, rc, 'graveyard');
+  assert.ok(R.legal(s, 0).some((a) => a.type === 'cast' && a.iid === rc));
+  const land = s.players[0].hand.find((i) => R.is(s, i, 'Land'));
+  assert.equal(R.act(s, 0, { type: 'cast', iid: rc, targets: [{ player: 1 }] }).why, 'choose_discard');
+  const before = s.players[1].hand.length;
+  assert.ok(R.act(s, 0, { type: 'cast', iid: rc, targets: [{ player: 1 }], discard: [land] }).ok);
+  assert.equal(s.objects[land].zone, 'graveyard');
+  resolveStack(s);
+  if (s.decision?.kind === 'discardEffect') R.act(s, 1, botAction(R, s, 1));
+  assert.equal(s.players[1].hand.length, before - 1);
+  assert.equal(s.objects[rc].zone, 'graveyard', 'Ripercorrere non esilia');
+  // senza carte terra in mano non si può
+  for (const i of [...s.players[0].hand]) if (R.is(s, i, 'Land')) R.move(s, i, 'graveyard');
+  assert.ok(!R.castable(s, 0, rc));
+});
+t('Rilancio (702.133a): dal cimitero scartando una carta, poi in esilio', () => {
+  const s = game({ [id('Island')]: 29, [id('Insight Test')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s); advance(s, 0, 'main1');
+  for (let k = 0; k < 4; k++) toBattlefield(s, 0, 'Island');
+  const it = toHand(s, 0, 'Insight Test'); R.move(s, it, 'graveyard');
+  const disc = s.players[0].hand[0];
+  const n0 = s.players[0].hand.length;
+  assert.ok(R.act(s, 0, { type: 'cast', iid: it, targets: [], discard: [disc] }).ok);
+  resolveStack(s);
+  assert.equal(s.players[0].hand.length, n0 - 1 + 2);
+  assert.equal(s.objects[it].zone, 'exile');
+});
+t('Fuga (702.138a/c): costo alternativo dal cimitero, esilia altre carte, entra con i segnalini solo se fuggita', () => {
+  const s = game({ [id('Swamp')]: 29, [id('Charger Test')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s); advance(s, 0, 'main1');
+  for (let k = 0; k < 5; k++) toBattlefield(s, 0, 'Swamp');
+  const ch = toHand(s, 0, 'Charger Test'); R.move(s, ch, 'graveyard');
+  assert.ok(!R.castable(s, 0, ch), 'servono tre altre carte nel cimitero');
+  const others = s.players[0].library.slice(0, 3);
+  for (const i of others) R.move(s, i, 'graveyard');
+  assert.ok(R.castable(s, 0, ch));
+  assert.equal(R.act(s, 0, { type: 'cast', iid: ch, targets: [] }).why, 'choose_escape');
+  assert.ok(R.act(s, 0, { type: 'cast', iid: ch, targets: [], escapeExile: others }).ok);
+  assert.ok(others.every((i) => s.objects[i].zone === 'exile'));
+  assert.equal(s.battlefield.filter((i) => s.objects[i].controller === 0 && R.is(s, i, 'Land') && !s.objects[i].tapped).length, 0, 'pagato {4}{B}');
+  resolveStack(s);
+  assert.equal(s.objects[ch].zone, 'battlefield'); assert.equal(R.power(s, ch), 5);
+  // dalla mano: niente segnalini
+  const s2 = game({ [id('Swamp')]: 29, [id('Charger Test')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s2); advance(s2, 0, 'main1');
+  for (let k = 0; k < 3; k++) toBattlefield(s2, 0, 'Swamp');
+  const c2 = toHand(s2, 0, 'Charger Test');
+  assert.ok(R.act(s2, 0, { type: 'cast', iid: c2, targets: [] }).ok);
+  resolveStack(s2);
+  assert.equal(R.power(s2, c2), 3);
+});
 console.log(`\n${pass} test superati`);

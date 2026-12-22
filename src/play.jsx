@@ -334,13 +334,14 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
     if (p.kicker && p.kicked == null) return setPend({ ...p, step: 'kicker' });
     if (p.colors && p.color == null && p.pair == null) return setPend({ ...p, step: 'color' });
     if (p.discardN && (p.discard || []).length < p.discardN) return setPend({ ...p, step: 'discard', discard: p.discard || [] });
+    if (p.escapeN && (p.escapeExile || []).length < p.escapeN) { setGy(me); return setPend({ ...p, step: 'escape', escapeExile: p.escapeExile || [] }); }
     if (p.sacWhat && !p.sacrifice) return setPend({ ...p, step: 'sacrifice' });
     if (p.tapCre && !p.tapCreature) return setPend({ ...p, step: 'tapCreature' });
     const specs = specsOf(p);
     if ((p.targets || []).length < specs.length) return setPend({ ...p, specs, targets: p.targets || [], step: 'targets' });
     setPend(null);
     const r = p.kind === 'cast'
-      ? act({ type: 'cast', iid: p.iid, targets: p.targets || [], x: p.x || 0, mode: p.mode, discard: p.discard, sacrifice: p.sacrifice, kicked: p.kicked, evoke: p.evoke, dash: p.dash })
+      ? act({ type: 'cast', iid: p.iid, targets: p.targets || [], x: p.x || 0, mode: p.mode, discard: p.discard, sacrifice: p.sacrifice, kicked: p.kicked, evoke: p.evoke, dash: p.dash, escapeExile: p.escapeExile })
       : act({ type: 'activate', iid: p.iid, idx: p.idx, targets: p.targets || [], x: p.x || 0, color: p.color, pair: p.pair, discard: p.discard, sacrifice: p.sacrifice, tapCreature: p.tapCreature, mode: p.mode });
     if (r && !r.ok) setMsg(r.why);
     return undefined;
@@ -351,7 +352,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
     if (inf.xSpell) { maxX = 0; while (maxX < 30 && R.planPayment(s, me, card(iid).mc, maxX + 1, R.castCost(s, me, iid), null, iid)) maxX++; }
     setSel(null);
     const kicker = inf.kicker && R.planPayment(s, me, (opt.dash ? inf.dash : R.manaCostOf(s, me, iid)) + inf.kicker, 0, R.castCost(s, me, iid), null, iid) ? inf.kicker : null;
-    advance({ kind: 'cast', iid, modes: inf.modes, needX: inf.xSpell && !opt.dash, maxX, discardN: inf.addCost?.discard || 0, sacWhat: inf.addCost?.sacrifice || null, kicker: opt.evoke ? null : kicker, buyback: !!inf.buyback, evoke: !!opt.evoke, dash: !!opt.dash });
+    advance({ kind: 'cast', iid, modes: inf.modes, needX: inf.xSpell && !opt.dash, maxX, discardN: R.discardNeed(s, iid), discardLand: R.gyMode(s, iid) === 'retrace', escapeN: R.gyMode(s, iid) === 'escape' ? inf.escape.exile : 0, sacWhat: inf.addCost?.sacrifice || null, kicker: opt.evoke ? null : kicker, buyback: !!inf.buyback, evoke: !!opt.evoke, dash: !!opt.dash });
   };
   const startActivate = (iid, idx) => {
     const ab = info(iid).abilities[idx];
@@ -397,7 +398,17 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
     if (pend?.step === 'discard') {
       if (o.zone === 'hand' && o.owner === me && !(pend.kind === 'cast' && iid === pend.iid)) {
         const list = pend.discard.includes(iid) ? pend.discard.filter((x) => x !== iid) : [...pend.discard, iid];
+        // Ripercorrere: tra le carte scartate ci dev'essere una carta terra (702.81a)
+        if (list.length === pend.discardN && pend.discardLand && !list.some((x) => R.is(s, x, 'Land'))) { setMsg('✕'); return; }
         if (list.length === pend.discardN) advance({ ...pend, discard: list }); else setPend({ ...pend, discard: list });
+      }
+      return;
+    }
+    if (pend?.step === 'escape') {
+      // Fuga: altre carte del proprio cimitero da esiliare (702.138a)
+      if (o.zone === 'graveyard' && o.owner === me && iid !== pend.iid) {
+        const list = pend.escapeExile.includes(iid) ? pend.escapeExile.filter((x) => x !== iid) : [...pend.escapeExile, iid];
+        if (list.length === pend.escapeN) { setGy(null); advance({ ...pend, escapeExile: list }); } else setPend({ ...pend, escapeExile: list });
       }
       return;
     }
@@ -504,7 +515,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
       || (pend?.step === 'tapCreature' && o.controller === me && iid !== pend.iid && !o.tapped && creature && onField);
     const playable = !onField && legal.some((a) => (a.type === 'cast' || a.type === 'playLand') && a.iid === iid);
     const usable = onField && o.controller === me && legal.some((a) => a.type === 'activate' && a.iid === iid);
-    const chosen = atk[iid] || blk[iid] || pick.includes(iid) || pend?.discard?.includes(iid);
+    const chosen = atk[iid] || blk[iid] || pick.includes(iid) || pend?.discard?.includes(iid) || pend?.escapeExile?.includes(iid);
     const cls = ['g-card', small && 'small', big && 'big', o.tapped && 'tapped', (o.attacking || atk[iid]) && 'attacking', chosen && 'chosen', (pending === iid || atkFocus === iid) && 'pending',
       pickable && 'pickable', playable && 'playable', usable && 'usable', sel === iid && 'sel', onField && o.sick && creature && !R.kw(s, iid, 'haste') && 'sick', god && !creature && 'dormant'].filter(Boolean).join(' ');
     const img = o.token ? null : c?.img ? cardImg(c, 's') : null;
@@ -558,6 +569,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
         <span className="g-life" title={t('life')}>♥ {p.life}</span>
         {p.poison > 0 && <span className="g-life" title="Poison">☠ {p.poison}</span>}
         {p.energy > 0 && <span className="g-stat" title={t('energy')}>⚡{p.energy}</span>}
+        {p.blessing && <span className="g-stat" title={t('blessing')}>🏛</span>}
         {s.monarch === p.pid && <span className="g-life" title="Monarch">♛</span>}
         <span className="g-stat" title={t('hand')}>✋{p.hand.length}</span>
         <span className="g-stat" title={t('library')}>📚{p.library.length}</span>
@@ -712,7 +724,8 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
     } else if (pend.step === 'color') {
       prompt = `${nm} · ${t('chooseColor')}`;
       buttons = <div className="x-pick">{pend.colors.map((c, i) => <button key={c} className="chip big" onClick={() => advance(c.length === 2 ? { ...pend, pair: i } : { ...pend, color: c })}>{[...c].map((z) => COLOR_SYM[z]).join('')}</button>)}</div>;
-    } else if (pend.step === 'discard') prompt = `${nm} · ${t('costDiscard')} (${pend.discard.length}/${pend.discardN})`;
+    } else if (pend.step === 'discard') prompt = `${nm} · ${t(pend.discardLand ? 'costDiscardLand' : 'costDiscard')} (${pend.discard.length}/${pend.discardN})`;
+    else if (pend.step === 'escape') prompt = `${nm} · ${t('costEscape')} (${pend.escapeExile.length}/${pend.escapeN})`;
     else if (pend.step === 'sacrifice') prompt = `${nm} · ${t('costSacrifice')}`;
     else if (pend.step === 'tapCreature') prompt = `${nm} · ${t('costTap')}`;
     else if (pend.step === 'targets') {

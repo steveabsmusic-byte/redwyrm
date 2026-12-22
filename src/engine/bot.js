@@ -82,7 +82,9 @@ export function botAction(R, s, pid) {
         const fx = targetEffects(effects);
         const targets = specs.map((sp, i) => (fx[i]?.op === 'counter' ? { stack: top.sid } : pickTarget(R, s, pid, sp, fx[i], a.iid)));
         if (targets.some((t, i) => t === undefined || !R.validTarget(s, specs[i], t, pid, a.iid))) continue;
-        return { type: 'cast', iid: a.iid, targets, mode };
+        const extra = addCostChoice(R, s, pid, a.iid);
+        if (!extra) continue;
+        return { type: 'cast', iid: a.iid, targets, mode, ...extra };
       }
     }
     return { type: 'pass' };
@@ -164,18 +166,34 @@ function maxX(R, s, pid, iid, exclude = null) {
   while (x < 20 && R.planPayment(s, pid, R.card(s, iid).mc, x + 1, R.castCost(s, pid, iid), exclude, iid)) x++;
   return x;
 }
-/** Costi aggiuntivi di lancio: scarta / sacrifica le carte che valgono meno. null se non conviene o non si può. */
+/**
+ * Costi aggiuntivi di lancio: scarta / sacrifica le carte che valgono meno. null se non conviene o non si può.
+ * Dal cimitero: Rilancio scarta una carta, Ripercorrere una carta terra, Fuga esilia altre carte del cimitero.
+ */
 function addCostChoice(R, s, pid, iid) {
-  const ac = R.info(s, iid).addCost;
-  if (!ac) return {};
+  const ac = R.info(s, iid).addCost || {};
+  const gm = R.gyMode(s, iid);
+  const nd = R.discardNeed(s, iid);
+  if (!nd && !ac.sacrifice && gm !== 'escape') return {};
   const out = {};
-  if (ac.discard) {
+  if (nd) {
     const hand = s.players[pid].hand.filter((i) => i !== iid).sort((a, b) => value(R, s, a) - value(R, s, b));
-    if (hand.length < ac.discard) return null;
-    out.discard = hand.slice(0, ac.discard);
+    if (hand.length < nd) return null;
+    if (gm === 'retrace') {
+      const land = hand.find((i) => R.is(s, i, 'Land'));
+      if (!land) return null;
+      out.discard = [land, ...hand.filter((i) => i !== land).slice(0, nd - 1)];
+    } else out.discard = hand.slice(0, nd);
+  }
+  if (gm === 'escape') {
+    // esilia le carte che valgono meno, tenendo quelle che si possono a loro volta lanciare dal cimitero
+    const gy = s.players[pid].graveyard.filter((i) => i !== iid).sort((a, b) => (R.gyMode(s, a) ? 1 : 0) - (R.gyMode(s, b) ? 1 : 0) || value(R, s, a) - value(R, s, b));
+    const n = R.info(s, iid).escape.exile;
+    if (gy.length < n) return null;
+    out.escapeExile = gy.slice(0, n);
   }
   if (ac.sacrifice) {
-    const mc = s.objects[iid].zone === 'graveyard' ? R.info(s, iid).flashback.mana : R.card(s, iid).mc;
+    const mc = R.manaCostOf(s, pid, iid);
     const opts = R.sacrificeOptions(s, pid, ac.sacrifice, iid).filter((o) => R.planPayment(s, pid, mc, 0, R.castCost(s, pid, iid), o, iid)).sort((a, b) => value(R, s, a) - value(R, s, b));
     if (!opts.length || value(R, s, opts[0]) > 6) return null;
     out.sacrifice = opts[0];

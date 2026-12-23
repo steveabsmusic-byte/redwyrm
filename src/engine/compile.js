@@ -267,6 +267,8 @@ function parseOne(s, N1) {
   // "esilia ..., poi riportala sul campo sotto il controllo del proprietario" (subito o all'inizio della prossima sottofase finale):
   // la carta torna come oggetto nuovo (400.7); una pedina esiliata smette di esistere e non torna (ruling di Flickerwisp)
   if ((m = R('return (?:it|that card) to the battlefield under its owner\'s control( at the beginning of the next end step)?'))) return [{ op: 'flickerReturn', delayed: !!m[1] }];
+  // Esplorare (701.44a): rivela la prima carta; terra in mano, altrimenti segnalino +1/+1 e la carta può andare al cimitero
+  if ((m = R('(~|it) explores'))) return [{ op: 'explore', ...obj(m[1]) }];
   void lc;
   return null;
 }
@@ -459,6 +461,10 @@ const TRIGGERS = [
   [/^Whenever you draw your (first|second|third) card each turn, (.+)$/i, (m) => ({ ev: 'drawCard', nth: { first: 1, second: 2, third: 3 }[m[1].toLowerCase()] })],
   [/^Whenever you cast your (first|second|third) spell each turn, (.+)$/i, (m) => ({ ev: 'cast', filter: 'any', nth: { first: 1, second: 2, third: 3 }[m[1].toLowerCase()] })],
   // Eroico: una magia che lanci e che ha ~ tra i bersagli
+  // "spell with mana value N or greater": per una magia con {X} conta il valore scelto per X (ruling di Stormkeld Prowler)
+  [/^Whenever you cast a spell with mana value (\d+) or greater, (.+)$/i, (m) => ({ ev: 'cast', filter: 'any', minMv: Number(m[1]) })],
+  // 701.44: "Whenever a creature you control explores" (anche se la creatura ha già lasciato il campo: ruling di Wildgrowth Walker)
+  [/^Whenever a creature you control explores, (.+)$/i, () => ({ ev: 'explores' })],
   [/^Whenever you cast a spell that targets ~, (.+)$/i, () => ({ ev: 'cast', filter: 'any', targetsSelf: true })],
   // magie di un tipo, sottotipo o colore ("artifact spell", "Spirit or Arcane spell", "multicolored spell")
   [/^Whenever you cast an? ((?:(?:historic|legendary|multicolored|colorless|white|blue|black|red|green|artifact|enchantment|creature|instant|sorcery|planeswalker|noncreature|nonartifact|[A-Z][a-z]+)(?:,? or | ))*(?:historic|legendary|multicolored|colorless|white|blue|black|red|green|artifact|enchantment|creature|instant|sorcery|planeswalker|noncreature|nonartifact|[A-Z][a-z]+)) spell, (.+)$/, (m) => ({ ev: 'cast', filter: m[1] })],
@@ -629,7 +635,7 @@ export function compileCard(card) {
   };
   const handleLine = (line0) => {
     // parola d'abilità senza regole proprie ("Metalcraft — ", "Threshold — "...): si toglie
-    const aw = line0.match(/^(Metalcraft|Threshold|Hellbent|Morbid|Raid|Revolt|Ferocious|Delirium|Spell mastery|Fateful hour|Domain|Coven|Formidable|Constellation|Magecraft|Alliance|Heroic|Inspired|Battalion|Bloodrush|Celebration|Eerie|Survival|Valiant|Pack tactics|Lieutenant|Council's dilemma|Will of the council|Kinship|Imprint|Max speed|Void|Descend \d+|Rally|Enrage|Undergrowth|Adamant|Addendum|Channel|Grandeur|Parley|Radiance|Sweep|Join forces|Tempting offer|Secret council) — (.+)$/);
+    const aw = line0.match(/^(Metalcraft|Threshold|Hellbent|Morbid|Raid|Revolt|Ferocious|Delirium|Spell mastery|Fateful hour|Domain|Coven|Formidable|Constellation|Magecraft|Alliance|Heroic|Inspired|Battalion|Bloodrush|Celebration|Eerie|Survival|Valiant|Pack tactics|Lieutenant|Council's dilemma|Will of the council|Kinship|Imprint|Void|Descend \d+|Rally|Enrage|Undergrowth|Adamant|Addendum|Channel|Grandeur|Parley|Radiance|Sweep|Join forces|Tempting offer|Secret council) — (.+)$/);
     const line = aw && !/^Landfall$/.test(aw[1]) ? aw[2] : line0;
     const l = line.replace(/\.$/, '');
     let m;
@@ -668,6 +674,9 @@ export function compileCard(card) {
     }
     // Ward con costo in vita (702.21a): neutralizzata a meno che chi la controlla paghi N punti vita (119.4: solo se ne ha almeno N)
     if ((m = l.match(/^Ward—Pay (\d+) life$/i))) { out.wardLife = Number(m[1]); return; }
+    // Start your engines! (702.179a): chi controlla questo permanente e non ha velocità parte da 1 (azione di stato)
+    if (/^Start your engines!$/i.test(l)) { out.startEngines = true; return; }
+    if (/^You may look at the top card of your library any time$/i.test(l)) { out.statics.push({ kind: 'lookTop' }); return; }
     if (/^~ can be your commander$/i.test(l) || /^Choose a Background$/i.test(l)) return; // regola di costruzione del mazzo
     if (/^If ~ is in your opening hand, you may begin the game with it on the battlefield$/i.test(l)) { out.leyline = true; return; }
     if ((m = l.match(/^\{T\}: Add one mana of any (?:color|type) that a land (an opponent|you) controls? could produce$/))) { out.mana.push({ landColors: m[1] === 'you' ? 'you' : 'opp' }); return; }
@@ -903,6 +912,32 @@ export function compileCard(card) {
         const kws = lines[i].replace(/\.$/, '').split(/,\s*/).map((x) => x.toLowerCase());
         if (kws.every((k) => KEYWORDS.includes(k))) { out.statics.push({ kind: 'kwStatic', kws, lvMin: band.min, lvMax: band.max }); continue; }
       }
+      // Velocità massima (702.178a): "Max speed — [abilità]" = ha quell'abilità finché la velocità di chi lo controlla è 4
+      const ms = lines[i].match(/^Max speed — (.+)$/);
+      if (ms) {
+        const sn = snapshot();
+        const orig = lines[i], i0 = i;
+        lines[i] = ms[1];
+        const gl = out.guided.length, ml = out.manual.length;
+        i = compileLine(i);
+        lines[i0] = orig;
+        const added = GATED.flatMap((k) => out[k].slice(sn.len[k]));
+        // ciò che la riga cambia fuori dalle abilità (parole chiave, entrata...) o un'abilità di una fascia/livello non si può limitare: resta manuale
+        if (sigOf() !== sn.sig || curLevel > 1 || band) {
+          for (const k of Object.keys(out)) if (!GATED.includes(k) && k !== 'guided' && k !== 'manual' && !(k in sn.keep)) delete out[k];
+          Object.assign(out, sn.keep);
+          for (const k of GATED) out[k].length = sn.len[k];
+          out.guided.length = gl; out.manual.length = ml;
+          out.manual.push(orig);
+          continue;
+        }
+        for (const x of added) x.maxSpeed = true;
+        if (added.length) out.hasMaxSpeed = true;
+        // i promemoria (guidate/manuali) mostrano la riga intera
+        for (let k = gl; k < out.guided.length; k++) if (out.guided[k] === ms[1]) out.guided[k] = orig;
+        for (let k = ml; k < out.manual.length; k++) if (out.manual[k] === ms[1]) out.manual[k] = orig;
+        continue;
+      }
       const snap = curLevel > 1 || band ? snapshot() : null;
       const i0 = i;
       i = compileLine(i);
@@ -970,7 +1005,7 @@ export function compileCard(card) {
     if (['split', 'flip', 'aftermath'].includes(layout)) out.manual.push('(altra faccia)'); else out.guided.push('(altra faccia)');
   }
   out.landBack = landBack;
-  const anyAuto = out.spell || out.modes || out.keywords.size || out.mana.length || out.abilities.length || out.triggers.length || out.statics.length || out.aura || out.retrace || out.jumpStart || out.escape || out.ascend || out.entersTapped || out.tappedUnless || out.shock || out.attackUnless || out.bloodthirst || out.stateSac || out.entersNamed;
+  const anyAuto = out.spell || out.modes || out.keywords.size || out.mana.length || out.abilities.length || out.triggers.length || out.statics.length || out.aura || out.retrace || out.jumpStart || out.escape || out.ascend || out.startEngines || out.entersTapped || out.tappedUnless || out.shock || out.attackUnless || out.bloodthirst || out.stateSac || out.entersNamed;
   out.level = !out.manual.length && !out.guided.length ? 'full' : anyAuto ? 'partial' : 'manual';
   cache.set(card.id, out);
   return out;

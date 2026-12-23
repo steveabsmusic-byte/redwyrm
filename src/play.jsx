@@ -284,6 +284,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
   const [msg, setMsg] = useState('');
   const [zoom, setZoom] = useState(null);
   const [gy, setGy] = useState(null); // cimitero aperto
+  const [topOpen, setTopOpen] = useState(false); // prima carta del grimorio ("look at the top card ... any time")
   const [logOpen, setLogOpen] = useState(false);
   const press = useRef({ timer: 0, shown: false });
   const logRef = useRef(null);
@@ -570,6 +571,8 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
         {p.poison > 0 && <span className="g-life" title="Poison">☠ {p.poison}</span>}
         {p.energy > 0 && <span className="g-stat" title={t('energy')}>⚡{p.energy}</span>}
         {p.blessing && <span className="g-stat" title={t('blessing')}>🏛</span>}
+        {p.speed != null && <span className="g-stat" title={t('speed')}>🏁{p.speed}</span>}
+        {p.pid === me && R.lookTop(s, me) && p.library.length > 0 && <button className="g-stat link" title={t('topCard')} onClick={(e) => { e.stopPropagation(); setTopOpen(!topOpen); }}>👁</button>}
         {s.monarch === p.pid && <span className="g-life" title="Monarch">♛</span>}
         <span className="g-stat" title={t('hand')}>✋{p.hand.length}</span>
         <span className="g-stat" title={t('library')}>📚{p.library.length}</span>
@@ -788,7 +791,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
         </>;
         break;
       case 'scry':
-        prompt = t(d.op === 'scry' ? 'scryQ' : 'surveilQ', { n: d.iids.length });
+        prompt = t(d.op === 'scry' ? 'scryQ' : d.op === 'explore' ? 'exploreQ' : 'surveilQ', { n: d.iids.length });
         buttons = <button className="btn primary" onClick={() => { act({ type: 'scry', away: pick }); setPick([]); }}>{t('confirm')} ({pick.length})</button>;
         break;
       case 'search':
@@ -905,7 +908,8 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
 
         {gy != null && Strip({ ids: [...s.players[gy].graveyard].reverse(), title: `⚰ ${t('graveyard')} · ${s.players[gy].name}`, onClose: () => setGy(null) })}
         {gyTargets && Strip({ ids: gyTargets, title: t('chooseTarget', { what: pend ? nameOf(pend.iid) : '' }) })}
-        {d?.kind === 'scry' && Strip({ ids: d.iids, title: t(d.op === 'scry' ? 'scryQ' : 'surveilQ', { n: d.iids.length }) })}
+        {d?.kind === 'scry' && (d.op !== 'explore' || d.player === me) && Strip({ ids: d.iids, title: t(d.op === 'scry' ? 'scryQ' : d.op === 'explore' ? 'exploreQ' : 'surveilQ', { n: d.iids.length }) })}
+        {topOpen && R.lookTop(s, me) && P.library[0] && Strip({ ids: [P.library[0]], title: `👁 ${t('topCard')}`, onClose: () => setTopOpen(false) })}
         {d?.kind === 'search' && Strip({ ids: d.dig || d.options.map((o) => o.iid), title: t(d.dig ? 'digQ' : 'searchQ', { n: d.n }) })}
 
         {d?.kind === 'manualResolve' && (

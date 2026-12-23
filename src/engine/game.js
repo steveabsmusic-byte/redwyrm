@@ -180,7 +180,14 @@ export class Rules {
   }
   info(s, iid) {
     const inf = compileCard(this.card(s, iid));
-    return viewOf(inf, s.objects[iid]); // Classi (717.2a) e livellatrici (711.2): solo le abilità del livello raggiunto
+    const v = viewOf(inf, s.objects[iid]); // Classi (717.2a) e livellatrici (711.2): solo le abilità del livello raggiunto
+    if (!v?.hasMaxSpeed) return v;
+    // "Max speed —" (702.178a): le abilità valgono solo con velocità 4. Le attivate restano nella lista (gli indici non cambiano)
+    // e canActivate le blocca; innescate, statiche e di mana si tolgono dalla vista.
+    const o = s.objects[iid];
+    if (this.maxSpeed(s, o?.controller ?? o?.owner)) return v;
+    if (!v._noMax) { const ok = (x) => !x.maxSpeed; v._noMax = { ...v, triggers: v.triggers.filter(ok), statics: v.statics.filter(ok), mana: v.mana.filter(ok) }; }
+    return v._noMax;
   }
   /** Scartare (701.9a): dalla mano al cimitero; "Whenever you discard a card" si innesca per ogni carta (ruling di Liliana's Caress). */
   discardCard(s, iid) {
@@ -376,6 +383,24 @@ export class Rules {
   }
 
   // ------------------------------------------------------------- mulligan (Londra; primo gratuito in Brawl, 103.5c)
+  /**
+   * Perdere punti vita: effetti, danno (119.2) e pagamento di vita (119.4) passano tutti da qui.
+   * Velocità (702.179d): "Whenever one or more opponents lose life during your turn, if your speed is less than 4,
+   * your speed increases by 1. This ability triggers only once each turn." (abilità innescata del giocatore di turno)
+   */
+  loseLife(s, pid, n) {
+    if (!(n > 0)) return;
+    s.players[pid].life -= n;
+    const a = s.active;
+    const ap = s.players[a];
+    if (pid === a || !ap || ap.lost || !(ap.speed >= 1) || ap.speed >= 4 || ap.speedTrig === s.turn) return;
+    ap.speedTrig = s.turn;
+    s.trigQueue.push({ source: null, cid: null, tokenName: 'Start your engines!', speed: true, controller: a, trig: { ev: 'speed', effects: [{ op: 'speedUp' }], text: 'Start your engines!' } });
+  }
+  /** "You may look at the top card of your library any time" (Bolas's Citadel e simili): un permanente che lo controlla. */
+  lookTop(s, pid) { return s.battlefield.some((i) => s.objects[i].controller === pid && this.info(s, i).statics.some((st) => st.kind === 'lookTop')); }
+  /** Velocità massima (702.178a, 702.179e): la velocità del giocatore è 4. */
+  maxSpeed(s, pid) { return (s.players[pid]?.speed || 0) >= 4; }
   doMulligan(s, pid) {
     const p = s.players[pid];
     for (const iid of p.hand) { s.objects[iid].zone = 'library'; p.library.push(iid); }
@@ -505,7 +530,7 @@ export class Rules {
     p.pool = plan.pool;
     for (const t of plan.tap) {
       s.objects[t.iid].tapped = true;
-      if (t.pain) { p.life -= t.pain; this.log(s, 'pain', { pid, cid: s.objects[t.iid].cid, n: t.pain }); }
+      if (t.pain) { this.loseLife(s, pid, t.pain); this.log(s, 'pain', { pid, cid: s.objects[t.iid].cid, n: t.pain }); }
       // 605.3b: l'abilità di mana si risolve subito, effetto in più compreso
       if (t.oppGain) for (const op of this.opps(s, pid)) this.gainLife(s, op, t.oppGain);
     }
@@ -621,12 +646,14 @@ export class Rules {
         if (ev !== 'cast' || !mine) return false;
         if (tr.nth && d.nth !== tr.nth) return false;
         if (tr.targetsSelf && !(d.targets || []).some((t) => t?.iid === iid)) return false;
+        if (tr.minMv != null && !((d.mv ?? 0) >= tr.minMv)) return false;
         if (tr.filter === 'noncreature') return !d.creature;
         if (tr.filter === 'creature') return d.creature;
         if (tr.filter === 'instantSorcery') return d.instantSorcery;
         if (tr.filter && tr.filter !== 'any') return d.spell != null && this.spellMatches(s, d.spell, tr.filter);
         return true;
       }
+      case 'explores': return ev === 'explores' && mine;
       case 'oppCast': return ev === 'cast' && !mine;
       case 'anyCast': return ev === 'cast';
       case 'attacks': case 'etbOrAttack': return ev === 'attacks' && (tr.attached ? o.attachedTo === d.iid : d.iid === iid) && (!tr.saddled || o.saddled === s.turn) && (!tr.minAttackers || (s.combat?.attackers.length || 0) >= tr.minAttackers) && (!tr.alone || s.combat?.attackers.length === 1);
@@ -659,7 +686,7 @@ export class Rules {
         break;
       }
       const effects = q.mode != null ? q.trig.modes[q.mode] : q.trig.effects;
-      const item = { sid: s.nextStack++, kind: 'ability', source: q.source, cid: q.cid, tokenName: q.tokenName, controller: q.controller, effects, text: q.trig.text, targets: [], eventIid: q.eventIid, eventPid: q.eventPid, lki: q.lki, optional: !!effects?.[0]?.optional };
+      const item = { sid: s.nextStack++, kind: 'ability', source: q.source, cid: q.cid, tokenName: q.tokenName, controller: q.controller, effects, text: q.trig.text, targets: [], eventIid: q.eventIid, eventPid: q.eventPid, lki: q.lki, optional: !!effects?.[0]?.optional, ...(q.speed ? { speed: true } : {}) };
       const specs = this.targetSpecs(effects);
       if (!specs.length) { s.stack.push(item); this.log(s, 'trigger', { pid: q.controller, cid: q.cid, name: q.tokenName }); continue; }
       const can = specs.map((sp) => this.allTargets(s, sp, q.controller, q.source));
@@ -871,6 +898,7 @@ export class Rules {
       if (typeof c.loyalty === 'number' && c.loyalty < 0 && (o.loyalty || 0) < -c.loyalty) return false;
     }
     if (ab.once && o.used?.[idx] === s.turn) return false;
+    if (ab.maxSpeed && !this.maxSpeed(s, pid)) return false; // 702.178a
     if (c.tap && !this.canTap(s, iid)) return false;
     if (c.life && s.players[pid].life < c.life) return false;
     if (c.removeCounters && o.counters < c.removeCounters) return false;
@@ -1167,7 +1195,7 @@ export class Rules {
     const plan = this.planPayment(s, pid, mcost, x, extra0 - delve, ac?.sacrifice ? a.sacrifice : null, a.iid);
     if (!plan) return { ok: false, why: 'cant_pay' };
     this.pay(s, pid, plan);
-    if (ac?.life) s.players[pid].life -= ac.life;
+    if (ac?.life) this.loseLife(s, pid, ac.life);
     for (const i of needDiscard ? a.discard : []) this.discardCard(s, i);
     if (escN) { for (const i of a.escapeExile) this.move(s, i, 'exile'); this.log(s, 'escape', { pid, cid: o.cid, n: escN }); }
     if (ac?.sacrifice) this.move(s, a.sacrifice, 'graveyard');
@@ -1195,7 +1223,9 @@ export class Rules {
     const cp = s.players[pid];
     if (cp.castTurn !== s.turn) { cp.castTurn = s.turn; cp.castN = 0; }
     cp.castN++; // magie lanciate da questo giocatore in questo turno ("your second spell each turn")
-    this.fire(s, 'cast', { pid, creature: this.is(s, a.iid, 'Creature'), instantSorcery: spellLike, spell: a.iid, targets, nth: cp.castN });
+    // valore di mana della magia in pila: con {X} conta il valore scelto (ruling di Stormkeld Prowler)
+    const mvOnStack = (this.card(s, a.iid)?.mv || 0) + x * ((this.card(s, a.iid)?.mc || '').match(/\{X\}/g) || []).length;
+    this.fire(s, 'cast', { pid, creature: this.is(s, a.iid, 'Creature'), instantSorcery: spellLike, spell: a.iid, targets, nth: cp.castN, mv: mvOnStack });
     s.passes = 0;
     return this.afterAction(s);
   }
@@ -1217,7 +1247,7 @@ export class Rules {
     if (!plan) return { ok: false, why: 'cant_pay' };
     this.pay(s, pid, plan);
     if (c.tap) o.tapped = true;
-    if (c.life) s.players[pid].life -= c.life;
+    if (c.life) this.loseLife(s, pid, c.life);
     if (c.energy) s.players[pid].energy -= c.energy;
     if (c.removeCounters) o.counters -= c.removeCounters;
     if (c.removeNamed) o.named = { ...o.named, [c.removeNamed.kind]: o.named[c.removeNamed.kind] - c.removeNamed.n };
@@ -1423,11 +1453,11 @@ export class Rules {
         case 'loseLife': {
           s.lastLost = 0;
           const victims = e.each ? s.players.filter((p) => p.pid !== controller && !p.lost) : t ? [s.players[t.player]] : e.ref === 'eventPlayer' && ctx.eventPid != null ? [s.players[ctx.eventPid]] : [];
-          for (const p of victims) { p.life -= n; s.lastLost += n; }
+          for (const p of victims) { this.loseLife(s, p.pid, n); s.lastLost += n; }
           break;
         }
-        case 'loseLifeSelf': s.players[controller].life -= n; break;
-        case 'loseLifeAll': for (const p of s.players) if (!p.lost) p.life -= n; break;
+        case 'loseLifeSelf': this.loseLife(s, controller, n); break;
+        case 'loseLifeAll': for (const p of s.players) if (!p.lost) this.loseLife(s, p.pid, n); break;
         case 'pump': if (subj?.iid) s.objects[subj.iid].mods.push({ p: signed(e.p, x), t: signed(e.t, x), kw: e.kw, kw2: e.kw2, eot: true }); break;
         case 'pumpAll': for (const iid of e.all ? s.battlefield.filter((i) => this.is(s, i, 'Creature')) : (e.theirs ? this.opps(s, controller).flatMap((q) => this.creatures(s, q)) : this.creatures(s, controller))) if (!(e.subtype && !this.matchesWord(s, iid, e.subtype)) && !(e.other && iid === source)) s.objects[iid].mods.push({ p: signed(e.p, x), t: signed(e.t, x), kw: e.kw, kw2: e.kw2, eot: true }); break;
         case 'grant': if (subj?.iid) s.objects[subj.iid].mods.push({ kw: e.kw, kw2: e.kw2, eot: true }); break;
@@ -1624,6 +1654,29 @@ export class Rules {
           pause({ kind: 'manualResolve', player: controller, cid: s.objects[source]?.cid ?? null, name: s.objects[source]?.token?.n, text: [e.text], step: true });
           return;
         }
+        case 'speedUp': {
+          // 702.179d: "if your speed is less than 4" si ricontrolla alla risoluzione
+          const pl = s.players[controller];
+          if ((pl.speed || 0) < 4) { pl.speed = (pl.speed || 0) + 1; this.log(s, 'speed', { pid: controller, n: pl.speed }); }
+          break;
+        }
+        case 'explore': {
+          // 701.44a: rivela la prima carta; terra → in mano; altrimenti segnalino +1/+1 sul permanente che esplora e la carta
+          // può andare al cimitero. Ruling (Merfolk Branchwalker, Path of Discovery): se ha lasciato il campo esplora lo stesso
+          // ma niente segnalino; con il grimorio vuoto riceve comunque il segnalino.
+          const ex = e.self ? source : e.ref === 'event' ? (ctx.eventIid || ctx.last?.iid) : null;
+          if (!ex || !s.objects[ex]) break;
+          const onBf = s.objects[ex].zone === 'battlefield';
+          const lib = s.players[controller].library;
+          const top = lib[0];
+          this.log(s, top ? 'explore' : 'exploreNone', { pid: controller, cid: s.objects[ex].cid, name: s.objects[ex].token?.n, ...(top ? { to: s.objects[top].cid } : {}) });
+          const land = top && this.is(s, top, 'Land');
+          if (land) this.move(s, top, 'hand');
+          else if (onBf) s.objects[ex].counters += this.plusCounters(s, ex, 1);
+          this.fire(s, 'explores', { iid: ex, pid: controller });
+          if (top && !land) { pause({ kind: 'scry', op: 'explore', player: controller, iids: [top] }); return; }
+          break;
+        }
         case 'scry': case 'surveil': {
           const iids = s.players[controller].library.slice(0, n);
           if (!iids.length) break;
@@ -1787,7 +1840,7 @@ export class Rules {
     const infect = src && src.zone === 'battlefield' && this.kw(s, source, 'infect');
     if (t.player != null) {
       const pl = s.players[t.player];
-      if (infect) pl.poison = (pl.poison || 0) + n; else pl.life -= n;
+      if (infect) pl.poison = (pl.poison || 0) + n; else this.loseLife(s, t.player, n);
       pl.damagedTurn = s.turn; // per Sete di sangue
       const toxic = combat && src ? this.info(s, source).toxic : 0;
       if (toxic) pl.poison = (pl.poison || 0) + toxic;
@@ -1831,6 +1884,12 @@ export class Rules {
   giveBlessing(s, pid) { s.players[pid].blessing = true; this.log(s, 'blessing', { pid }); }
   sba(s) {
     this.ascendCheck(s);
+    // 702.179a: chi controlla un permanente con "Start your engines!" e non ha velocità ottiene velocità 1 (azione di stato);
+    // la velocità resta anche se poi perde quel permanente (release notes di Aetherdrift)
+    for (const iid of s.battlefield) {
+      const pl = s.players[s.objects[iid].controller];
+      if (pl && pl.speed == null && !pl.lost && this.info(s, iid).startEngines) { pl.speed = 1; this.log(s, 'speed', { pid: pl.pid, n: 1 }); }
+    }
     for (let loop = 0; loop < 30; loop++) {
       let changed = false;
       for (const iid of [...s.battlefield]) {
@@ -2192,7 +2251,7 @@ export class Rules {
           this.closeDecision(s);
           if (plan) this.pay(s, pid, plan);
           if (c.energy) s.players[pid].energy -= c.energy;
-          if (c.life) s.players[pid].life -= c.life;
+          if (c.life) this.loseLife(s, pid, c.life);
           for (const i of a.discard || []) this.discardCard(s, i);
           if (c.sacrifice) this.move(s, a.sacrifice, 'graveyard');
           if (c.sacSelf) { if (!(s.objects[d.source]?.zone === 'battlefield' && s.objects[d.source].controller === pid)) { this.continueRest(s, d.rest); return { ok: true }; } this.move(s, d.source, 'graveyard'); }
@@ -2230,7 +2289,7 @@ export class Rules {
         const it = s.stack.find((z) => z.sid === d.sid);
         const lifeOk = d.life && a.pay && s.players[pid].life >= d.n;
         const plan = !d.life && a.pay && this.planPayment(s, pid, `{${d.n}}`);
-        if (lifeOk) { s.players[pid].life -= d.n; this.log(s, 'payLife', { pid, n: d.n, cid: d.cid }); }
+        if (lifeOk) { this.loseLife(s, pid, d.n); this.log(s, 'payLife', { pid, n: d.n, cid: d.cid }); }
         else if (plan) { this.pay(s, pid, plan); this.log(s, 'paidTax', { pid, n: d.n }); }
         else if (it?.kind === 'ability') { s.stack.splice(s.stack.indexOf(it), 1); this.log(s, 'countered', { cid: it.cid }); }
         else if (it) { s.stack.splice(s.stack.indexOf(it), 1); this.toOwnerZone(s, it.iid, it.flashback ? 'exile' : 'graveyard'); this.log(s, 'countered', { cid: s.objects[it.iid].cid }); }
@@ -2304,7 +2363,7 @@ export class Rules {
       }
       case 'shock': {
         if (a.type !== 'shock') return { ok: false, why: 'bad' };
-        if (a.pay) { s.players[pid].life -= d.n; s.objects[d.iid].tapped = false; this.log(s, 'payLife', { pid, n: d.n, cid: d.cid }); }
+        if (a.pay) { this.loseLife(s, pid, d.n); s.objects[d.iid].tapped = false; this.log(s, 'payLife', { pid, n: d.n, cid: d.cid }); }
         this.closeDecision(s);
         return { ok: true };
       }
@@ -2318,7 +2377,7 @@ export class Rules {
         lib.unshift(...keep);
         if (d.op === 'scry') for (const i of away) lib.push(i);
         else for (const i of away) { s.objects[i].zone = 'graveyard'; s.players[pid].graveyard.push(i); }
-        this.log(s, d.op, { pid, n: d.iids.length, away: away.length });
+        if (d.op !== 'explore') this.log(s, d.op, { pid, n: d.iids.length, away: away.length });
         this.closeDecision(s);
         this.continueRest(s, d.rest);
         return { ok: true };
@@ -2375,7 +2434,7 @@ export class Rules {
     const o = t?.iid ? s.objects[t.iid] : null;
     switch (a.op) {
       case 'damage': this.dealDamage(s, null, t, a.n | 0); break;
-      case 'life': s.players[t?.player ?? pid].life += a.n | 0; break;
+      case 'life': { const lp = t?.player ?? pid; if ((a.n | 0) < 0) this.loseLife(s, lp, -(a.n | 0)); else s.players[lp].life += a.n | 0; break; }
       case 'draw': this.draw(s, pid, a.n | 0 || 1); break;
       case 'destroy': if (o?.zone === 'battlefield') this.move(s, t.iid, 'graveyard'); break;
       case 'exile': if (o?.zone === 'battlefield') this.move(s, t.iid, 'exile'); break;
@@ -2402,11 +2461,14 @@ export class Rules {
     const v = JSON.parse(JSON.stringify(s));
     const d = s.decision;
     const seen = new Set(d?.player === pid ? (d.kind === 'scry' ? d.iids : d.kind === 'search' ? [...d.options.map((o) => o.iid), ...(d.dig || [])] : []) : []);
+    if (this.lookTop(s, pid) && s.players[pid]?.library[0]) seen.add(s.players[pid].library[0]); // "You may look at the top card of your library any time"
+    // la carta rivelata dall'esplorazione è pubblica (701.44a)
+    if (d?.kind === 'scry' && d.op === 'explore') for (const i of d.iids) seen.add(i);
     for (const iid of Object.keys(v.objects)) if (v.objects[iid].faceDown && v.objects[iid].controller !== pid) v.objects[iid] = { ...v.objects[iid], cid: null, token: s.objects[iid].faceDown === 'disguise' ? FACE_DOWN_DISGUISE : FACE_DOWN };
     const hide = v.players.flatMap((p) => (p.pid === pid ? p.library : [...p.hand, ...p.library]));
     for (const iid of hide) if (!seen.has(iid)) v.objects[iid] = { iid, hidden: true, owner: v.objects[iid].owner, zone: v.objects[iid].zone };
     if (v.decision && v.decision.player !== pid) {
-      if (v.decision.kind === 'scry') v.decision.iids = v.decision.iids.map(() => null);
+      if (v.decision.kind === 'scry' && v.decision.op !== 'explore') v.decision.iids = v.decision.iids.map(() => null);
       if (v.decision.kind === 'search') v.decision.options = [];
     }
     delete v.trigQueue;

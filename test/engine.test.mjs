@@ -1265,3 +1265,113 @@ t('Fuga (702.138a/c): costo alternativo dal cimitero, esilia altre carte, entra 
   assert.equal(R.power(s2, c2), 3);
 });
 console.log(`\n${pass} test superati`);
+
+// ---------- esplorare, velocità, "mana value N or greater", prima carta visibile
+// testi Oracle letti su Scryfall: Merfolk Branchwalker (xln/197), Stormkeld Prowler (woe/71), Bolas's Citadel (war/79)
+addCard({ n: 'Merfolk Branchwalker', mc: '{1}{G}', mv: 2, tl: 'Creature — Merfolk Scout', ot: 'When this creature enters, it explores. (Reveal the top card of your library. Put that card into your hand if it\'s a land. Otherwise, put a +1/+1 counter on this creature, then put the card back or put it into your graveyard.)', p: '2', t: '1', c: ['G'] });
+addCard({ n: 'Explorer Watch Test', mc: '{1}{G}', mv: 2, tl: 'Creature — Elemental', ot: 'Whenever a creature you control explores, put a +1/+1 counter on this creature and you gain 3 life.', p: '1', t: '3', c: ['G'] });
+addCard({ n: 'Stormkeld Prowler', mc: '{1}{U}', mv: 2, tl: 'Creature — Human Rogue', ot: 'Whenever you cast a spell with mana value 5 or greater, put two +1/+1 counters on Stormkeld Prowler.', p: '2', t: '1', c: ['U'] });
+addCard({ n: 'Big Test Spell', mc: '{X}{U}', mv: 1, tl: 'Sorcery', ot: 'Draw a card.', c: ['U'] });
+addCard({ n: 'Bolas\'s Citadel', mc: '{3}{B}{B}{B}', mv: 6, tl: 'Legendary Artifact', ot: 'You may look at the top card of your library any time.\nYou may play lands and cast spells from the top of your library.\nIf you cast a spell this way, pay life equal to its mana value rather than pay its mana cost.\n{T}, Sacrifice ten nonland permanents: Each opponent loses 10 life.', c: ['B'] });
+addCard({ n: 'Speed Racer Test', mc: '{1}{R}', mv: 2, tl: 'Creature — Goblin', ot: 'Start your engines! (If you have no speed, it starts at 1. It increases once on each of your turns when an opponent loses life. Max speed is 4.)\nMax speed — {T}: You gain 2 life.\nMax speed — At the beginning of your upkeep, draw a card.', p: '2', t: '2', c: ['R'] });
+t('Esplorare (701.44a): terra in mano; altrimenti segnalino +1/+1 e scelta cimitero/cima; grimorio vuoto = segnalino', () => {
+  const lib = (s, pid, top) => { const L = s.players[pid].library; L.splice(L.indexOf(top), 1); L.unshift(top); };
+  const s = game({ [id('Forest')]: 27, [id('Merfolk Branchwalker')]: 1, [id('Explorer Watch Test')]: 1, [id('Stormkeld Prowler')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s); advance(s, 0, 'main1');
+  toBattlefield(s, 0, 'Forest'); toBattlefield(s, 0, 'Forest');
+  const watch = toBattlefield(s, 0, 'Explorer Watch Test');
+  const mb = toHand(s, 0, 'Merfolk Branchwalker');
+  // in cima una carta non terra del grimorio
+  const nonland = s.players[0].library.find((i) => !R.is(s, i, 'Land'));
+  const life0 = s.players[0].life;
+  if (nonland) lib(s, 0, nonland);
+  assert.ok(R.act(s, 0, { type: 'cast', iid: mb, targets: [] }).ok);
+  resolveStack(s); passBoth(s);
+  if (nonland) {
+    assert.equal(s.decision?.kind, 'scry'); assert.equal(s.decision.op, 'explore');
+    assert.equal(s.objects[mb].counters, 1, 'segnalino prima della scelta');
+    assert.ok(R.view(s, 1).objects[nonland].cid, 'la carta rivelata è pubblica');
+    assert.ok(R.act(s, 0, { type: 'scry', away: [nonland] }).ok);
+    assert.equal(s.objects[nonland].zone, 'graveyard');
+  }
+  resolveStack(s);
+  assert.equal(s.objects[watch].counters, 1, 'Whenever a creature you control explores');
+  assert.equal(s.players[0].life, life0 + 3);
+  // terra in cima: va in mano, niente segnalino
+  const s2 = game({ [id('Forest')]: 29, [id('Merfolk Branchwalker')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s2); advance(s2, 0, 'main1');
+  toBattlefield(s2, 0, 'Forest'); toBattlefield(s2, 0, 'Forest');
+  const mb2 = toHand(s2, 0, 'Merfolk Branchwalker');
+  const topLand = s2.players[0].library[0];
+  assert.ok(R.act(s2, 0, { type: 'cast', iid: mb2, targets: [] }).ok);
+  resolveStack(s2); passBoth(s2); resolveStack(s2);
+  assert.equal(s2.objects[topLand].zone, 'hand'); assert.equal(s2.objects[mb2].counters, 0);
+  // grimorio vuoto: il segnalino arriva comunque (ruling di Merfolk Branchwalker)
+  const s3 = game({ [id('Forest')]: 29, [id('Merfolk Branchwalker')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s3); advance(s3, 0, 'main1');
+  toBattlefield(s3, 0, 'Forest'); toBattlefield(s3, 0, 'Forest');
+  const mb3 = toHand(s3, 0, 'Merfolk Branchwalker');
+  for (const i of [...s3.players[0].library]) R.move(s3, i, 'exile');
+  assert.ok(R.act(s3, 0, { type: 'cast', iid: mb3, targets: [] }).ok);
+  resolveStack(s3); passBoth(s3); resolveStack(s3);
+  assert.equal(s3.objects[mb3].counters, 1);
+});
+t('"spell with mana value 5 or greater": con {X} conta il valore scelto', () => {
+  const s = game({ [id('Island')]: 28, [id('Stormkeld Prowler')]: 1, [id('Big Test Spell')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s); advance(s, 0, 'main1');
+  for (let k = 0; k < 6; k++) toBattlefield(s, 0, 'Island');
+  const pr = toBattlefield(s, 0, 'Stormkeld Prowler');
+  const sp = toHand(s, 0, 'Big Test Spell');
+  assert.ok(R.act(s, 0, { type: 'cast', iid: sp, targets: [], x: 4 }).ok);
+  assert.equal(s.stack.length, 2, 'X=4 → valore di mana 5: si innesca');
+  resolveStack(s);
+  assert.equal(s.objects[pr].counters, 2);
+  const s2 = game({ [id('Island')]: 28, [id('Stormkeld Prowler')]: 1, [id('Big Test Spell')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s2); advance(s2, 0, 'main1');
+  for (let k = 0; k < 6; k++) toBattlefield(s2, 0, 'Island');
+  toBattlefield(s2, 0, 'Stormkeld Prowler');
+  assert.ok(R.act(s2, 0, { type: 'cast', iid: toHand(s2, 0, 'Big Test Spell'), targets: [], x: 3 }).ok);
+  assert.equal(s2.stack.length, 1, 'X=3 → valore di mana 4: niente');
+});
+t('Velocità (702.179) e "Max speed" (702.178a)', () => {
+  const c = compileCard(C('Speed Racer Test'));
+  assert.ok(c.startEngines && c.hasMaxSpeed); assert.equal(c.level, 'full');
+  const s = game({ [id('Mountain')]: 29, [id('Speed Racer Test')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s); advance(s, 0, 'main1');
+  assert.equal(s.players[0].speed, undefined, 'nessuna velocità all\'inizio (702.179b)');
+  const rc = toBattlefield(s, 0, 'Speed Racer Test');
+  R.sba(s);
+  assert.equal(s.players[0].speed, 1, 'azione di stato (702.179a)');
+  assert.equal(R.info(s, rc).triggers.length, 0, 'innesco di velocità massima spento');
+  assert.ok(!R.canActivate(s, 0, rc, 0), 'abilità di velocità massima non attivabile');
+  // un avversario perde vita nel mio turno: +1, una sola volta per turno
+  R.loseLife(s, 1, 2); R.sba(s); resolveStack(s);
+  assert.equal(s.players[0].speed, 2);
+  R.loseLife(s, 1, 1); R.sba(s); resolveStack(s);
+  assert.equal(s.players[0].speed, 2, 'solo una volta per turno');
+  // vita persa da me stesso: niente
+  s.players[0].speedTrig = null; R.loseLife(s, 0, 1); R.sba(s); resolveStack(s);
+  assert.equal(s.players[0].speed, 2);
+  // velocità massima: abilità accese, la velocità resta anche senza il permanente
+  s.players[0].speed = 4;
+  assert.equal(R.info(s, rc).triggers.length, 1);
+  assert.ok(R.canActivate(s, 0, rc, 0));
+  R.move(s, rc, 'graveyard'); R.sba(s);
+  assert.equal(s.players[0].speed, 4);
+  // nel turno dell'avversario la sua perdita di vita non fa salire la mia velocità (non ne ha: niente innesco per lui)
+  const s2 = game({ [id('Mountain')]: 29, [id('Speed Racer Test')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s2); advance(s2, 1, 'main1');
+  toBattlefield(s2, 0, 'Speed Racer Test'); R.sba(s2);
+  R.loseLife(s2, 1, 3); R.sba(s2);
+  assert.equal(s2.trigQueue.length + s2.stack.length, 0); assert.equal(s2.players[0].speed, 1);
+});
+t('"You may look at the top card of your library any time": solo chi controlla Bolas\'s Citadel la vede', () => {
+  const s = game({ [id('Swamp')]: 29, [id('Bolas\'s Citadel')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s); advance(s, 0, 'main1');
+  const top = s.players[0].library[0];
+  assert.ok(R.view(s, 0).objects[top].hidden, 'senza Citadel è nascosta');
+  toBattlefield(s, 0, 'Bolas\'s Citadel');
+  assert.ok(!R.view(s, 0).objects[top].hidden);
+  assert.ok(R.view(s, 1).objects[top].hidden, 'l\'avversario non la vede');
+  assert.equal(compileCard(C('Bolas\'s Citadel')).level, 'partial');
+});

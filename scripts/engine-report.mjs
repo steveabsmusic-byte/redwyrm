@@ -47,6 +47,18 @@ console.log(`COPERTURA tutte (${pop.length}): ${pct(all.lv)}`);
 console.log('FRASI NON CAPITE PIÙ FREQUENTI (S = riga, E = effetto, T = innesco sconosciuto, C = costo sconosciuto):');
 for (const [k, v] of [...all.pats.entries()].sort((a, b) => b[1].n - a[1].n).slice(0, arg('top', 80))) console.log(`  ${v.n}× ${k.slice(0, 150)} [${v.ex}]`);
 
+// ---------- riduzioni e aumenti di costo non ancora capiti (tutte, non solo le più frequenti)
+{
+  const cost = new Map();
+  for (const c of pop) for (const l of [...compileCard(c).manual, ...compileCard(c).guided]) {
+    if (!/cost(?:s)? (?:\{[^}]+\}|X|\d+|up to \{[^}]+\})(?: more| less)? (?:less|more) to (?:cast|activate)|less to cast|more to cast/i.test(l)) continue;
+    const key = tpl(l.replace(/\.$/, ''));
+    const e = cost.get(key) || { n: 0, ex: [] }; e.n++; if (e.ex.length < 3) e.ex.push(c.n); cost.set(key, e);
+  }
+  console.log(`RIDUZIONI DI COSTO NON CAPITE: ${cost.size} diciture`);
+  for (const [k, v] of [...cost.entries()].sort((a, b) => b[1].n - a[1].n)) console.log(`  costo ${v.n}× ${k.slice(0, 220)} [${v.ex.join(' | ')}]`);
+}
+
 // ---------- partite casuali
 const R = new Rules({ byId, cards });
 const games = arg('games', 1500);

@@ -1368,9 +1368,10 @@ t('Velocità (702.179) e "Max speed" (702.178a)', () => {
 t('"You may look at the top card of your library any time": solo chi controlla Bolas\'s Citadel la vede', () => {
   const s = game({ [id('Swamp')]: 29, [id('Bolas\'s Citadel')]: 1 }, { [id('Plains')]: 30 });
   keepBoth(s); advance(s, 0, 'main1');
+  const cit = toHand(s, 0, 'Bolas\'s Citadel');
   const top = s.players[0].library[0];
   assert.ok(R.view(s, 0).objects[top].hidden, 'senza Citadel è nascosta');
-  toBattlefield(s, 0, 'Bolas\'s Citadel');
+  R.move(s, cit, 'battlefield'); s.objects[cit].controller = 0;
   assert.ok(!R.view(s, 0).objects[top].hidden);
   assert.ok(R.view(s, 1).objects[top].hidden, 'l\'avversario non la vede');
   assert.equal(compileCard(C('Bolas\'s Citadel')).level, 'partial');
@@ -1485,5 +1486,56 @@ t('Ghalta: costa {X} in meno, X = forza totale delle tue creature (mai sotto {G}
   assert.ok(R.castable(s, 0, g), 'riduzione oltre il generico: resta {G}{G}');
   assert.ok(R.act(s, 0, { type: 'cast', iid: g, targets: [] }).ok);
   assert.equal(s.battlefield.filter((i) => R.is(s, i, 'Land') && !s.objects[i].tapped && s.objects[i].controller === 0).length, 0, 'pagato {G}{G}');
+});
+
+// testo Oracle letto su Scryfall (2xm/117)
+addCard({ n: 'Blasphemous Act', mc: '{8}{R}', mv: 9, tl: 'Sorcery', ot: 'This spell costs {1} less to cast for each creature on the battlefield.\nBlasphemous Act deals 13 damage to each creature.', c: ['R'] });
+addCard({ n: 'Remorse Test', mc: '{4}{B}', mv: 5, tl: 'Instant', ot: 'This spell costs {1} less to cast for each creature card in your graveyard.\nExile target creature.', c: ['B'] });
+addCard({ n: 'Rebuke Test', mc: '{4}{W}', mv: 5, tl: 'Instant', ot: 'This spell costs {3} less to cast if it targets a tapped creature.\nDestroy target creature.', c: ['W'] });
+addCard({ n: 'Domain Test', mc: '{6}{G}', mv: 7, tl: 'Creature — Elemental', ot: 'This spell costs {1} less to cast for each basic land type among lands you control.', p: '5', t: '5', c: ['G'] });
+addCard({ n: 'Party Test', mc: '{6}{W}', mv: 7, tl: 'Sorcery', ot: 'This spell costs {1} less to cast for each creature in your party.\nDraw a card.', c: ['W'] });
+addCard({ n: 'Gy Discount Test', mc: '{1}{U}', mv: 2, tl: 'Enchantment', ot: 'Spells you cast from your graveyard cost {1} less to cast.', c: ['U'] });
+addCard({ n: 'Second Spell Test', mc: '{1}{U}', mv: 2, tl: 'Creature — Human Wizard', ot: 'The second spell you cast each turn costs {1} less to cast.', p: '1', t: '1', c: ['U'] });
+addCard({ n: 'Cleric Test', mc: '{W}', mv: 1, tl: 'Creature — Human Cleric', ot: '', p: '1', t: '1', c: ['W'] });
+addCard({ n: 'Shapeshifter Test', mc: '{W}', mv: 1, tl: 'Creature — Shapeshifter', ot: 'Changeling', p: '1', t: '1', c: ['W'] });
+t('riduzioni di costo generali (601.2f): per ogni, se, bersaglio, zona, seconda magia, gruppo', () => {
+  const s = game({ [id('Mountain')]: 14, [id('Forest')]: 4, [id('Blasphemous Act')]: 1, [id('Remorse Test')]: 1, [id('Rebuke Test')]: 1, [id('Domain Test')]: 1, [id('Party Test')]: 1, [id('Cleric Test')]: 2, [id('Shapeshifter Test')]: 2, [id('Grizzly Bears')]: 3 }, { [id('Plains')]: 28, [id('Grizzly Bears')]: 2 });
+  keepBoth(s); advance(s, 0, 'main1');
+  const ba = toHand(s, 0, 'Blasphemous Act');
+  toBattlefield(s, 0, 'Grizzly Bears'); const ob = toBattlefield(s, 1, 'Grizzly Bears');
+  assert.equal(R.castCost(s, 0, ba), -2, 'una per ogni creatura sul campo, di tutti i giocatori');
+  const rm = toHand(s, 0, 'Remorse Test');
+  for (let k = 0; k < 2; k++) { const b = toHand(s, 0, 'Grizzly Bears'); R.move(s, b, 'graveyard'); }
+  assert.equal(R.castCost(s, 0, rm), -2, 'creature nel tuo cimitero');
+  const rb = toHand(s, 0, 'Rebuke Test');
+  assert.equal(R.castCost(s, 0, rb, [{ iid: ob }]), 0, 'bersaglio stappato: niente riduzione');
+  s.objects[ob].tapped = true;
+  assert.equal(R.castCost(s, 0, rb, [{ iid: ob }]), -3, 'bersaglio tappato');
+  const dm = toHand(s, 0, 'Domain Test');
+  toBattlefield(s, 0, 'Mountain'); toBattlefield(s, 0, 'Mountain'); toBattlefield(s, 0, 'Forest');
+  assert.equal(R.castCost(s, 0, dm), -2, 'Montagna e Foresta: due tipi di terra base');
+  const pt = toHand(s, 0, 'Party Test');
+  toBattlefield(s, 0, 'Cleric Test'); toBattlefield(s, 0, 'Cleric Test');
+  assert.equal(R.castCost(s, 0, pt), -1, 'due Chierici contano una volta sola (700.8)');
+  toBattlefield(s, 0, 'Shapeshifter Test'); toBattlefield(s, 0, 'Shapeshifter Test');
+  assert.equal(R.castCost(s, 0, pt), -3, 'i Mutaforma riempiono ruoli diversi, uno ciascuno');
+});
+t('riduzioni dei permanenti: magie dal cimitero, seconda magia del turno', () => {
+  const s = game({ [id('Island')]: 26, [id('Gy Discount Test')]: 1, [id('Second Spell Test')]: 1, [id('Counterspell')]: 2 }, { [id('Plains')]: 30 });
+  keepBoth(s); advance(s, 0, 'main1');
+  toBattlefield(s, 0, 'Gy Discount Test');
+  const cs = toHand(s, 0, 'Counterspell');
+  assert.equal(R.castCost(s, 0, cs), 0, 'dalla mano: niente');
+  R.move(s, cs, 'graveyard');
+  assert.equal(R.castCost(s, 0, cs), -1, 'dal cimitero');
+  const s2 = game({ [id('Island')]: 26, [id('Second Spell Test')]: 1, [id('Counterspell')]: 2 }, { [id('Plains')]: 30 });
+  keepBoth(s2); advance(s2, 0, 'main1');
+  toBattlefield(s2, 0, 'Second Spell Test');
+  const c2 = toHand(s2, 0, 'Counterspell');
+  assert.equal(R.castCost(s2, 0, c2), 0, 'prima magia');
+  s2.players[0].castTurn = s2.turn; s2.players[0].castN = 1;
+  assert.equal(R.castCost(s2, 0, c2), -1, 'seconda magia');
+  s2.players[0].castN = 2;
+  assert.equal(R.castCost(s2, 0, c2), 0, 'terza magia');
 });
 console.log(`\n${pass} test superati`);

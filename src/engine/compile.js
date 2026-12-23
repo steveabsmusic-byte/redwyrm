@@ -512,11 +512,80 @@ const TRIGGERS = [
 
 // ----------------------------------------------------------------- statiche
 const TYPE_PL = '(artifact|creature|land|enchantment|planeswalker|permanent|other creature|other artifact|basic land|Equipment|Aura|[A-Z][a-z]+)s?';
+const CARD_TY = '(?:artifact|creature|enchantment|instant|sorcery|land|planeswalker|battle|permanent|noncreature|nonland)';
+const NUMW = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
+const nw = (w) => (/^\d+$/.test(w) ? Number(w) : NUMW[String(w).toLowerCase()] ?? null);
+/** Quantità misurabili con certezza dallo stato della partita (riduzioni "for each" / "where X is"). */
+function costQty(q0) {
+  const q = q0.trim();
+  let m;
+  // carte nel tuo cimitero di uno o più tipi ("creature card", "instant and sorcery card", "artifact and/or creature card", "noncreature, nonland card")
+  if ((m = q.match(new RegExp(`^(${CARD_TY}(?:(?:,| and/or| and| or)+ ${CARD_TY})*) cards? in your graveyard$`, 'i')))) {
+    const words = m[1].toLowerCase().split(/,? and\/or |,? and |,? or |, /).map((x) => x.trim()).filter(Boolean);
+    const non = words.filter((w) => w.startsWith('non'));
+    const any = words.filter((w) => !w.startsWith('non'));
+    // "noncreature, nonland card" = né creatura né terra; "instant and sorcery card" = istantaneo o stregoneria
+    return { gy: { any, non } };
+  }
+  if (/^card type among cards in your graveyard$/i.test(q)) return { gyTypes: true };
+  if (/^creature in your party$/i.test(q)) return { party: true }; // 700.8
+  if (/^basic land type among lands you control$/i.test(q)) return { domain: true };
+  if (/^creature on the battlefield$/i.test(q)) return { bf: { who: 'all' } };
+  if (/^creature your opponents control$/i.test(q)) return { bf: { who: 'opp' } };
+  if (/^attacking creature$/i.test(q)) return { attacking: 'all' };
+  if (/^attacking creature you control$/i.test(q)) return { attacking: 'you' };
+  if (/^creature attacking you$/i.test(q)) return { attacking: 'atYou' };
+  if (/^opponent you have$/i.test(q)) return { opps: true };
+  if (/^creature that died this turn$/i.test(q)) return { died: true };
+  if (/^card you've drawn this turn$/i.test(q)) return { drawn: true };
+  if (/^other spell cast this turn$/i.test(q)) return { spellsTurn: true };
+  if ((m = q.match(/^creature you control with power (\d+) or greater$/i))) return { bf: { who: 'you', minPower: Number(m[1]) } };
+  if ((m = q.match(/^(white|blue|black|red|green) creature you control$/i))) return { bf: { who: 'you', color: COLOR[m[1].toLowerCase()] } };
+  if (/^greatest power among creatures you control$/i.test(q)) return { greatestPower: true };
+  if ((m = q.match(/^your devotion to (white|blue|black|red|green)$/i))) return { devotion: [COLOR[m[1].toLowerCase()]] };
+  return null;
+}
+/** Condizioni verificabili con certezza ("~ costs {N} less to cast if ..."). */
+function costCond(c0) {
+  const c = c0.trim();
+  let m;
+  if (/^a creature died this turn$/i.test(c)) return { died: 1 };
+  if (/^you've cast another spell this turn$/i.test(c)) return { castOther: true };
+  if (/^a creature is attacking you$/i.test(c)) return { attackedNow: true };
+  if ((m = c.match(/^you control a creature with (flying|menace|trample|deathtouch|lifelink|haste|vigilance|reach)$/i))) return { ctlKw: m[1].toLowerCase() };
+  if ((m = c.match(/^you control a creature with power (\d+) or greater$/i))) return { ctl: { types: ['creature'], minPower: Number(m[1]) } };
+  if (/^you control a legendary creature$/i.test(c)) return { ctl: { types: ['creature', 'legendary'] } };
+  if (/^you control an artifact creature$/i.test(c)) return { ctl: { types: ['creature', 'artifact'] } };
+  if ((m = c.match(/^you control (two|three|four|five) or more legendary creatures$/i))) return { ctl: { types: ['creature', 'legendary'], min: nw(m[1]) } };
+  if ((m = c.match(/^you control an? ([A-Z][a-z]+)(?: or (?:an? )?([A-Z][a-z]+))?$/))) return { ctlSub: [m[1], m[2]].filter(Boolean) };
+  // dipende dal bersaglio scelto (601.2c: i bersagli si scelgono prima di determinare il costo totale, 601.2f)
+  if ((m = c.match(/^it targets an? ((?:(?:tapped|untapped|attacking|blocking|legendary) )?(?:creature|permanent|artifact|enchantment|land|planeswalker)(?: you control| you don't control| an opponent controls)?|creature spell|noncreature spell)$/i))) return { targets: parseTarget(`target ${m[1]}`) };
+  if ((m = c.match(/^your opponents control (two|three|four|five) or more creatures$/i))) return { oppCreatures: nw(m[1]) };
+  if ((m = c.match(/^an opponent controls an? (white|blue|black|red|green) permanent$/i))) return { oppColor: COLOR[m[1].toLowerCase()] };
+  if (/^an opponent controls no basic lands$/i.test(c)) return { oppNoBasic: true };
+  if (/^there is a land card in your graveyard$/i.test(c)) return { gyCount: { any: ['land'], min: 1 } };
+  if ((m = c.match(/^there are (two|three|four|five|six|seven|eight|nine|ten) or more (creature|land|instant|sorcery|artifact) cards in your graveyard$/i))) return { gyCount: { any: [m[2].toLowerCase()], min: nw(m[1]) } };
+  if ((m = c.match(/^you have (\w+) or more cards in your graveyard$/i)) && nw(m[1])) return { gyCount: { any: [], min: nw(m[1]) } };
+  if ((m = c.match(/^an opponent has (\w+) or more cards in their graveyard$/i)) && nw(m[1])) return { oppGy: nw(m[1]) };
+  if ((m = c.match(/^your life total is (\d+) or less$/i))) return { maxLife: Number(m[1]) };
+  if (/^you gained life this turn$/i.test(c)) return { gained: 1 };
+  if ((m = c.match(/^you've gained (\d+) or more life this turn$/i))) return { gained: Number(m[1]) };
+  if ((m = c.match(/^there are (ten|\d+) or more nonland permanents on the battlefield$/i))) return { nonlandBf: nw(m[1]) };
+  return null;
+}
 /** Riduzioni e aumenti di costo (601.2f). Ritorna una statica o null. */
 function parseCostLine(l) {
   let m;
   if ((m = l.match(/^([A-Za-z ,]+?) spells you cast cost \{(\d+)\} less to cast$/))) return { kind: 'costMod', who: 'you', filter: m[1].toLowerCase(), n: -Number(m[2]) };
   if ((m = l.match(/^Spells you cast cost \{(\d+)\} less to cast$/))) return { kind: 'costMod', who: 'you', filter: 'any', n: -Number(m[1]) };
+  // da dove si lancia la magia (la zona in cui è la carta quando la lanci)
+  if ((m = l.match(/^Spells you cast from your graveyard cost \{(\d+)\} less to cast$/))) return { kind: 'costMod', who: 'you', filter: 'any', n: -Number(m[1]), from: ['graveyard'] };
+  if ((m = l.match(/^Spells you cast from your graveyard or from exile cost \{(\d+)\} less to cast$/))) return { kind: 'costMod', who: 'you', filter: 'any', n: -Number(m[1]), from: ['graveyard', 'exile'] };
+  if ((m = l.match(/^Spells you cast from anywhere other than your hand cost \{(\d+)\} less to cast$/))) return { kind: 'costMod', who: 'you', filter: 'any', n: -Number(m[1]), notFrom: 'hand' };
+  // "The second spell you cast each turn costs {1} less to cast": vale se prima, in questo turno, hai lanciato una sola magia
+  if ((m = l.match(/^The second spell you cast each turn costs \{(\d+)\} less to cast$/))) return { kind: 'costMod', who: 'you', filter: 'any', n: -Number(m[1]), nth: 2 };
+  if ((m = l.match(/^Creature spells with (flying|trample|haste|deathtouch|lifelink|vigilance|reach|menace) you cast cost \{(\d+)\} less to cast$/))) return { kind: 'costMod', who: 'you', filter: 'creature', n: -Number(m[2]), kw: m[1] };
+  if ((m = l.match(/^(White|Blue|Black|Red|Green|Artifact|Creature|Enchantment|Instant|Sorcery|Noncreature) spells you cast cost \{(\d+)\} more to cast$/))) return { kind: 'costMod', who: 'you', filter: m[1].toLowerCase(), n: Number(m[2]) };
   if ((m = l.match(/^([A-Za-z ,]+? )?spells your opponents cast cost \{(\d+)\} more to cast$/i))) return { kind: 'costMod', who: 'opp', filter: (m[1] || 'any').trim().toLowerCase() || 'any', n: Number(m[2]) };
   if ((m = l.match(/^([A-Za-z ,]+? )?spells cost \{(\d+)\} more to cast$/i))) return { kind: 'costMod', who: 'all', filter: (m[1] || 'any').trim().toLowerCase() || 'any', n: Number(m[2]) };
   if ((m = l.match(/^([A-Za-z ,]+? )?spells cost \{(\d+)\} less to cast$/i))) return { kind: 'costMod', who: 'all', filter: (m[1] || 'any').trim().toLowerCase() || 'any', n: -Number(m[2]) };
@@ -525,6 +594,11 @@ function parseCostLine(l) {
   // "This spell costs {X} less to cast, where X is the total power of creatures you control" (Ghalta, Primal Hunger):
   // la forza negativa sottrae, con totale 0 o meno nessuna riduzione; si riduce solo il generico (ruling su Scryfall)
   if (/^~ costs \{X\} less to cast, where X is the total power of creatures you control$/i.test(l)) return { kind: 'selfCost', totalPower: true };
+  // forma generale (601.2f: riduzioni sottratte dal costo totale, calcolato e bloccato prima di pagare; mai sotto {0}):
+  // "~ costs {N} less to cast for each <quantità>", "~ costs {N} less to cast if <condizione>", "~ costs {X} less to cast, where X is <quantità>"
+  if ((m = l.match(/^~ costs \{(\d+)\} less to cast for each (.+)$/i))) { const q = costQty(m[2]); if (q) return { kind: 'selfCost', n: Number(m[1]), qty: q }; }
+  if ((m = l.match(/^~ costs \{X\} less to cast, where X is (.+)$/i))) { const q = costQty(m[1].replace(/^the (?:number of )?/i, '')); if (q) return { kind: 'selfCost', n: 1, qty: q }; }
+  if ((m = l.match(/^~ costs \{(\d+)\} less to cast if (.+)$/i))) { const c = costCond(m[2]); if (c) return { kind: 'selfCost', n: Number(m[1]), cond: c }; }
   return null;
 }
 function parseStatic(l) {

@@ -339,6 +339,8 @@ export class Rules {
           if (ao.attachedTo !== iid) continue;
           for (const tr of this.info(s, a).triggers) if (tr.ev === 'attachedDies') this.queue(s, a, tr, ao.controller, { eventIid: iid, lki: { zcAfter: (ao.zc || 0) + 1 } });
         }
+        if (s.diedTurn !== s.turn) { s.diedTurn = s.turn; s.diedN = 0; }
+        s.diedN++; // creature morte in questo turno (riduzioni di costo "if a creature died this turn")
         this.fire(s, 'creatureDies', { iid, pid: controller, token: !!o.token });
       }
     }
@@ -382,6 +384,9 @@ export class Rules {
   gainLife(s, pid, n) {
     if (n <= 0) return;
     s.players[pid].life += n;
+    const gp = s.players[pid];
+    if (gp.gainTurn !== s.turn) { gp.gainTurn = s.turn; gp.gainN = 0; }
+    gp.gainN += n; // vita guadagnata in questo turno
     this.fire(s, 'gainLife', { pid });
   }
 
@@ -835,8 +840,61 @@ export class Rules {
     if (info.freeIfCommander && this.controlsCommander(s, pid)) return '';
     return this.card(s, iid).mc;
   }
+  /** Quantità di una riduzione di costo "for each ..." / "where X is ..." (vedi costQty in compile.js). */
+  costQty(s, pid, q) {
+    const gy = s.players[pid].graveyard;
+    const fits = (i, f) => (!f.any.length || f.any.some((w) => this.matchesWord(s, i, w))) && f.non.every((w) => this.matchesWord(s, i, w));
+    if (q.gy) return gy.filter((i) => fits(i, q.gy)).length;
+    if (q.gyTypes) return ['Artifact', 'Battle', 'Creature', 'Enchantment', 'Instant', 'Kindred', 'Land', 'Planeswalker', 'Sorcery'].filter((ty) => gy.some((i) => this.is(s, i, ty))).length;
+    if (q.party) return this.partySize(s, pid);
+    if (q.domain) return ['Plains', 'Island', 'Swamp', 'Mountain', 'Forest'].filter((ty) => s.battlefield.some((i) => s.objects[i].controller === pid && this.is(s, i, 'Land') && this.is(s, i, ty))).length;
+    if (q.bf) {
+      const who = q.bf.who;
+      return s.battlefield.filter((i) => this.is(s, i, 'Creature') && (who === 'all' || (who === 'you' ? s.objects[i].controller === pid : s.objects[i].controller !== pid))
+        && (q.bf.minPower == null || this.power(s, i) >= q.bf.minPower) && (!q.bf.color || this.matchesWord(s, i, { W: 'white', U: 'blue', B: 'black', R: 'red', G: 'green' }[q.bf.color]))).length;
+    }
+    if (q.attacking) return (s.combat?.attackers || []).filter((a) => s.objects[a]?.zone === 'battlefield' && (q.attacking === 'all' || (q.attacking === 'you' ? s.objects[a].controller === pid : this.defenderOf(s, a) === pid))).length;
+    if (q.opps) return this.opps(s, pid).length;
+    if (q.died) return s.diedTurn === s.turn ? s.diedN || 0 : 0;
+    if (q.drawn) return s.players[pid].drawTurn === s.turn ? s.players[pid].drawN || 0 : 0;
+    if (q.spellsTurn) return s.castTurn === s.turn ? s.castCount || 0 : 0;
+    if (q.greatestPower) return Math.max(0, ...this.creatures(s, pid).map((i) => this.power(s, i)));
+    if (q.devotion) return this.devotion(s, pid, q.devotion);
+    return 0;
+  }
+  /** Condizione di una riduzione di costo "if ..." (vedi costCond in compile.js). */
+  costCond(s, pid, c, iid = null, targets = null) {
+    const mine = s.battlefield.filter((i) => s.objects[i].controller === pid);
+    const gy = s.players[pid].graveyard;
+    // "if it targets ...": con i bersagli scelti; senza (per sapere se si può lanciare) basta che esista un bersaglio adatto
+    if (c.targets) return (targets || this.allTargets(s, c.targets, pid, iid)).some((tg) => tg && this.validTarget(s, c.targets, tg, pid, iid));
+    if (c.died) return s.diedTurn === s.turn && (s.diedN || 0) >= c.died;
+    if (c.castOther) return s.players[pid].castTurn === s.turn && (s.players[pid].castN || 0) >= 1;
+    if (c.attackedNow) return (s.combat?.attackers || []).some((a) => s.objects[a]?.zone === 'battlefield' && this.defenderOf(s, a) === pid);
+    if (c.ctlKw) return mine.some((i) => this.is(s, i, 'Creature') && this.kw(s, i, c.ctlKw));
+    if (c.ctl) return mine.filter((i) => c.ctl.types.every((w) => this.matchesWord(s, i, w)) && (c.ctl.minPower == null || this.power(s, i) >= c.ctl.minPower)).length >= (c.ctl.min || 1);
+    if (c.ctlSub) return mine.some((i) => c.ctlSub.some((w) => this.matchesWord(s, i, w)));
+    if (c.oppCreatures) return this.opps(s, pid).reduce((n, q) => n + this.creatures(s, q).length, 0) >= c.oppCreatures;
+    if (c.oppColor) { const w = { W: 'white', U: 'blue', B: 'black', R: 'red', G: 'green' }[c.oppColor]; return s.battlefield.some((i) => s.objects[i].controller !== pid && !s.players[s.objects[i].controller].lost && this.matchesWord(s, i, w)); }
+    if (c.oppNoBasic) return this.opps(s, pid).some((q) => !s.battlefield.some((i) => s.objects[i].controller === q && this.is(s, i, 'Basic') && this.is(s, i, 'Land')));
+    if (c.gyCount) return gy.filter((i) => !c.gyCount.any.length || c.gyCount.any.some((w) => this.matchesWord(s, i, w))).length >= c.gyCount.min;
+    if (c.oppGy) return this.opps(s, pid).some((q) => s.players[q].graveyard.length >= c.oppGy);
+    if (c.maxLife != null) return s.players[pid].life <= c.maxLife;
+    if (c.gained) return s.players[pid].gainTurn === s.turn && (s.players[pid].gainN || 0) >= c.gained;
+    if (c.nonlandBf) return s.battlefield.filter((i) => !this.is(s, i, 'Land')).length >= c.nonlandBf;
+    return false;
+  }
+  /** Gruppo (700.8): al massimo un Chierico, un Furfante, un Guerriero e un Mago, ogni creatura conta per un solo ruolo. */
+  partySize(s, pid) {
+    const roles = ['Cleric', 'Rogue', 'Warrior', 'Wizard'];
+    const cands = this.creatures(s, pid).map((i) => roles.filter((r) => this.matchesWord(s, i, r))).filter((r) => r.length);
+    let best = 0;
+    const go = (k, used, n) => { if (n > best) best = n; if (k >= cands.length || best === 4) return; go(k + 1, used, n); for (const r of cands[k]) if (!used.has(r)) { used.add(r); go(k + 1, used, n + 1); used.delete(r); } };
+    go(0, new Set(), 0);
+    return best;
+  }
   /** Mana generico in più (o in meno, se negativo) per lanciare: tassa del comandante, riduzioni, affinità, tasse altrui. */
-  castCost(s, pid, iid) {
+  castCost(s, pid, iid, targets = null) {
     const o = s.objects[iid];
     let extra = o.zone === 'command' ? 2 * (s.players[pid].cmdCasts[o.cid] || 0) : 0;
     for (const src of s.battlefield) {
@@ -844,6 +902,10 @@ export class Rules {
         if (st.kind !== 'costMod') continue;
         const ctl = s.objects[src].controller;
         if ((st.who === 'you' && ctl !== pid) || (st.who === 'opp' && ctl === pid)) continue;
+        if (st.from && !st.from.includes(o.zone)) continue;
+        if (st.notFrom && o.zone === st.notFrom) continue;
+        if (st.nth && ((s.players[pid].castTurn === s.turn ? s.players[pid].castN || 0 : 0) !== st.nth - 1)) continue;
+        if (st.kw && !this.info(s, iid).keywords.has(st.kw)) continue;
         if (st.filter === 'chosen' ? (s.objects[src].chosenType && this.is(s, iid, 'Creature') && this.matchesWord(s, iid, s.objects[src].chosenType)) : this.spellMatches(s, iid, st.filter)) extra += st.n;
       }
     }
@@ -853,6 +915,8 @@ export class Rules {
       if (st.per) extra -= st.n * this.countType(s, pid, st.per);
       else if (st.ifAny && this.countType(s, pid, st.ifAny) > 0) extra -= st.n;
       else if (st.totalPower) extra -= Math.max(0, this.creatures(s, pid).reduce((tot, i) => tot + this.power(s, i), 0));
+      else if (st.qty) extra -= st.n * Math.max(0, this.costQty(s, pid, st.qty));
+      else if (st.cond && this.costCond(s, pid, st.cond, iid, targets)) extra -= st.n;
     }
     if (info.keywords.has('affinity for artifacts')) extra -= this.countType(s, pid, 'artifact');
     return extra;
@@ -1210,7 +1274,7 @@ export class Rules {
     const escaped = gm === 'escape';
     const kicked = !!(a.kicked && info.kicker);
     const mcost = (a.evoke ? info.evoke : a.dash ? info.dash : this.manaCostOf(s, pid, a.iid)) + (kicked ? info.kicker : '');
-    const extra0 = this.castCost(s, pid, a.iid);
+    const extra0 = this.castCost(s, pid, a.iid, targets);
     const delve = this.delveUse(s, pid, a.iid, mcost, x, extra0);
     const plan = this.planPayment(s, pid, mcost, x, extra0 - delve, ac?.sacrifice ? a.sacrifice : null, a.iid);
     if (!plan) return { ok: false, why: 'cant_pay' };

@@ -1,7 +1,6 @@
 // Tavolo da gioco in stile Arena: contro il bot (in locale) o contro un amico (stanza online).
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { audio, snapTable, tableSounds } from './lib/sound.js';
-import { Scoreboard } from './scoreboard.jsx';
 import { Rules, STEPS } from './engine/game.js';
 import { botAction } from './engine/bot.js';
 import { compileCard, viewOf } from './engine/compile.js';
@@ -27,14 +26,12 @@ export function PlayView({ engine, decks, ltext, t, onOpen }) {
   const [err, setErr] = useState('');
   const [name, setName] = useState('');
   useEffect(() => { currentProfile().then((p) => p && setName(p.name)).catch(() => {}); }, []);
-  const [sb, setSb] = useState(false); // segnapunti da tavolo
-
-  if (sb) return <Scoreboard t={t} onExit={() => setSb(false)} />;
   const sbPanel = (
     <div className="panel sb-entry">
       <h3>🧮 {t('scoreboard')}</h3>
       <p className="hint">{t('sbSub')}</p>
-      <button className="btn primary" onClick={() => setSb(true)}>🧮 {t('sbOpen')}</button>
+      <a className="btn primary" href="./segnapunti.html" target="_blank" rel="noopener">🧮 {t('sbOpen')}</a>
+      <p className="hint">{t('sbInstall')}</p>
     </div>
   );
   if (game) return <Match R={R} engine={engine} ltext={ltext} t={t} onOpen={onOpen} game={game} onExit={() => setGame(null)} />;

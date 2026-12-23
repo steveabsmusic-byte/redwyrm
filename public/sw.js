@@ -1,6 +1,6 @@
 // Service worker: guscio dell'app sempre disponibile offline + cache delle immagini già viste.
 // Il database delle carte vive in IndexedDB (vedi src/lib/db.js), non qui.
-const SHELL = 'pw-shell-v9';
+const SHELL = 'pw-shell-v10';
 const IMAGES = 'pw-img-v2';
 const MAX_IMAGES = 1500;
 
@@ -11,14 +11,24 @@ async function clean(res) {
 }
 
 // All'installazione salva la pagina e tutti i file che carica (js/css con hash), così l'app parte anche offline.
+// Le pagine sono due: l'app ('./') e il segnapunti da tavolo ('./segnapunti.html').
+const PAGES = ['./', './segnapunti.html'];
 async function precache() {
   const c = await caches.open(SHELL);
-  const res = await fetch('./', { cache: 'no-cache' });
-  const html = await res.clone().text();
-  await c.put('./', await clean(res));
-  const assets = [...html.matchAll(/(?:src|href)="([^"]+)"/g)].map((m) => m[1]).filter((u) => !/^https?:/.test(u));
-  await c.addAll([...new Set(['./manifest.webmanifest', './icon.svg', './icon-192.png', ...assets])]);
+  const all = [];
+  for (const page of PAGES) {
+    try {
+      const res = await fetch(page, { cache: 'no-cache' });
+      if (!res.ok) continue;
+      const html = await res.clone().text();
+      await c.put(page, await clean(res));
+      all.push(...[...html.matchAll(/(?:src|href)="([^"]+)"/g)].map((m) => m[1]).filter((u) => !/^https?:/.test(u)));
+    } catch {}
+  }
+  await c.addAll([...new Set(['./manifest.webmanifest', './icon.svg', './icon-192.png', './segnapunti.webmanifest', './segnapunti.svg', './segnapunti-192.png', ...all])]);
 }
+/** Chiave di cache della pagina richiesta (il segnapunti ha la sua, tutto il resto è l'app). */
+const pageKey = (url) => (/\/segnapunti\.html$/.test(new URL(url).pathname) ? './segnapunti.html' : './');
 self.addEventListener('install', (e) => {
   e.waitUntil(precache().then(() => self.skipWaiting()));
 });
@@ -69,12 +79,14 @@ self.addEventListener('fetch', (e) => {
   if (e.request.mode === 'navigate') {
     // cache: 'no-cache' = chiede sempre al server se la pagina è cambiata (niente codice vecchio con dati nuovi)
     e.respondWith(fetch(new Request(e.request.url, { cache: 'no-cache', credentials: 'same-origin' })).then((res) => {
-      if (res.ok && new URL(res.url).pathname === new URL(self.registration.scope).pathname) {
+      const key = pageKey(e.request.url);
+      const path = new URL(res.url).pathname;
+      if (res.ok && (path === new URL(self.registration.scope).pathname || (key !== './' && /\/segnapunti\.html$/.test(path)))) {
         const copy = res.clone();
-        caches.open(SHELL).then(async (c) => c.put('./', await clean(copy)));
+        caches.open(SHELL).then(async (c) => c.put(key, await clean(copy)));
       }
       return res;
-    }).catch(() => caches.match('./', { ignoreVary: true })));
+    }).catch(() => caches.match(pageKey(e.request.url), { ignoreVary: true })));
     return;
   }
   // file dell'app (js/css con hash nel nome): cache, poi rete

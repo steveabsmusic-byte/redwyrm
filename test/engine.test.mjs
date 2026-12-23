@@ -1467,4 +1467,23 @@ t('bot: un\'Aura dannosa va su una creatura avversaria', () => {
   const a = botAction(R, s, 0);
   if (a?.type === 'cast' && s.objects[a.iid].cid === id('Jail Test')) assert.deepEqual(a.targets, [{ iid: bear }]);
 });
+
+// testo Oracle letto su Scryfall (fdn/335)
+addCard({ n: 'Ghalta, Primal Hunger', mc: '{10}{G}{G}', mv: 12, tl: 'Legendary Creature — Elder Dinosaur', ot: 'This spell costs {X} less to cast, where X is the total power of creatures you control.\nTrample (This creature can deal excess combat damage to the player or planeswalker it\'s attacking.)', p: '12', t: '12', c: ['G'] });
+t('Ghalta: costa {X} in meno, X = forza totale delle tue creature (mai sotto {G}{G})', () => {
+  assert.equal(compileCard(C('Ghalta, Primal Hunger')).level, 'full');
+  const s = game({ [id('Forest')]: 24, [id('Grizzly Bears')]: 4, [id('Ghalta, Primal Hunger')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s); advance(s, 0, 'main1');
+  const g = toHand(s, 0, 'Ghalta, Primal Hunger');
+  for (let k = 0; k < 2; k++) toBattlefield(s, 0, 'Forest');
+  assert.equal(R.castCost(s, 0, g), 0);
+  assert.ok(!R.castable(s, 0, g), 'senza creature costa {10}{G}{G}');
+  const b1 = toBattlefield(s, 0, 'Grizzly Bears'); toBattlefield(s, 0, 'Grizzly Bears');
+  assert.equal(R.castCost(s, 0, g), -4);
+  s.objects[b1].mods.push({ p: 10, t: 0, eot: true });
+  assert.equal(R.castCost(s, 0, g), -14);
+  assert.ok(R.castable(s, 0, g), 'riduzione oltre il generico: resta {G}{G}');
+  assert.ok(R.act(s, 0, { type: 'cast', iid: g, targets: [] }).ok);
+  assert.equal(s.battlefield.filter((i) => R.is(s, i, 'Land') && !s.objects[i].tapped && s.objects[i].controller === 0).length, 0, 'pagato {G}{G}');
+});
 console.log(`\n${pass} test superati`);

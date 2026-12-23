@@ -522,6 +522,9 @@ function parseCostLine(l) {
   if ((m = l.match(/^([A-Za-z ,]+? )?spells cost \{(\d+)\} less to cast$/i))) return { kind: 'costMod', who: 'all', filter: (m[1] || 'any').trim().toLowerCase() || 'any', n: -Number(m[2]) };
   if ((m = l.match(new RegExp(`^~ costs \\{(\\d+)\\} less to cast for each ${TYPE_PL} you control$`, 'i')))) return { kind: 'selfCost', n: Number(m[1]), per: m[2] };
   if ((m = l.match(new RegExp(`^~ costs \\{(\\d+)\\} less to cast if you control an? ${TYPE_PL}$`, 'i')))) return { kind: 'selfCost', n: Number(m[1]), ifAny: m[2] };
+  // "This spell costs {X} less to cast, where X is the total power of creatures you control" (Ghalta, Primal Hunger):
+  // la forza negativa sottrae, con totale 0 o meno nessuna riduzione; si riduce solo il generico (ruling su Scryfall)
+  if (/^~ costs \{X\} less to cast, where X is the total power of creatures you control$/i.test(l)) return { kind: 'selfCost', totalPower: true };
   return null;
 }
 function parseStatic(l) {

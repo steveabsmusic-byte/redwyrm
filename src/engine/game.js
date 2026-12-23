@@ -852,6 +852,7 @@ export class Rules {
       if (st.kind !== 'selfCost') continue;
       if (st.per) extra -= st.n * this.countType(s, pid, st.per);
       else if (st.ifAny && this.countType(s, pid, st.ifAny) > 0) extra -= st.n;
+      else if (st.totalPower) extra -= Math.max(0, this.creatures(s, pid).reduce((tot, i) => tot + this.power(s, i), 0));
     }
     if (info.keywords.has('affinity for artifacts')) extra -= this.countType(s, pid, 'artifact');
     return extra;

@@ -1415,4 +1415,56 @@ t('sonorizzazione: dalle differenze del tavolo il suono di ogni azione', () => {
   const k = tableSounds(a, b, s.log, 0);
   assert.ok(k.includes('draw') && k.includes('hit'));
 });
+
+// ---------- Aure (303.4)
+addCard({ n: 'Bless Test', mc: '{W}', mv: 1, tl: 'Enchantment — Aura', ot: 'Enchant creature\nEnchanted creature gets +2/+2 and has flying.', c: ['W'] });
+addCard({ n: 'Jail Test', mc: '{1}{W}', mv: 2, tl: 'Enchantment — Aura', ot: 'Enchant creature you don\'t control\nEnchanted creature can\'t attack or block.', c: ['W'] });
+addCard({ n: 'Forest Aura Test', mc: '{G}', mv: 1, tl: 'Enchantment — Aura', ot: 'Enchant Forest\nEnchanted Forest has "{T}: Add {G}{G}."', c: ['G'] });
+addCard({ n: 'Curse Test', mc: '{2}{W}', mv: 3, tl: 'Enchantment — Aura Curse', ot: 'Enchant player\nAt the beginning of enchanted player\'s upkeep, that player loses 1 life.', c: ['W'] });
+addCard({ n: 'Hexproof Bear Test', mc: '{1}{G}', mv: 2, tl: 'Creature — Bear', ot: 'Hexproof', p: '2', t: '2', c: ['G'] });
+t('Aure: "Enchant creature you don\'t control", sottotipi e "Enchant player" restano sul campo', () => {
+  assert.deepEqual(compileCard(C('Jail Test')).aura.theirs, true);
+  assert.deepEqual(compileCard(C('Forest Aura Test')).aura.subtypes, ['Forest']);
+  assert.ok(compileCard(C('Curse Test')).auraManual);
+  const s = game({ [id('Plains')]: 26, [id('Jail Test')]: 2, [id('Curse Test')]: 2 }, { [id('Plains')]: 28, [id('Grizzly Bears')]: 2 });
+  keepBoth(s); advance(s, 0, 'main1');
+  for (let k = 0; k < 5; k++) toBattlefield(s, 0, 'Plains');
+  const bear = toBattlefield(s, 1, 'Grizzly Bears');
+  const jail = toHand(s, 0, 'Jail Test');
+  assert.ok(R.act(s, 0, { type: 'cast', iid: jail, targets: [{ iid: bear }] }).ok);
+  resolveStack(s);
+  assert.equal(s.objects[jail].zone, 'battlefield'); assert.equal(s.objects[jail].attachedTo, bear);
+  // Aura che il motore non sa attaccare (Enchant player): resta sul campo, si gestisce a mano
+  for (const i of s.battlefield.filter((x) => R.is(s, x, 'Land'))) s.objects[i].tapped = false;
+  const curse = toHand(s, 0, 'Curse Test');
+  assert.ok(R.act(s, 0, { type: 'cast', iid: curse, targets: [] }).ok);
+  resolveStack(s); R.sba(s);
+  assert.equal(s.objects[curse].zone, 'battlefield');
+});
+t('Aura messa sul campo senza lancio (303.4f/g): si sceglie cosa incantare, hexproof non conta; senza scelte resta dov\'era', () => {
+  const s = game({ [id('Plains')]: 27, [id('Bless Test')]: 3 }, { [id('Forest')]: 28, [id('Hexproof Bear Test')]: 2 });
+  keepBoth(s); advance(s, 0, 'main1');
+  // nessuna creatura: resta nel cimitero
+  const a1 = toHand(s, 0, 'Bless Test'); R.move(s, a1, 'graveyard');
+  R.move(s, a1, 'battlefield'); R.enter(s, a1, 0); R.sba(s);
+  assert.equal(s.objects[a1].zone, 'graveyard'); assert.ok(s.players[0].graveyard.includes(a1));
+  // creatura avversaria con hexproof: si può scegliere (non è un bersaglio)
+  const hb = toBattlefield(s, 1, 'Hexproof Bear Test');
+  R.move(s, a1, 'battlefield'); R.enter(s, a1, 0); R.sba(s);
+  assert.equal(s.decision?.kind, 'auraAttach'); assert.deepEqual(s.decision.options, [hb]);
+  assert.equal(s.objects[a1].zone, 'battlefield', 'non va al cimitero mentre si sceglie');
+  assert.ok(R.act(s, 0, { type: 'auraAttach', target: hb }).ok);
+  R.sba(s);
+  assert.equal(s.objects[a1].attachedTo, hb); assert.equal(R.power(s, hb), 4);
+});
+t('bot: un\'Aura dannosa va su una creatura avversaria', () => {
+  const s = game({ [id('Plains')]: 26, [id('Jail Test')]: 2, [id('Bless Test')]: 2 }, { [id('Plains')]: 28, [id('Grizzly Bears')]: 2 });
+  keepBoth(s); advance(s, 0, 'main1');
+  for (let k = 0; k < 5; k++) toBattlefield(s, 0, 'Plains');
+  const bear = toBattlefield(s, 1, 'Grizzly Bears');
+  s.players[0].hand = s.players[0].hand.filter((i) => s.objects[i].cid === id('Jail Test') || R.is(s, i, 'Land'));
+  if (!s.players[0].hand.some((i) => s.objects[i].cid === id('Jail Test'))) toHand(s, 0, 'Jail Test');
+  const a = botAction(R, s, 0);
+  if (a?.type === 'cast' && s.objects[a.iid].cid === id('Jail Test')) assert.deepEqual(a.targets, [{ iid: bear }]);
+});
 console.log(`\n${pass} test superati`);

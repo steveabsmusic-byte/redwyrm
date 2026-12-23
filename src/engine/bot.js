@@ -52,6 +52,13 @@ export function botAction(R, s, pid) {
       case 'shock': return { type: 'shock', pay: s.players[pid].life > 10 };
       case 'may': return { type: 'may', yes: true };
       case 'legend': return { type: 'legend', keep: d.options[d.options.length - 1] };
+      case 'auraAttach': {
+        // Aura utile sulla propria creatura migliore, dannosa su quella avversaria migliore
+        const good = auraHelpful(R, s, d.iid);
+        const pool = d.options.filter((i) => (s.objects[i].controller === pid) === good);
+        const list = (pool.length ? pool : d.options).sort((x, y) => value(R, s, y) - value(R, s, x));
+        return { type: 'auraAttach', target: list[0] };
+      }
       case 'scry': {
         const lands = s.battlefield.filter((i) => s.objects[i].controller === pid && R.is(s, i, 'Land')).length;
         return { type: 'scry', away: d.iids.filter((i) => (R.is(s, i, 'Land') ? lands >= 6 : (R.card(s, i).mv || 0) > lands + 2)) };
@@ -216,11 +223,20 @@ function neededColor(R, s, pid) {
   return Object.entries(pips).sort((a, b) => b[1] - a[1])[0][0];
 }
 
+/** Un'Aura aiuta la creatura che incanta? (statiche negative, "can't attack/block", "doesn't untap" = dannosa) */
+function auraHelpful(R, s, iid) {
+  const inf = R.info(s, iid);
+  const st = inf.statics.filter((k) => k.kind === 'attached');
+  if (st.some((k) => k.p < 0 || k.t < 0 || (k.kws || []).some((w) => ['cantAttack', 'cantBlock', 'noUntap'].includes(w)))) return false;
+  if (st.length) return true;
+  return !/can't attack|can't block|doesn't untap|loses all abilities|gets -\d|enchanted creature's controller (?:loses|sacrifices)|destroy enchanted/i.test(R.card(s, iid)?.ot || '');
+}
 function pickTarget(R, s, pid, spec, effect, source) {
   const all = R.allTargets(s, spec, pid, source);
   if (!all.length) return spec.optional ? null : undefined;
   const op = effect?.op;
-  const helpful = ['pump', 'grant', 'counters', 'untap', 'draw', 'attach', 'gain', 'toHand', 'reanimate'].includes(op) && !(op === 'pump' && String(effect.p).startsWith('-')) && !(op === 'counters' && effect.minus);
+  const helpful = (['pump', 'grant', 'counters', 'untap', 'draw', 'attach', 'gain', 'toHand', 'reanimate'].includes(op) && !(op === 'pump' && String(effect.p).startsWith('-')) && !(op === 'counters' && effect.minus))
+    && !(op === 'attach' && effect.aura && source != null && !auraHelpful(R, s, source));
   let pool = all.filter((t) => (helpful ? mine(s, pid, t) : !mine(s, pid, t)));
   if (!pool.length) {
     if (spec.optional) return null;

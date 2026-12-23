@@ -470,6 +470,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
         return;
       }
       if (d.kind === 'legend') { if (d.options.includes(iid)) act({ type: 'legend', keep: iid }); return; }
+      if (d.kind === 'auraAttach') { if (d.options.includes(iid)) act({ type: 'auraAttach', target: iid }); return; }
       if (d.kind === 'declareAttackers') {
         if (o.controller === me && R.canAttack(s, iid)) {
           if (atk[iid] && atkFocus !== iid && oppWalkers.length) { setAtkFocus(iid); return; }
@@ -544,6 +545,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
       || (d?.kind === 'declareBlockers' && ((o.controller === me && creature && !o.tapped) || (o.attacking && pending && R.defenderOf(s, iid) === me && R.canBlock(s, pending, iid))))
       || (d?.kind === 'sacrifice' && R.sacrificeOptions(s, me, { what: d.what, another: d.another }, d.except).includes(iid))
       || (d?.kind === 'legend' && d.options.includes(iid))
+      || (d?.kind === 'auraAttach' && d.options.includes(iid))
       || (pend?.step === 'sacrifice' && R.sacrificeOptions(s, me, pend.sacWhat, pend.iid).includes(iid))
       || (pend?.step === 'tapCreature' && o.controller === me && iid !== pend.iid && !o.tapped && creature && onField);
     const playable = !onField && legal.some((a) => (a.type === 'cast' || a.type === 'playLand') && a.iid === iid);
@@ -837,6 +839,9 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
         break;
       case 'legend':
         prompt = t('legendQ');
+        break;
+      case 'auraAttach':
+        prompt = t('auraAttachQ', { c: nameOfCid(d.cid) });
         break;
       case 'mayCost': {
         const c = d.cost;

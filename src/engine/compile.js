@@ -762,7 +762,18 @@ export function compileCard(card) {
     if ((m = l.match(/^~ enters(?: the battlefield)? with (a|one|two|three|four|five|six|\d+|X) \+1\/\+1 counters? on it$/i))) { out.entersCounters = num(m[1]); return; }
     if ((m = l.match(/^~ enters(?: the battlefield)? with (an?|one|two|three|four|five|six|seven|eight|nine|ten|\d+) ([a-z]+) counters? on it$/i)) && namedCounter(m[2])) { (out.entersNamed ||= []).push({ kind: namedCounter(m[2]), n: num(m[1]) }); return; }
     // Aure ed Equipaggiamenti
-    if ((m = l.match(/^Enchant (creature you control|creature an opponent controls|creature|permanent|artifact|land|enchantment|nonland permanent|artifact or creature|creature or planeswalker)$/i))) { out.aura = parseTarget(`target ${m[1]}`); return; }
+    // Aure (303.4a): il bersaglio dell'Aura è definito dall'abilità "Enchant ..."
+    if ((m = l.match(/^Enchant (.+)$/i)) && /\bAura\b/.test(front)) {
+      const w = m[1];
+      const TY = '(?:creature|land|artifact|enchantment|planeswalker|battle|permanent|nonland permanent)';
+      const safe = new RegExp(`^(?:(?:tapped|untapped|legendary|basic|white|blue|black|red|green) |(?:white|blue|black|red|green) or (?:white|blue|black|red|green) )?${TY}(?:(?:, | or |, or )${TY})*(?: you control| you don't control| an opponent controls| without flying| with flying)?$`, 'i');
+      if (safe.test(w)) { out.aura = parseTarget(`target ${w}`); return; }
+      // sottotipi: "Enchant Forest", "Enchant Equipment", "Enchant Wall or Vehicle"
+      const sub = w.match(/^([A-Z][a-z]+)(?: or ([A-Z][a-z]+))?$/);
+      if (sub) { out.aura = { label: `target ${w}`, subtypes: [sub[1], sub[2]].filter(Boolean) }; return; }
+      // "Enchant player", "Enchant creature card in a graveyard"...: l'Aura resta sul campo e si attacca a mano
+      out.auraManual = true; out.manual.push(line); return;
+    }
     if ((m = l.match(/^Equip (\{[^—]+\})$/))) { out.abilities.push({ cost: { mana: m[1], tap: false }, effects: [{ op: 'attach', target: parseTarget('target creature you control') }], sorcery: true, equip: true, text: line }); return; }
     // statiche
     const st = parseStatic(l);

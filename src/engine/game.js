@@ -322,6 +322,7 @@ export class Rules {
     // Dissotterrare (702.84): se lascerebbe il campo, viene esiliata invece
     if (o.zone === 'battlefield' && o.unearthed && zone !== 'exile') zone = 'exile';
     const wasBattlefield = o.zone === 'battlefield';
+    o.prevZone = o.zone;
     const wasCreature = wasBattlefield && this.is(s, iid, 'Creature');
     const controller = o.controller;
     // forza com'era l'ultima volta sul campo (ruling di Legion Warboss: Mentore usa questa se la creatura se n'è andata)
@@ -548,6 +549,21 @@ export class Rules {
     const info = this.info(s, iid);
     o.controller = controller;
     o.used = {};
+    // Aura messa sul campo senza essere lanciata (303.4f): chi la controlla sceglie cosa incantare, senza prendere di mira;
+    // se non c'è niente di legale resta nella zona da cui veniva (303.4g)
+    if (this.is(s, iid, 'Aura') && !o.attachedTo && info.aura && !o.token) {
+      const options = s.battlefield.filter((i) => i !== iid && this.validTarget(s, info.aura, { iid: i }, controller, iid, true));
+      if (!options.length) {
+        const back = ['hand', 'graveyard', 'exile', 'library'].includes(o.prevZone) ? o.prevZone : 'graveyard';
+        s.battlefield.splice(s.battlefield.indexOf(iid), 1);
+        Object.assign(o, { zone: back, controller: o.owner, tapped: false });
+        if (back === 'library') s.players[o.owner].library.unshift(iid); else s.players[o.owner][back].push(iid);
+        this.log(s, 'auraStays', { pid: controller, cid: o.cid });
+        return;
+      }
+      o.awaitingAttach = true;
+      this.pushDecision(s, { kind: 'auraAttach', player: controller, iid, cid: o.cid, options });
+    }
     let tapped = info.entersTapped;
     const u = info.tappedUnless;
     if (u) {
@@ -699,7 +715,7 @@ export class Rules {
   }
 
   // ------------------------------------------------------------- bersagli
-  validTarget(s, spec, t, controller, source) {
+  validTarget(s, spec, t, controller, source, untargeted = false) {
     if (t === null || t === undefined) return !!spec.optional && t === null;
     if (t.player != null) {
       if (!(spec.any || spec.player)) return false;
@@ -727,8 +743,9 @@ export class Rules {
     }
     if (o.zone !== 'battlefield') return false;
     if (spec.notSelf && t.iid === source) return false;
-    if (o.controller !== controller && (this.kw(s, t.iid, 'hexproof') || this.kw(s, t.iid, 'shroud'))) return false;
-    if (o.controller === controller && this.kw(s, t.iid, 'shroud')) return false;
+    // hexproof e shroud valgono solo per i bersagli: un'Aura messa sul campo senza lancio non prende di mira (303.4a/f)
+    if (!untargeted && o.controller !== controller && (this.kw(s, t.iid, 'hexproof') || this.kw(s, t.iid, 'shroud'))) return false;
+    if (!untargeted && o.controller === controller && this.kw(s, t.iid, 'shroud')) return false;
     if (spec.you && o.controller !== controller) return false;
     if (spec.theirs && o.controller === controller) return false;
     if (!this.filters(s, spec, t.iid)) return false;
@@ -1910,7 +1927,8 @@ export class Rules {
         }
         if (this.is(s, iid, 'Planeswalker') && !this.is(s, iid, 'Creature') && (o.loyalty || 0) <= 0) { this.log(s, 'dies', { cid: o.cid }); this.move(s, iid, 'graveyard'); changed = true; continue; }
         // Aura non attaccata a niente → cimitero (704.5m)
-        if (this.is(s, iid, 'Aura')) {
+        // (non mentre si sceglie cosa incantare, 303.4f, né per le Aure che il motore non sa attaccare: restano e si gestiscono a mano)
+        if (this.is(s, iid, 'Aura') && !o.awaitingAttach && !(this.info(s, iid).auraManual && !o.attachedTo)) {
           const to = o.attachedTo && s.objects[o.attachedTo];
           if (!to || to.zone !== 'battlefield') { this.move(s, iid, 'graveyard'); changed = true; continue; }
         }
@@ -2411,6 +2429,19 @@ export class Rules {
           return { ok: true };
         }
         if (a.yes) { const r = d.rest; this.applyEffects(s, r.effects, r.targets, r.controller, r.source, r.x, r.ctx); }
+        return { ok: true };
+      }
+      case 'auraAttach': {
+        if (a.type !== 'auraAttach') return { ok: false, why: 'bad' };
+        const o = s.objects[d.iid];
+        // l'Aura non è più sul campo, o niente di ciò che poteva incantare è ancora legale: la scelta non c'è più
+        const still = o?.zone === 'battlefield' ? d.options.filter((i) => s.objects[i]?.zone === 'battlefield' && this.validTarget(s, this.info(s, d.iid).aura, { iid: i }, pid, d.iid, true)) : [];
+        if (!still.length) { if (o) o.awaitingAttach = false; this.closeDecision(s); return { ok: true }; }
+        const ok = d.options.includes(a.target) && s.objects[a.target]?.zone === 'battlefield' && o?.zone === 'battlefield' && this.validTarget(s, this.info(s, d.iid).aura, { iid: a.target }, pid, d.iid, true);
+        if (!ok) return { ok: false, why: 'bad_target' };
+        o.attachedTo = a.target; o.awaitingAttach = false;
+        this.log(s, 'attach', { cid: o.cid, to: s.objects[a.target].cid });
+        this.closeDecision(s);
         return { ok: true };
       }
       case 'legend': {

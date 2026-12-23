@@ -77,8 +77,13 @@ const S = {
   },
   // pescare: la carta che scivola via dal mazzo
   draw: (d, t) => noise(d, t, { dur: 0.2, f0: 1200, f1: 4200, q: 1.2, gain: 0.1, attack: 0.03, send: 0.05 }),
-  // terra: colpo sordo sul tavolo di legno
-  land: (d, t) => { tone(d, t, { f0: 110, f1: 48, dur: 0.3, gain: 0.35, send: 0.1 }); noise(d, t, { dur: 0.08, f0: 700, q: 1.5, gain: 0.2, send: 0.1 }); },
+  // terra: zolla che cade sul terreno (tonfo profondo, rombo di terra e granelli che si sbriciolano)
+  land: (d, t) => {
+    tone(d, t, { f0: 85, f1: 34, dur: 0.55, gain: 0.45, send: 0.08 });
+    tone(d, t, { f0: 52, f1: 30, dur: 0.7, gain: 0.25, attack: 0.01, send: 0.05 });
+    noise(d, t, { dur: 0.45, type: 'lowpass', f0: 380, f1: 120, q: 0.7, gain: 0.32, attack: 0.006, send: 0.08 });
+    for (let k = 0; k < 14; k++) noise(d, t + 0.02 + Math.random() * 0.32, { dur: 0.025 + Math.random() * 0.04, type: 'lowpass', f0: 500 + Math.random() * 700, q: 1.2, gain: 0.04 + Math.random() * 0.06, send: 0.03 });
+  },
   // lanciare una magia: soffio che sale e scintillio
   cast: (d, t) => {
     noise(d, t, { dur: 0.45, type: 'lowpass', f0: 300, f1: 4000, gain: 0.14, attack: 0.15, send: 0.3 });

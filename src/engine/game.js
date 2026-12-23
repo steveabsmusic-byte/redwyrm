@@ -350,6 +350,8 @@ export class Rules {
       o.linked = [];
       for (const x of back) { this.move(s, x, 'battlefield'); this.enter(s, x, s.objects[x].owner); }
     }
+    // 506.4: un permanente che lascia il campo viene rimosso dal combattimento (una pedina attaccante non resta tra gli attaccanti)
+    if (wasBattlefield && s.combat?.attackers?.includes(iid)) s.combat.attackers = s.combat.attackers.filter((x) => x !== iid);
     if (wasBattlefield && o.token) { delete s.objects[iid]; return; } // le pedine smettono di esistere
     // il comandante può tornare nella zona di comando invece di cimitero/esilio/mano/grimorio (regola 903.9)
     if (o.isCommander && ['graveyard', 'exile', 'hand', 'library'].includes(zone)) zone = 'command';

@@ -1375,3 +1375,17 @@ t('"You may look at the top card of your library any time": solo chi controlla B
   assert.ok(R.view(s, 1).objects[top].hidden, 'l\'avversario non la vede');
   assert.equal(compileCard(C('Bolas\'s Citadel')).level, 'partial');
 });
+t('506.4: una pedina attaccante che lascia il campo viene rimossa dal combattimento (niente errori ai bloccanti)', () => {
+  const s = game({ [id('Forest')]: 30 }, { [id('Forest')]: 28, [id('Grizzly Bears')]: 2 });
+  keepBoth(s); advance(s, 0, 'main1');
+  toBattlefield(s, 1, 'Grizzly Bears');
+  R.applyEffects(s, [{ op: 'token', n: 1, p: 1, t: 1, colors: ['G'], subtypes: 'Elf', kws: [], artifact: false, tapped: false }], [], 0, null, 0, {});
+  const tok = s.battlefield.find((i) => s.objects[i].token); s.objects[tok].sick = false;
+  let k = 0; while (s.decision?.kind !== 'declareAttackers' && k++ < 10) R.act(s, s.priority, { type: 'pass' });
+  assert.equal(s.decision?.kind, 'declareAttackers');
+  assert.ok(R.act(s, 0, { type: 'declareAttackers', attackers: [tok], targets: { [tok]: { player: 1 } } }).ok);
+  R.move(s, tok, 'graveyard');
+  assert.ok(!s.combat.attackers.includes(tok));
+  let g = 0; while (s.step !== 'main2' && g++ < 50) { const pid = s.decision ? s.decision.player : s.priority; R.act(s, pid, botAction(R, s, pid) || { type: 'pass' }); }
+  assert.equal(s.step, 'main2');
+});

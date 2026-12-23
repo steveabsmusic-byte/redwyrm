@@ -1,6 +1,6 @@
 // Tavolo da gioco in stile Arena: contro il bot (in locale) o contro un amico (stanza online).
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { audio } from './lib/music.js';
+import { audio, snapTable, tableSounds } from './lib/sound.js';
 import { Rules, STEPS } from './engine/game.js';
 import { botAction } from './engine/bot.js';
 import { compileCard, viewOf } from './engine/compile.js';
@@ -287,19 +287,25 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
   const [gy, setGy] = useState(null); // cimitero aperto
   const [topOpen, setTopOpen] = useState(false); // prima carta del grimorio ("look at the top card ... any time")
   const [logOpen, setLogOpen] = useState(false);
-  // musica medievale ed effetti sonori (generati dal browser, src/lib/music.js)
+  // sonorizzazione: ogni azione delle carte ha il suo suono (src/lib/sound.js, generati dal browser)
   const [aud, setAud] = useState(() => audio.prefs());
   const [audOpen, setAudOpen] = useState(false);
   useEffect(() => {
-    audio.start();
-    const wake = () => audio.start(); // alcuni browser avviano l'audio solo dopo un tocco
-    window.addEventListener('pointerdown', wake, { once: true });
-    return () => { window.removeEventListener('pointerdown', wake); audio.stop(); };
+    audio.wake();
+    const wake = () => audio.wake(); // alcuni browser avviano l'audio solo dopo un tocco
+    window.addEventListener('pointerdown', wake);
+    return () => { window.removeEventListener('pointerdown', wake); audio.stopTrack(); };
   }, []);
-  // animazioni: punti vita che cambiano (numero che sale e scossa del riquadro) e suoni legati al registro
+  const snapRef = useRef(null);
+  useEffect(() => {
+    const cur = snapTable(R, s);
+    const kinds = tableSounds(snapRef.current, cur, s.log, me);
+    snapRef.current = cur;
+    kinds.forEach((kind, i) => audio.play(kind, i * 0.12));
+  }, [s]);
+  // animazioni: punti vita che cambiano (numero che sale e scossa del riquadro)
   const [floats, setFloats] = useState({});
   const lifeRef = useRef(null);
-  const logSeen = useRef(s.log.length);
   useEffect(() => {
     const now = Object.fromEntries(s.players.map((p) => [p.pid, p.life]));
     const prev = lifeRef.current;
@@ -309,25 +315,9 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
     for (const p of s.players) if (prev[p.pid] != null && prev[p.pid] !== now[p.pid]) ch[p.pid] = { d: now[p.pid] - prev[p.pid], k: Date.now() + p.pid };
     if (!Object.keys(ch).length) return;
     setFloats((f) => ({ ...f, ...ch }));
-    if (Object.values(ch).some((c) => c.d < 0)) audio.sfx('hit');
     const id = setTimeout(() => setFloats((f) => { const n = { ...f }; for (const k of Object.keys(ch)) if (n[k]?.k === ch[k].k) delete n[k]; return n; }), 1400);
     return () => clearTimeout(id);
   }, [s.players.map((p) => p.life).join(',')]);
-  useEffect(() => {
-    const fresh = s.log.slice(logSeen.current);
-    logSeen.current = s.log.length;
-    const kinds = new Set();
-    for (const e of fresh.slice(-8)) {
-      if (e.type === 'land') kinds.add('land');
-      else if (e.type === 'cast' || e.type === 'castFaceDown') kinds.add('cast');
-      else if (e.type === 'attack') kinds.add('attack');
-      else if (e.type === 'dies') kinds.add('dies');
-      else if (e.type === 'win') kinds.add(e.pid === me ? 'win' : 'lose');
-      else if (e.type === 'lose' && e.pid === me) kinds.add('lose');
-    }
-    let k = 0;
-    for (const kind of kinds) setTimeout(() => audio.sfx(kind), 140 * k++);
-  }, [s.log.length]);
   const press = useRef({ timer: 0, shown: false });
   const logRef = useRef(null);
   // all'avvio mostra la tua metà del tavolo e la mano
@@ -908,12 +898,11 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
           <span className="g-turn">{t('turnN', { n: s.turn })} · {t(`st_${s.step}`) === `st_${s.step}` ? '' : t(`st_${s.step}`)}</span>
           <button className={`btn ghost tiny ${logOpen ? 'on' : ''}`} onClick={() => setLogOpen(!logOpen)}>📜<span className="lbl"> {t('log')}</span></button>
           <span className="g-audio">
-            <button className={`btn ghost tiny ${aud.music ? 'on' : ''}`} title={t('music')} onClick={() => { audio.setMusic(!aud.music); setAud(audio.prefs()); }}>{aud.music ? '🎵' : '🔇'}</button>
+            <button className={`btn ghost tiny ${aud.sfx ? 'on' : ''}`} title={t('sounds')} onClick={() => { audio.setSfx(!aud.sfx); setAud(audio.prefs()); }}>{aud.sfx ? '🔔' : '🔕'}</button>
             <button className={`btn ghost tiny ${audOpen ? 'on' : ''}`} title={t('audioSettings')} onClick={() => setAudOpen(!audOpen)}>⚙</button>
             {audOpen && (
               <span className="g-audio-pop">
                 <label>🔊 <input type="range" min="0" max="100" value={Math.round(aud.vol * 100)} onChange={(e) => { audio.setVolume(e.target.value / 100); setAud(audio.prefs()); }} /></label>
-                <label><input type="checkbox" checked={aud.music} onChange={(e) => { audio.setMusic(e.target.checked); setAud(audio.prefs()); }} /> {t('music')}</label>
                 <label><input type="checkbox" checked={aud.sfx} onChange={(e) => { audio.setSfx(e.target.checked); setAud(audio.prefs()); }} /> {t('sounds')}</label>
               </span>
             )}

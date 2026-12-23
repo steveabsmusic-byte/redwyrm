@@ -5,6 +5,7 @@ import { SearchEngine } from '../src/lib/search.js';
 import { compileCard, parseEffect } from '../src/engine/compile.js';
 import { Rules } from '../src/engine/game.js';
 import { botAction } from '../src/engine/bot.js';
+import { snapTable, tableSounds } from '../src/lib/sound.js';
 const load = (f) => JSON.parse(fs.readFileSync(new URL(`../public/data/${f}`, import.meta.url)));
 const eng = new SearchEngine({ cards: mergeDaily(load('cards.json'), load('daily.json')), dict: load('dict.json'), lnames: load('lnames.json') });
 const R = new Rules(eng);
@@ -1264,7 +1265,6 @@ t('Fuga (702.138a/c): costo alternativo dal cimitero, esilia altre carte, entra 
   resolveStack(s2);
   assert.equal(R.power(s2, c2), 3);
 });
-console.log(`\n${pass} test superati`);
 
 // ---------- esplorare, velocità, "mana value N or greater", prima carta visibile
 // testi Oracle letti su Scryfall: Merfolk Branchwalker (xln/197), Stormkeld Prowler (woe/71), Bolas's Citadel (war/79)
@@ -1389,3 +1389,30 @@ t('506.4: una pedina attaccante che lascia il campo viene rimossa dal combattime
   let g = 0; while (s.step !== 'main2' && g++ < 50) { const pid = s.decision ? s.decision.player : s.priority; R.act(s, pid, botAction(R, s, pid) || { type: 'pass' }); }
   assert.equal(s.step, 'main2');
 });
+t('sonorizzazione: dalle differenze del tavolo il suono di ogni azione', () => {
+  const s = game({ [id('Forest')]: 26, [id('Grizzly Bears')]: 2, [id('Lightning Bolt')]: 2 }, { [id('Plains')]: 28, [id('Grizzly Bears')]: 2 });
+  keepBoth(s); advance(s, 0, 'main1');
+  let a = snapTable(R, R.view(s, 0));
+  // terra giocata
+  const f = s.players[0].hand.find((i) => R.is(s, i, 'Land')) || toHand(s, 0, 'Forest');
+  assert.ok(R.act(s, 0, { type: 'playLand', iid: f }).ok);
+  let b = snapTable(R, R.view(s, 0));
+  assert.ok(tableSounds(a, b, s.log, 0).includes('land'));
+  // creatura distrutta, esiliata, tornata in mano
+  const bear = toBattlefield(s, 1, 'Grizzly Bears');
+  for (const [zone, kind] of [['graveyard', 'destroy'], ['exile', 'exile']]) {
+    a = snapTable(R, R.view(s, 0)); R.move(s, bear, zone); b = snapTable(R, R.view(s, 0));
+    assert.ok(tableSounds(a, b, s.log, 0).includes(kind), kind);
+    R.move(s, bear, 'battlefield');
+  }
+  a = snapTable(R, R.view(s, 0)); R.move(s, bear, 'hand'); b = snapTable(R, R.view(s, 0));
+  assert.ok(tableSounds(a, b, s.log, 0).includes('bounce'));
+  // mescolare il grimorio
+  a = snapTable(R, R.view(s, 0)); s.players[0].library.reverse(); b = snapTable(R, R.view(s, 0));
+  assert.ok(tableSounds(a, b, s.log, 0).includes('shuffle'));
+  // pescare e perdere vita
+  a = snapTable(R, R.view(s, 0)); R.draw(s, 0, 1); R.loseLife(s, 1, 3); b = snapTable(R, R.view(s, 0));
+  const k = tableSounds(a, b, s.log, 0);
+  assert.ok(k.includes('draw') && k.includes('hit'));
+});
+console.log(`\n${pass} test superati`);

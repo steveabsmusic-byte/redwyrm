@@ -130,6 +130,16 @@ export function botAction(R, s, pid) {
     // abilità: fedeltà dei planeswalker, equipaggiamenti e livelli delle Classi
     for (const a of legal.filter((x) => x.type === 'activate')) {
       const ab = R.info(s, a.iid).abilities[a.idx];
+      // Stazione: si tappa la creatura più forte che non può attaccare (appena arrivata) o, dopo il combattimento, una qualsiasi
+      if (ab.station) {
+        const all = R.info(s, a.iid);
+        const goal = Math.max(all.stationPT || 0, ...all.stThresholds);
+        if (((s.objects[a.iid].named || {}).charge || 0) >= goal) continue;
+        const pick = R.creatures(s, pid).filter((i) => i !== a.iid && !s.objects[i].tapped && R.power(s, i) > 0 && (s.objects[i].sick || s.step === 'main2'))
+          .sort((x, y) => R.power(s, y) - R.power(s, x))[0];
+        if (pick != null) return { type: 'activate', iid: a.iid, idx: a.idx, targets: [], tapCreature: pick };
+        continue;
+      }
       if (!ab.effects || ab.cost.discard || ab.cost.sacrifice || ab.cost.tapCreature || ab.cost.sacSelf) continue;
       if (ab.loyalty && !(typeof ab.cost.loyalty === 'number' && ab.cost.loyalty >= 0)) continue;
       if (ab.equip && s.objects[a.iid].attachedTo) continue;
@@ -170,7 +180,11 @@ function modeChoices(R, s, pid, iid) {
 function maxX(R, s, pid, iid, exclude = null) {
   if (!R.info(s, iid).xSpell) return 0;
   let x = 0;
-  while (x < 20 && R.planPayment(s, pid, R.card(s, iid).mc, x + 1, R.castCost(s, pid, iid), exclude, iid)) x++;
+  const o = s.objects[iid];
+  if (o?.zone === 'exile' && o.plotted != null) return 0; // 107.3b
+  const mc = R.manaCostOf(s, pid, iid);
+  if (!/\{X\}/.test(mc)) return 0;
+  while (x < 20 && R.planPayment(s, pid, mc, x + 1, R.castCost(s, pid, iid), exclude, iid)) x++;
   return x;
 }
 /**

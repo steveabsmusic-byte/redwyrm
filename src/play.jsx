@@ -390,10 +390,11 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
   const startCast = (iid, opt = {}) => {
     const inf = info(iid);
     let maxX = null;
-    if (inf.xSpell) { maxX = 0; while (maxX < 30 && R.planPayment(s, me, card(iid).mc, maxX + 1, R.castCost(s, me, iid), null, iid)) maxX++; }
+    const plotted = s.objects[iid]?.zone === 'exile' && s.objects[iid].plotted != null; // senza pagare il costo di mana: X è 0 (107.3b)
+    if (inf.xSpell && !plotted) { maxX = 0; while (maxX < 30 && R.planPayment(s, me, R.manaCostOf(s, me, iid), maxX + 1, R.castCost(s, me, iid), null, iid)) maxX++; }
     setSel(null);
     const kicker = inf.kicker && R.planPayment(s, me, (opt.dash ? inf.dash : R.manaCostOf(s, me, iid)) + inf.kicker, 0, R.castCost(s, me, iid), null, iid) ? inf.kicker : null;
-    advance({ kind: 'cast', iid, modes: inf.modes, needX: inf.xSpell && !opt.dash, maxX, discardN: R.discardNeed(s, iid), discardLand: R.gyMode(s, iid) === 'retrace', escapeN: R.gyMode(s, iid) === 'escape' ? inf.escape.exile : 0, sacWhat: inf.addCost?.sacrifice || null, kicker: opt.evoke ? null : kicker, buyback: !!inf.buyback, evoke: !!opt.evoke, dash: !!opt.dash });
+    advance({ kind: 'cast', iid, modes: inf.modes, needX: inf.xSpell && !opt.dash && !plotted, maxX, discardN: R.discardNeed(s, iid), discardLand: R.gyMode(s, iid) === 'retrace', escapeN: R.gyMode(s, iid) === 'escape' ? inf.escape.exile : 0, sacWhat: inf.addCost?.sacrifice || null, kicker: opt.evoke ? null : kicker, buyback: !!inf.buyback, evoke: !!opt.evoke, dash: !!opt.dash });
   };
   const startActivate = (iid, idx) => {
     const ab = info(iid).abilities[idx];
@@ -500,7 +501,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
       const landAct = legal.find((a) => a.type === 'playLand' && a.iid === iid);
       const canCast = legal.some((a) => a.type === 'cast' && a.iid === iid);
       // più scelte per la stessa carta (lanciare, ciclare, giocare il retro come terra): si sceglie dall'anteprima
-      if (legal.some((a) => a.iid === iid && (a.type === 'cycle' || a.type === 'castFaceDown' || a.evoke || a.dash || a.type === 'activate')) || (landAct?.face === 1 && canCast)) { setZoom({ iid, right: true, pinned: true }); return; }
+      if (legal.some((a) => a.iid === iid && (a.type === 'cycle' || a.type === 'castFaceDown' || a.type === 'plot' || a.type === 'foretell' || a.evoke || a.dash || a.type === 'activate')) || (landAct?.face === 1 && canCast)) { setZoom({ iid, right: true, pinned: true }); return; }
       if (landAct) { act(landAct); return; }
       if (legal.some((a) => a.type === 'cast' && a.iid === iid)) { startCast(iid); return; }
       setZoom({ iid, right: true, pinned: true });
@@ -692,12 +693,14 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
           </div>
         )}
         {(inf?.manual.length > 0 || inf?.guided.length > 0) && <p className="oracle small">✎ {t('manualBadge')}: {[...inf.guided, ...inf.manual].join(' · ')}</p>}
-        {pinned && (o.zone === 'hand' || o.zone === 'command') && legal.some((a) => a.iid === iid && (a.type === 'cycle' || a.type === 'castFaceDown' || a.evoke || a.dash || a.type === 'activate' || (a.type === 'playLand' && a.face === 1))) && (
+        {pinned && (o.zone === 'hand' || o.zone === 'command') && legal.some((a) => a.iid === iid && (a.type === 'cycle' || a.type === 'castFaceDown' || a.type === 'plot' || a.type === 'foretell' || a.evoke || a.dash || a.type === 'activate' || (a.type === 'playLand' && a.face === 1))) && (
           <div className="row wrap" onClick={(e) => e.stopPropagation()}>
             {legal.some((a) => a.type === 'cast' && a.iid === iid && !a.evoke && !a.dash) && <button className="btn primary" onClick={() => { setZoom(null); startCast(iid); }}>{t('castIt')}</button>}
             {legal.some((a) => a.type === 'cast' && a.iid === iid && a.evoke) && <button className="btn" onClick={() => { setZoom(null); startCast(iid, { evoke: true }); }}>{t('evokeIt')} <ManaCost cost={inf.evoke} /></button>}
             {legal.some((a) => a.type === 'cast' && a.iid === iid && a.dash) && <button className="btn" onClick={() => { setZoom(null); startCast(iid, { dash: true }); }}>» {t('dashIt')} <ManaCost cost={inf.dash} /></button>}
             {legal.some((a) => a.type === 'castFaceDown' && a.iid === iid) && <button className="btn" onClick={() => { setZoom(null); act({ type: 'castFaceDown', iid }); }}>{t('faceDownIt')} <ManaCost cost="{3}" /></button>}
+            {legal.some((a) => a.type === 'plot' && a.iid === iid) && <button className="btn" onClick={() => { setZoom(null); act({ type: 'plot', iid }); }}>⌖ {t('plotIt')} <ManaCost cost={inf.plot} /></button>}
+            {legal.some((a) => a.type === 'foretell' && a.iid === iid) && <button className="btn" onClick={() => { setZoom(null); act({ type: 'foretell', iid }); }}>☾ {t('foretellIt')} <ManaCost cost="{2}" /></button>}
             {legal.some((a) => a.type === 'cycle' && a.iid === iid) && <button className="btn" onClick={() => { setZoom(null); act({ type: 'cycle', iid }); }}>♻ {t('cycleIt')} <ManaCost cost={inf.cycling.mana} /></button>}
             {legal.filter((a) => a.type === 'activate' && a.iid === iid).map((a) => <button key={`ab${a.idx}`} className="btn" onClick={() => { setZoom(null); startActivate(iid, a.idx); }}>✦ {t('m_ability')} <ManaCost cost={inf.abilities[a.idx].cost.mana} /></button>)}
             {legal.some((a) => a.type === 'playLand' && a.face === 1 && a.iid === iid) && <button className="btn" onClick={() => { setZoom(null); act({ type: 'playLand', iid, face: 1 }); }}>⛰ {t('playBackLand', { n: c?.faces?.[1]?.n || '' })}</button>}

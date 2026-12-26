@@ -201,6 +201,8 @@ export class Rules {
   /** Il tipo tiene conto degli effetti che lo cambiano (es. gli Dei sotto la soglia di devozione). */
   is(s, iid, type) {
     if (type === 'Creature' && s.objects[iid]?.zone === 'battlefield' && s.objects[iid].mods?.some((m) => m.animated)) return true;
+    // carte stazione (722.2b): creatura, oltre ai suoi tipi, da N segnalini carica in su
+    if (type === 'Creature' && s.objects[iid]?.zone === 'battlefield' && ((s.objects[iid].named || {}).charge || 0) >= (this.info(s, iid).stationPT ?? Infinity)) return true;
     if (!new RegExp(`\\b${type}\\b`).test(this.typeLine(s, iid))) return false;
     if (type === 'Creature' && s.objects[iid]?.zone === 'battlefield') {
       for (const st of this.info(s, iid).statics) if (st.kind === 'devotionGod' && this.devotion(s, s.objects[iid].controller, st.colors) < st.n) return false;
@@ -362,7 +364,7 @@ export class Rules {
     if (zone !== 'stack') o.faceDown = false;
     o.evoked = false;
     o.zc = (o.zc || 0) + 1; // nuovo oggetto a ogni cambio di zona (400.7)
-    Object.assign(o, { age: 0, echoDue: false, unearthed: false, prevent: null, time: 0, fade: 0, classLevel: 0, levelCtr: 0, named: {}, renowned: false, saddled: 0, dashed: false, stolen: false }); // "sellata" finisce se lascia il campo (702.171b)
+    Object.assign(o, { age: 0, echoDue: false, unearthed: false, prevent: null, time: 0, fade: 0, classLevel: 0, levelCtr: 0, named: {}, renowned: false, saddled: 0, dashed: false, stolen: false, plotted: null, foretold: null }); // "sellata" finisce se lascia il campo (702.171b)
     Object.assign(o, { zone, tapped: false, damage: 0, counters: 0, regen: 0, lore: 0, monstrous: false, kicked: false, loyalty: 0, mods: [], attacking: false, blocking: null, deathtouched: false, attachedTo: null, controller: o.owner, used: {}, kwCounters: [], face: zone === 'battlefield' ? o.face : 0, chosenColor: null });
     if (zone === 'battlefield') { s.battlefield.push(iid); o.sick = true; }
     else { const arr = s.players[o.owner][zone]; if (top) arr.push(iid); else arr.unshift(iid); }
@@ -666,7 +668,7 @@ export class Rules {
       case 'dealsDamagePlayer': return ev === 'dealsDamagePlayer' && d.src === iid && (!tr.opp || d.pid !== o.controller);
       case 'unblocked': return ev === 'unblocked' && d.iid === iid;
       case 'cast': {
-        if (ev !== 'cast' || !mine) return false;
+        if (!(ev === 'cast' || (ev === 'copySpell' && tr.orCopy)) || !mine) return false;
         if (tr.nth && d.nth !== tr.nth) return false;
         if (tr.targetsSelf && !(d.targets || []).some((t) => t?.iid === iid)) return false;
         if (tr.minMv != null && !((d.mv ?? 0) >= tr.minMv)) return false;
@@ -837,6 +839,8 @@ export class Rules {
     const info = this.info(s, iid);
     if (o.zone === 'graveyard' && info.flashback) return info.flashback.mana;
     if (o.zone === 'graveyard' && this.gyMode(s, iid) === 'escape') return info.escape.mana;
+    if (o.zone === 'exile' && o.plotted != null) return ''; // 702.170d: senza pagarne il costo di mana
+    if (o.zone === 'exile' && o.foretold != null && info.foretell) return info.foretell; // 702.143a: per il costo di presagio
     if (info.freeIfCommander && this.controlsCommander(s, pid)) return '';
     return this.card(s, iid).mc;
   }
@@ -938,6 +942,8 @@ export class Rules {
     if (this.is(s, iid, 'Land')) return false;
     const instant = this.is(s, iid, 'Instant') || this.kw(s, iid, 'flash');
     if (!instant && !this.canSorcery(s, pid)) return false;
+    if (o.zone === 'exile' && (opt.evoke || opt.dash)) return false;
+    if (o.zone === 'exile' && o.plotted != null && !this.canSorcery(s, pid)) return false; // "Cast it as a sorcery" (702.170d)
     const info = this.info(s, iid);
     const modes = info.modes ? info.modes.map((_, i) => i) : [null];
     const okMode = (m) => this.targetSpecs(this.spellEffects(s, iid, m)).every((sp) => sp.optional || this.allTargets(s, sp, pid, iid).length);
@@ -975,6 +981,7 @@ export class Rules {
     if (!ab) return false;
     if (ab.fromGy ? !(o.zone === 'graveyard' && o.owner === pid) : ab.fromHand ? !(o.zone === 'hand' && o.owner === pid) : !(o.zone === 'battlefield' && o.controller === pid)) return false;
     const c = ab.cost;
+    if (ab.inactive) return false; // abilità di un simbolo di stazione non ancora raggiunto (722.2a)
     if (ab.sorcery && !this.canSorcery(s, pid)) return false;
     if (ab.classLevel && (o.classLevel || 1) !== ab.classLevel - 1) return false; // 717.2a: solo se la Classe è al livello N-1
     if (ab.loyalty) {
@@ -1036,7 +1043,10 @@ export class Rules {
   }
   /** Carte esiliate con "puoi giocarla" (impulso) ancora valide per pid. */
   playableFromExile(s, pid, iid) {
-    const pl = s.objects[iid]?.playable;
+    const o = s.objects[iid];
+    // carte complottate (702.170d) o presagite (702.143a): il proprietario le lancia in un turno successivo a quello dell'esilio
+    if (o && o.zone === 'exile' && (o.plotted != null || o.foretold != null)) return o.owner === pid && s.turn > (o.plotted ?? o.foretold);
+    const pl = o?.playable;
     if (!pl || pl.pid !== pid) return false;
     // "until the end of your next turn": fino alla fine del prossimo turno di quel giocatore (anche con più giocatori)
     if (pl.ownTurn != null) { const tt = s.players[pid].turnsTaken || 0; return tt < pl.ownTurn || (tt === pl.ownTurn && s.active === pid); }
@@ -1102,6 +1112,20 @@ export class Rules {
     this.log(s, 'regenerated', { cid: o.cid });
     return true;
   }
+  /**
+   * Armatura d'ombra (702.89a): "If enchanted permanent would be destroyed, instead remove all damage marked on it and destroy this Aura".
+   * Vale per ogni distruzione (anche per danno letale o tocco letale, 704.5g/h, e con "can't be regenerated"), non per costituzione 0 (704.5f).
+   * Con più Aure così (o insieme a uno scudo di rigenerazione) la scelta spetterebbe a chi controlla il permanente (616.1): il motore usa la prima.
+   */
+  useUmbra(s, iid) {
+    const aura = s.battlefield.find((a) => s.objects[a].attachedTo === iid && this.info(s, a).umbra);
+    if (!aura) return false;
+    const o = s.objects[iid];
+    o.damage = 0; o.deathtouched = false;
+    this.log(s, 'umbra', { cid: s.objects[aura].cid, to: o.cid });
+    if (!this.kw(s, aura, 'indestructible')) this.move(s, aura, 'graveyard');
+    return true;
+  }
   /** Protezione (702.16): l'oggetto iid è protetto dalla fonte src? */
   protectedFrom(s, iid, src) {
     const prot = s.objects[iid]?.zone === 'battlefield' ? this.info(s, iid).protection : null;
@@ -1163,6 +1187,13 @@ export class Rules {
       if (inf.evoke && this.castable(s, pid, iid, { evoke: true })) acts.push({ type: 'cast', iid, evoke: true });
     }
     for (const iid of [...p.hand, ...p.command]) if (this.info(s, iid).dash && this.castable(s, pid, iid, { dash: true })) acts.push({ type: 'cast', iid, dash: true });
+    // azioni speciali dalla mano (116.2h, 116.2k): Presagio nel proprio turno, Complotto come una stregoneria
+    for (const iid of p.hand) {
+      const inf = this.info(s, iid);
+      if (s.objects[iid].isCommander) continue; // il comandante andrebbe nella zona di comando invece che in esilio (903.9)
+      if (inf.plot && this.canSorcery(s, pid) && this.planPayment(s, pid, inf.plot)) acts.push({ type: 'plot', iid });
+      if (inf.foretell && s.active === pid && this.planPayment(s, pid, '{2}')) acts.push({ type: 'foretell', iid });
+    }
     for (const iid of s.battlefield) { const ob = s.objects[iid]; if (ob.controller === pid && ob.faceDown && this.planPayment(s, pid, this.db.byId.get(ob.cid) && compileCard(this.db.byId.get(ob.cid)).morph?.cost || '{99}')) acts.push({ type: 'unmorph', iid }); }
     for (const iid of p.graveyard) this.info(s, iid).abilities.forEach((ab, idx) => { if (ab.fromGy && this.canActivate(s, pid, iid, idx)) acts.push({ type: 'activate', iid, idx }); });
     for (const iid of p.hand) this.info(s, iid).abilities.forEach((ab, idx) => { if (ab.fromHand && this.canActivate(s, pid, iid, idx)) acts.push({ type: 'activate', iid, idx }); }); // Canalizzare e simili
@@ -1206,6 +1237,21 @@ export class Rules {
         return this.afterAction(s);
       }
       case 'cast': return this.cast(s, pid, a);
+      case 'plot': case 'foretell': {
+        // azioni speciali (116.2h/k, 702.143b, 702.170b): non usano la pila
+        const p = s.players[pid];
+        const inf = this.info(s, a.iid);
+        const o = s.objects[a.iid];
+        const plot = a.type === 'plot';
+        if (!o || !p.hand.includes(a.iid) || o.isCommander || !(plot ? inf.plot && this.canSorcery(s, pid) : inf.foretell && s.active === pid)) return { ok: false, why: 'cant' };
+        const plan = this.planPayment(s, pid, plot ? inf.plot : '{2}');
+        if (!plan) return { ok: false, why: 'cant_pay' };
+        this.pay(s, pid, plan);
+        this.move(s, a.iid, 'exile');
+        if (plot) { o.plotted = s.turn; this.log(s, 'plot', { pid, cid: o.cid }); } else { o.foretold = s.turn; this.log(s, 'foretell', { pid }); } // a faccia in giù: non si dice quale carta
+        s.passes = 0;
+        return this.afterAction(s);
+      }
       case 'activate': return this.activate(s, pid, a);
       case 'cycle': return this.cycle(s, pid, a);
       case 'castFaceDown': {
@@ -1259,7 +1305,8 @@ export class Rules {
     const specs = this.targetSpecs(effects);
     const targets = a.targets || [];
     if (specs.length !== targets.length || specs.some((sp, i) => !this.validTarget(s, sp, targets[i], pid, a.iid))) return { ok: false, why: 'bad_targets', specs };
-    const x = info.xSpell ? Math.max(0, a.x | 0) : 0;
+    // 107.3b: lanciata senza pagarne il costo di mana (carta complottata), X è 0
+    const x = info.xSpell && !(o.zone === 'exile' && o.plotted != null) ? Math.max(0, a.x | 0) : 0;
     const ac = info.addCost;
     const gm = this.gyMode(s, a.iid);
     const needDiscard = this.discardNeed(s, a.iid);
@@ -1285,7 +1332,7 @@ export class Rules {
     if (ac?.sacrifice) this.move(s, a.sacrifice, 'graveyard');
     if (delve) { const g = s.players[pid].graveyard.filter((i) => i !== a.iid).slice(0, delve); for (const i of g) this.move(s, i, 'exile'); this.log(s, 'delve', { pid, n: delve }); }
     if (a.evoke) o.evoked = true;
-    if (o.zone === 'exile') o.playable = null;
+    if (o.zone === 'exile') { o.playable = null; o.plotted = null; o.foretold = null; }
     if (o.zone === 'command') s.players[pid].cmdCasts[o.cid] = (s.players[pid].cmdCasts[o.cid] || 0) + 1;
     const from = this.zoneArr(s, o);
     from.splice(from.indexOf(a.iid), 1);
@@ -1298,7 +1345,9 @@ export class Rules {
     this.wardCheck(s, top);
     if (s.castTurn !== s.turn) { s.castTurn = s.turn; s.castCount = 0; }
     s.castCount++;
+    let stormCopies = 0;
     if (info.keywords.has('storm') && effects) {
+      stormCopies = s.castCount - 1;
       // Tempesta (702.40): una copia per ogni magia lanciata prima in questo turno (stessi bersagli)
       for (let k = 1; k < s.castCount; k++) s.stack.push({ sid: s.nextStack++, kind: 'ability', source: a.iid, cid: o.cid, controller: pid, effects, targets, x, text: 'Storm' });
       if (s.castCount > 1) this.log(s, 'storm', { pid, cid: o.cid, n: s.castCount - 1 });
@@ -1310,6 +1359,8 @@ export class Rules {
     // valore di mana della magia in pila: con {X} conta il valore scelto (ruling di Stormkeld Prowler)
     const mvOnStack = (this.card(s, a.iid)?.mv || 0) + x * ((this.card(s, a.iid)?.mc || '').match(/\{X\}/g) || []).length;
     this.fire(s, 'cast', { pid, creature: this.is(s, a.iid, 'Creature'), instantSorcery: spellLike, spell: a.iid, targets, nth: cp.castN, mv: mvOnStack });
+    // copie create dalla Tempesta (707.10): "cast or copy" si innesca una volta per ogni copia (ruling di Storm-Kiln Artist)
+    for (let k = 0; k < stormCopies; k++) this.fire(s, 'copySpell', { pid, creature: false, instantSorcery: spellLike, spell: a.iid, targets, mv: mvOnStack });
     s.passes = 0;
     return this.afterAction(s);
   }
@@ -1361,7 +1412,9 @@ export class Rules {
       this.log(s, 'mana', { pid, cid, name: tokenName, mana: add.join('') });
       return this.afterAction(s);
     }
-    s.stack.push({ sid: s.nextStack++, kind: 'ability', source: a.iid, cid, tokenName, controller: pid, effects: ab.effects, text: ab.text, targets, x: a.x | 0 });
+    // Stazione: la forza della creatura tappata si legge alla risoluzione; se ha lasciato il campo vale l'ultima nota (release notes di Edge of Eternities)
+    const station = ab.station && c.tapCreature ? { iid: a.tapCreature, zc: s.objects[a.tapCreature].zc || 0, power: this.power(s, a.tapCreature) } : undefined;
+    s.stack.push({ sid: s.nextStack++, kind: 'ability', source: a.iid, cid, tokenName, controller: pid, effects: ab.effects, text: ab.text, targets, x: a.x | 0, ...(station ? { station } : {}) });
     this.wardCheck(s, s.stack[s.stack.length - 1]);
     this.log(s, 'activate', { pid, cid, name: tokenName });
     s.passes = 0;
@@ -1424,7 +1477,7 @@ export class Rules {
     this.log(s, 'resolveAbility', { cid: it.cid, name: it.tokenName });
     if (!it.effects) { this.pushDecision(s, { kind: 'manualResolve', player: it.controller, cid: it.cid, text: [it.text], ability: true }); return; }
     if (it.optional) { this.pushDecision(s, { kind: 'may', player: it.controller, cid: it.cid, text: it.text, rest: { effects: it.effects, targets: it.targets, controller: it.controller, source: it.source, x: it.x, ctx: { eventIid: it.eventIid, eventPid: it.eventPid, lki: it.lki } } }); return; }
-    this.applyEffects(s, it.effects, it.targets, it.controller, it.source, it.x, { eventIid: it.eventIid, eventPid: it.eventPid, lki: it.lki });
+    this.applyEffects(s, it.effects, it.targets, it.controller, it.source, it.x, { eventIid: it.eventIid, eventPid: it.eventPid, lki: it.lki, station: it.station });
   }
   toOwnerZone(s, iid, zone) {
     const o = s.objects[iid];
@@ -1475,7 +1528,7 @@ export class Rules {
           else if (who.startsWith('opponent')) for (const p of this.opps(s, controller)) this.dealDamage(s, source, { player: p }, n);
           break;
         }
-        case 'destroy': if (subj?.iid && !this.kw(s, subj.iid, 'indestructible') && !this.useRegen(s, subj.iid)) this.move(s, subj.iid, 'graveyard'); break;
+        case 'destroy': if (subj?.iid && !this.kw(s, subj.iid, 'indestructible') && !this.useRegen(s, subj.iid) && !this.useUmbra(s, subj.iid)) this.move(s, subj.iid, 'graveyard'); break;
         case 'regenerate': if (subj?.iid) { s.objects[subj.iid].regen = (s.objects[subj.iid].regen || 0) + 1; this.log(s, 'regenShield', { cid: s.objects[subj.iid].cid }); } break;
         case 'gainControl': if (subj?.iid && s.objects[subj.iid].zone === 'battlefield') {
           const ob = s.objects[subj.iid];
@@ -1514,7 +1567,7 @@ export class Rules {
                     : w.startsWith('artifacts, creatures') ? this.is(s, iid, 'Artifact') || this.is(s, iid, 'Creature') || this.is(s, iid, 'Enchantment') : !this.is(s, iid, 'Land');
             if (!ok) continue;
             if (e.op === 'exileAll') this.move(s, iid, 'exile');
-            else if (!this.kw(s, iid, 'indestructible')) this.move(s, iid, 'graveyard');
+            else if (s.objects[iid]?.zone === 'battlefield' && !this.kw(s, iid, 'indestructible') && !this.useUmbra(s, iid)) this.move(s, iid, 'graveyard');
           }
           break;
         case 'toHand': if (subj?.iid) this.move(s, subj.iid, 'hand'); break;
@@ -1642,6 +1695,18 @@ export class Rules {
           this.makeToken(s, controller, { p: 0, t: 0, colors: ['B'], subtypes: 'Phyrexian Germ', kws: [] });
           const germ = s.battlefield.find((i) => !before.has(i));
           if (germ && s.objects[source]?.zone === 'battlefield') s.objects[source].attachedTo = germ;
+          break;
+        }
+        case 'station': {
+          // 702.184a: segnalini carica pari alla forza della creatura tappata; con forza 0 o negativa nessun segnalino
+          const me = s.objects[source];
+          const st = ctx.station;
+          if (!me || me.zone !== 'battlefield' || !st) break;
+          const ob = s.objects[st.iid];
+          const pw = ob && ob.zone === 'battlefield' && (ob.zc || 0) === st.zc ? this.power(s, st.iid) : st.power;
+          if (pw <= 0) break;
+          me.named = { ...(me.named || {}), charge: ((me.named || {}).charge || 0) + pw * this.counterMult(s, me.controller) };
+          this.log(s, 'namedCounter', { cid: me.cid, kind: 'charge', n: me.named.charge });
           break;
         }
         case 'animateSelf': if (s.objects[source]?.zone === 'battlefield') s.objects[source].mods.push({ animated: true, eot: true }); break;
@@ -1981,7 +2046,7 @@ export class Rules {
         if (!o) continue;
         if (this.is(s, iid, 'Creature')) {
           const tough = this.toughness(s, iid);
-          if (tough > 0 && (o.damage >= tough || (o.deathtouched && o.damage > 0)) && !this.kw(s, iid, 'indestructible') && this.useRegen(s, iid)) { changed = true; continue; }
+          if (tough > 0 && (o.damage >= tough || (o.deathtouched && o.damage > 0)) && !this.kw(s, iid, 'indestructible') && (this.useRegen(s, iid) || this.useUmbra(s, iid))) { changed = true; continue; }
           if (tough <= 0 || ((o.damage >= tough || (o.deathtouched && o.damage > 0)) && !this.kw(s, iid, 'indestructible'))) {
             this.log(s, 'dies', { cid: o.cid, name: o.token?.n }); this.move(s, iid, 'graveyard'); changed = true; continue;
           }

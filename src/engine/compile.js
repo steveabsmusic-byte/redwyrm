@@ -17,7 +17,7 @@ const N = '(a|an|one|two|three|four|five|six|seven|eight|nine|ten|\\d+|X)';
 
 // ----------------------------------------------------------------- bersagli
 const TYPEW = 'creature|artifact|enchantment|planeswalker|land|permanent|player|opponent|spell|battle|instant|sorcery|card|nonland permanent';
-const ADJ = '(?:non-?[a-z]+|attacking|blocking|tapped|untapped|legendary|other|white|blue|black|red|green|colorless|multicolored|basic|token|nontoken|(?:artifact|enchantment)(?= creature(?! or|,| and)))';
+const ADJ = '(?:non-?[a-z]+|attacking or blocking|attacking|blocking|tapped|untapped|legendary|other|white|blue|black|red|green|colorless|multicolored|basic|token|nontoken|(?:artifact|enchantment)(?= creature(?! or|,| and)))';
 const OWN = '(?: (?:you control|an opponent controls|you don\'t control|your opponents control|target opponent controls|from your graveyard|from a graveyard|from an opponent\'s graveyard|in your graveyard|with (?:power|mana value) \\d+ or (?:less|greater)|with flying|without flying))*';
 export const TGT = `(?:any (?:other )?target|(?:up to one )?(?:another )?target (?:${ADJ} )*(?:${TYPEW})(?:(?:,|,? or|,? and/or) (?:${ADJ} )*(?:${TYPEW}))*(?: spell| card)?${OWN})`;
 const OBJ = `(?:${TGT}|~|it|that creature|enchanted creature|equipped creature|that player)`;
@@ -442,6 +442,8 @@ const TRIGGERS = [
   [/^Whenever (another|a) (nontoken )?creature (?:you control )?dies, (.+)$/i, (m, l) => ({ ev: 'creatureDies', other: /another/i.test(m[1]), yours: /you control/i.test(l), nontoken: !!m[2] })],
   [/^Whenever you cast a noncreature spell, (.+)$/i, () => ({ ev: 'cast', filter: 'noncreature' })],
   [/^Whenever you cast an instant or sorcery spell, (.+)$/i, () => ({ ev: 'cast', filter: 'instantSorcery' })],
+  // Magecraft: "cast or copy" si innesca anche per ogni copia di una magia istantaneo o stregoneria (ruling di Storm-Kiln Artist: una volta per copia)
+  [/^Whenever you cast or copy an instant or sorcery spell, (.+)$/i, () => ({ ev: 'cast', filter: 'instantSorcery', orCopy: true })],
   [/^Whenever you cast a creature spell, (.+)$/i, () => ({ ev: 'cast', filter: 'creature' })],
   [/^Whenever you cast a spell, (.+)$/i, () => ({ ev: 'cast', filter: 'any' })],
   [/^When you cast this spell, (.+)$/i, () => ({ ev: 'castSelf' })],
@@ -702,6 +704,10 @@ export function compileCard(card) {
     if ((m = l.match(/^Escape—((?:\{[^}]+\})+), Exile (a|one|two|three|four|five|six|seven|eight|nine|ten|\d+) other cards? from your graveyard$/i))) { out.escape = { mana: m[1], exile: num(m[2]) }; return true; }
     // 702.138c: "escapes with N +1/+1 counters on it" (solo se il permanente è fuggito)
     if ((m = l.match(/^~ escapes with (a|an|one|two|three|four|five|six|\d+) \+1\/\+1 counters?(?: on it)?$/i))) { out.escapeCounters = num(m[1]); return true; }
+    // Complotto (702.170a/d): azione speciale dalla mano; la carta si lancia in un turno successivo senza pagarne il costo di mana, come una stregoneria
+    if ((m = l.match(/^Plot ((?:\{[^}]+\})+)$/i)) && !/\bLand\b/.test(front)) { out.plot = m[1]; return true; }
+    // Presagio (702.143a): azione speciale nel proprio turno ({2}, esilio a faccia in giù); in un turno successivo si lancia per il costo di presagio
+    if ((m = l.match(/^Foretell ((?:\{[^}]+\})+)$/i)) && !/\bLand\b/.test(front)) { out.foretell = m[1]; return true; }
     if ((m = l.match(/^Cycling ((?:\{[^}]+\})+)$/i))) { out.cycling = { mana: m[1], effects: [{ op: 'draw', n: 1 }] }; return true; }
     if ((m = l.match(/^(Plains|Island|Swamp|Mountain|Forest|Basic land)cycling ((?:\{[^}]+\})+)$/i))) {
       const w = m[1].toLowerCase();
@@ -749,6 +755,10 @@ export function compileCard(card) {
       }
       return;
     }
+    // Stazione (702.184a): "Tap another untapped creature you control: Put a number of charge counters on this permanent equal to the tapped creature's power. Activate only as a sorcery"
+    if (/^Station$/i.test(l)) { out.abilities.push({ cost: { mana: '', tap: false, tapCreature: true }, effects: [{ op: 'station' }], sorcery: true, station: true, text: line }); return; }
+    // Armatura d'ombra (702.89a, già "totem armor" 702.89b): la gestisce il motore quando il permanente incantato verrebbe distrutto
+    if (/^Umbra armor$/i.test(l) && /\bAura\b/.test(front)) { out.umbra = true; return; }
     // Ward con costo in vita (702.21a): neutralizzata a meno che chi la controlla paghi N punti vita (119.4: solo se ne ha almeno N)
     if ((m = l.match(/^Ward—Pay (\d+) life$/i))) { out.wardLife = Number(m[1]); return; }
     // Start your engines! (702.179a): chi controlla questo permanente e non ha velocità parte da 1 (azione di stato)
@@ -971,6 +981,17 @@ export function compileCard(card) {
     const LVL = /^LEVEL (\d+)(?:[-–](\d+)|(\+))$/;
     const isLeveler = !isClass && lines.some((l) => LVL.test(l)) && lines.some((l) => /^Level up /i.test(l));
     let band = null;
+    // Carte stazione (722): la riga "Station" e i simboli "N+ | ..."
+    const isStation = !isClass && !isLeveler && lines.some((l) => /^Station$/i.test(l));
+    if (isStation) {
+      out.isStation = true;
+      // 722.2b: con il riquadro forza/costituzione è una creatura (oltre ai suoi tipi) da N segnalini; la soglia si legge dal promemoria
+      // "It's an artifact creature at N+." (su un'Astronave il riquadro è nella fascia di quel simbolo); senza promemoria resta a mano
+      const raw = face.ot ?? card.ot ?? '';
+      const cm = raw.match(/It's an artifact creature at (\d+)\+/);
+      if (cm) out.stationPT = Number(cm[1]);
+      else if ((face.p ?? card.p) != null) out.manual.push('Station — power/toughness box');
+    }
     const GATED = ['triggers', 'abilities', 'statics', 'mana'];
     const snapshot = () => {
       const keep = {};
@@ -999,6 +1020,31 @@ export function compileCard(card) {
       if (band) {
         const kws = lines[i].replace(/\.$/, '').split(/,\s*/).map((x) => x.toLowerCase());
         if (kws.every((k) => KEYWORDS.includes(k))) { out.statics.push({ kind: 'kwStatic', kws, lvMin: band.min, lvMax: band.max }); continue; }
+      }
+      // Simboli di stazione (722.2): "N+ | [abilità]" = finché ha N o più segnalini carica ha quelle abilità (722.2a)
+      const sl = isStation && lines[i].match(/^(\d+)\+ \| (.+)$/);
+      if (sl) {
+        const n = Number(sl[1]);
+        const kws = sl[2].replace(/\.$/, '').split(/,\s*/).map((x) => x.toLowerCase());
+        if (kws.every((k) => KEYWORDS.includes(k))) { out.statics.push({ kind: 'kwStatic', kws, stMin: n }); continue; }
+        const sn = snapshot();
+        const orig = lines[i], i0 = i;
+        lines[i] = sl[2];
+        const gl = out.guided.length, ml = out.manual.length;
+        i = compileLine(i);
+        lines[i0] = orig;
+        if (sigOf() !== sn.sig || curLevel > 1 || band) {
+          for (const k of Object.keys(out)) if (!GATED.includes(k) && k !== 'guided' && k !== 'manual' && !(k in sn.keep)) delete out[k];
+          Object.assign(out, sn.keep);
+          for (const k of GATED) out[k].length = sn.len[k];
+          out.guided.length = gl; out.manual.length = ml;
+          out.manual.push(orig);
+          continue;
+        }
+        for (const k of GATED) for (const x of out[k].slice(sn.len[k])) x.stMin = n;
+        for (let k = gl; k < out.guided.length; k++) if (out.guided[k] === sl[2]) out.guided[k] = orig;
+        for (let k = ml; k < out.manual.length; k++) if (out.manual[k] === sl[2]) out.manual[k] = orig;
+        continue;
       }
       // Velocità massima (702.178a): "Max speed — [abilità]" = ha quell'abilità finché la velocità di chi lo controlla è 4
       const ms = lines[i].match(/^Max speed — (.+)$/);
@@ -1040,6 +1086,8 @@ export function compileCard(card) {
       }
       for (const k of GATED) for (const x of out[k].slice(snap.len[k])) { if (band) { x.lvMin = band.min; x.lvMax = band.max; } else x.minLevel = curLevel; }
     }
+    // soglie dei simboli di stazione (per sapere quando smettere di caricare)
+    if (isStation) out.stThresholds = [...new Set([...out.triggers, ...out.abilities, ...out.statics, ...out.mana].map((x) => x.stMin).filter((x) => x != null))];
     if (isClass) out.isClass = true;
     if (isLeveler) out.isLeveler = true;
   }
@@ -1093,7 +1141,7 @@ export function compileCard(card) {
     if (['split', 'flip', 'aftermath'].includes(layout)) out.manual.push('(altra faccia)'); else out.guided.push('(altra faccia)');
   }
   out.landBack = landBack;
-  const anyAuto = out.spell || out.modes || out.keywords.size || out.mana.length || out.abilities.length || out.triggers.length || out.statics.length || out.aura || out.retrace || out.jumpStart || out.escape || out.ascend || out.startEngines || out.entersTapped || out.tappedUnless || out.shock || out.attackUnless || out.bloodthirst || out.stateSac || out.entersNamed;
+  const anyAuto = out.spell || out.modes || out.keywords.size || out.mana.length || out.abilities.length || out.triggers.length || out.statics.length || out.aura || out.retrace || out.jumpStart || out.escape || out.ascend || out.startEngines || out.entersTapped || out.tappedUnless || out.shock || out.attackUnless || out.bloodthirst || out.stateSac || out.entersNamed || out.umbra || out.plot || out.foretell;
   out.level = !out.manual.length && !out.guided.length ? 'full' : anyAuto ? 'partial' : 'manual';
   cache.set(card.id, out);
   return out;
@@ -1126,7 +1174,18 @@ export function levelerView(info, n) {
   return info._lvl.get(k);
 }
 /** Vista delle abilità secondo lo stato del permanente (livello della Classe o segnalini livello). */
+/** Le abilità di una carta stazione con n segnalini carica (722.2a): quelle dei simboli N+ raggiunti, più quelle senza simbolo (722.4). */
+export function stationView(info, n) {
+  const k = Math.max(0, n || 0);
+  info._st ||= new Map();
+  if (!info._st.has(k)) {
+    const ok = (x) => x.stMin == null || k >= x.stMin;
+    info._st.set(k, { ...info, triggers: info.triggers.filter(ok), abilities: info.abilities.map((x) => (ok(x) ? x : { ...x, inactive: true })), statics: info.statics.filter(ok), mana: info.mana.filter(ok) });
+  }
+  return info._st.get(k);
+}
 export function viewOf(info, o) {
+  if (info?.isStation) return stationView(info, o?.zone === 'battlefield' ? o.named?.charge : 0);
   if (info?.isClass) return levelView(info, o?.classLevel);
   if (info?.isLeveler) return levelerView(info, o?.zone === 'battlefield' ? o.levelCtr : 0);
   return info;

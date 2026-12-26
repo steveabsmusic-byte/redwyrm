@@ -1538,4 +1538,105 @@ t('riduzioni dei permanenti: magie dal cimitero, seconda magia del turno', () =>
   s2.players[0].castN = 2;
   assert.equal(R.castCost(s2, 0, c2), 0, 'terza magia');
 });
+
+// ---------- meccaniche del 26/12/2026
+// testi Oracle letti su Scryfall: Storm-Kiln Artist (cmm/260), Railway Brawler (otj/175), Razorgrass Ambush (mh3/238);
+// Lumen-Class Frigate: testo e promemoria da mtg.wtf (eoe/321) e Card Kingdom
+addCard({ n: 'Storm-Kiln Artist', mc: '{3}{R}', mv: 4, tl: 'Creature — Dwarf Shaman', ot: 'Storm-Kiln Artist gets +1/+0 for each artifact you control.\nMagecraft — Whenever you cast or copy an instant or sorcery spell, create a Treasure token.', p: '2', t: '2', c: ['R'] });
+addCard({ n: 'Storm Test Spell', mc: '{R}', mv: 1, tl: 'Sorcery', ot: 'Storm (When you cast this spell, copy it for each spell cast before it this turn.)\nYou gain 1 life.', c: ['R'] });
+addCard({ n: 'Railway Brawler', mc: '{3}{G}{G}', mv: 5, tl: 'Creature — Rhino Warrior', ot: 'Reach, trample\nWhenever another creature you control enters, put X +1/+1 counters on it, where X is its power.\nPlot {3}{G} (You may pay {3}{G} and exile this card from your hand. Cast it as a sorcery on a later turn without paying its mana cost. Plot only as a sorcery.)', p: '5', t: '5', c: ['G'] });
+addCard({ n: 'Foretell Test', mc: '{2}{U}{U}', mv: 4, tl: 'Instant', ot: 'Draw two cards.\nForetell {U} (During your turn, you may pay {2} and exile this card from your hand face down. Cast it on a later turn for its foretell cost.)', c: ['U'] });
+addCard({ n: 'Lumen-Class Frigate', mc: '{1}{W}', mv: 2, tl: 'Artifact — Spacecraft', ot: 'Station (Tap another creature you control: Put charge counters equal to its power on this Spacecraft. Station only as a sorcery. It\'s an artifact creature at 12+.)\n2+ | Other creatures you control get +1/+1.\n12+ | Flying, lifelink', p: '3', t: '5', c: ['W'] });
+addCard({ n: 'Umbra Test', mc: '{1}{G}', mv: 2, tl: 'Enchantment — Aura', ot: 'Enchant creature\nEnchanted creature gets +1/+1.\nUmbra armor (If enchanted creature would be destroyed, instead remove all damage from it and destroy this Aura.)', c: ['G'] });
+addCard({ n: 'Razorgrass Ambush', mc: '{1}{W}', mv: 2, tl: 'Instant', ot: 'Razorgrass Ambush deals 3 damage to target attacking or blocking creature.', c: ['W'] });
+t('Magecraft: si innesca per la magia lanciata e per ogni copia della Tempesta (ruling di Storm-Kiln Artist)', () => {
+  const s = game({ [id('Mountain')]: 26, [id('Storm-Kiln Artist')]: 1, [id('Storm Test Spell')]: 3 }, { [id('Plains')]: 30 });
+  keepBoth(s); advance(s, 0, 'main1');
+  toBattlefield(s, 0, 'Storm-Kiln Artist');
+  for (let k = 0; k < 4; k++) toBattlefield(s, 0, 'Mountain');
+  const treasures = () => s.battlefield.filter((i) => s.objects[i].token?.n === 'Treasure').length;
+  const a = toHand(s, 0, 'Storm Test Spell');
+  assert.ok(R.act(s, 0, { type: 'cast', iid: a, targets: [] }).ok);
+  while (s.stack.length) passBoth(s);
+  assert.equal(treasures(), 1, 'prima magia: nessuna copia');
+  const b = toHand(s, 0, 'Storm Test Spell');
+  assert.ok(R.act(s, 0, { type: 'cast', iid: b, targets: [] }).ok);
+  while (s.stack.length) passBoth(s);
+  assert.equal(treasures(), 3, 'seconda magia: un Tesoro per il lancio e uno per la copia');
+});
+t('bersaglio "attacking or blocking creature"', () => {
+  const sp = compileCard(C('Razorgrass Ambush')).spell[0];
+  assert.equal(sp.op, 'damage'); assert.equal(sp.target.combat, true);
+  const s = game({ [id('Plains')]: 28, [id('Razorgrass Ambush')]: 1 }, { [id('Plains')]: 28, [id('Grizzly Bears')]: 2 });
+  keepBoth(s); advance(s, 0, 'main1');
+  const bear = toBattlefield(s, 1, 'Grizzly Bears');
+  assert.equal(R.validTarget(s, sp.target, { iid: bear }, 0, null), false, 'non in combattimento');
+  s.objects[bear].attacking = true;
+  assert.equal(R.validTarget(s, sp.target, { iid: bear }, 0, null), true);
+});
+t('Complotto (702.170): esilio dalla mano, poi lancio gratis in un turno successivo come stregoneria', () => {
+  const s = game({ [id('Forest')]: 28, [id('Railway Brawler')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s); advance(s, 0, 'main1');
+  for (let k = 0; k < 4; k++) toBattlefield(s, 0, 'Forest');
+  const rb = toHand(s, 0, 'Railway Brawler');
+  assert.ok(R.legal(s, 0).some((a) => a.type === 'plot' && a.iid === rb));
+  assert.ok(R.act(s, 0, { type: 'plot', iid: rb }).ok);
+  assert.equal(s.objects[rb].zone, 'exile');
+  assert.equal(s.stack.length, 0, 'azione speciale: niente pila');
+  assert.ok(!R.castable(s, 0, rb), 'non nello stesso turno');
+  advance(s, 0, 'upkeep'); advance(s, 0, 'main1');
+  for (const i of s.battlefield) if (s.objects[i].controller === 0) s.objects[i].tapped = true; // nessun mana disponibile
+  assert.ok(R.castable(s, 0, rb), 'gratis in un turno successivo');
+  assert.ok(R.act(s, 0, { type: 'cast', iid: rb, targets: [] }).ok);
+  passBoth(s);
+  assert.equal(s.objects[rb].zone, 'battlefield');
+});
+t('Presagio (702.143): {2} nel proprio turno, poi il costo di presagio in un turno successivo (anche dell\'avversario per un istantaneo)', () => {
+  const s = game({ [id('Island')]: 28, [id('Foretell Test')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s); advance(s, 0, 'main1');
+  for (let k = 0; k < 2; k++) toBattlefield(s, 0, 'Island');
+  const ft = toHand(s, 0, 'Foretell Test');
+  assert.ok(R.act(s, 0, { type: 'foretell', iid: ft }).ok);
+  assert.equal(s.objects[ft].zone, 'exile');
+  assert.ok(!s.log.some((e) => e.type === 'foretell' && e.cid), 'a faccia in giù: il registro non dice quale carta');
+  assert.ok(!R.castable(s, 0, ft), 'non nello stesso turno');
+  advance(s, 1, 'upkeep');
+  for (const i of s.battlefield) if (s.objects[i].controller === 0) s.objects[i].tapped = false;
+  assert.equal(R.manaCostOf(s, 0, ft), '{U}');
+  s.priority = 0;
+  assert.ok(R.castable(s, 0, ft), 'istantaneo nel turno dell\'avversario per {U}');
+});
+t('Stazione (702.184, 722): segnalini carica pari alla forza, abilità dalle soglie, creatura dalla soglia del promemoria', () => {
+  const s = game({ [id('Plains')]: 26, [id('Lumen-Class Frigate')]: 1, [id('Grizzly Bears')]: 3 }, { [id('Plains')]: 30 });
+  keepBoth(s); advance(s, 0, 'main1');
+  const fr = toBattlefield(s, 0, 'Lumen-Class Frigate');
+  const b1 = toBattlefield(s, 0, 'Grizzly Bears', { sick: true });
+  const b2 = toBattlefield(s, 0, 'Grizzly Bears');
+  assert.equal(R.is(s, fr, 'Creature'), false);
+  assert.equal(R.power(s, b2), 2, 'sotto 2 segnalini: niente +1/+1');
+  const idx = R.info(s, fr).abilities.findIndex((a) => a.station);
+  assert.ok(R.act(s, 0, { type: 'activate', iid: fr, idx, tapCreature: b1, targets: [] }).ok, 'anche una creatura appena arrivata');
+  passBoth(s);
+  assert.equal(s.objects[fr].named.charge, 2);
+  assert.equal(R.power(s, b2), 3, 'da 2 segnalini: le altre creature +1/+1');
+  s.objects[fr].named.charge = 12;
+  assert.equal(R.is(s, fr, 'Creature'), true, '12+: creatura');
+  assert.ok(R.kw(s, fr, 'flying') && R.kw(s, fr, 'lifelink'));
+  assert.equal(R.power(s, fr), 3);
+  const bot = botAction(R, s, 0);
+  assert.ok(!(bot.type === 'activate' && bot.iid === fr), 'il bot non carica oltre l\'ultima soglia');
+});
+t('Armatura d\'ombra (702.89a): al posto della creatura si distrugge l\'Aura e si toglie il danno', () => {
+  const s = game({ [id('Forest')]: 28, [id('Umbra Test')]: 1, [id('Grizzly Bears')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s); advance(s, 0, 'main1');
+  const bear = toBattlefield(s, 0, 'Grizzly Bears');
+  const au = toBattlefield(s, 0, 'Umbra Test'); s.objects[au].attachedTo = bear;
+  s.objects[bear].damage = 5;
+  R.sba(s);
+  assert.equal(s.objects[bear].zone, 'battlefield');
+  assert.equal(s.objects[bear].damage, 0);
+  assert.equal(s.objects[au].zone, 'graveyard');
+  s.objects[bear].damage = 5; R.sba(s);
+  assert.equal(s.objects[bear].zone, 'graveyard', 'senza Aura muore');
+});
 console.log(`\n${pass} test superati`);

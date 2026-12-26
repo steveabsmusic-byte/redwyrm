@@ -269,13 +269,18 @@ function parseOne(s, N1) {
   if ((m = R('return (?:it|that card) to the battlefield under its owner\'s control( at the beginning of the next end step)?'))) return [{ op: 'flickerReturn', delayed: !!m[1] }];
   // Esplorare (701.44a): rivela la prima carta; terra in mano, altrimenti segnalino +1/+1 e la carta può andare al cimitero
   if ((m = R('(~|it) explores'))) return [{ op: 'explore', ...obj(m[1]) }];
+  // "It gains haste." senza durata dopo aver creato o riportato sul campo quell'oggetto (611.2a: dura finché resta lo stesso oggetto)
+  if ((m = R(`(?:it|they|that creature|those creatures|that token|those tokens) gains? (${KW_RE})(?: and (${KW_RE}))?`))) return [{ op: 'grantPerm', kw: m[1].toLowerCase(), kw2: m[2]?.toLowerCase() }];
   void lc;
   return null;
 }
 /** "Sacrifica/esilia (pronome) alla prossima sottofase finale" ha senso solo dopo un effetto che crea o riporta quell'oggetto. */
 const REF_OK = new Set(['token', 'reanimate', 'returnSelf']);
+const REF_SET = new Set(['token', 'reanimate']); // effetti che segnano gli oggetti creati o riportati (ctx.created)
+/** L'effetto precedente, saltando le parole chiave concesse a quegli stessi oggetti ("It gains haste. Sacrifice it at the beginning..."). */
+const prevRef = (list, i) => { let j = i - 1; while (list[j]?.op === 'grantPerm') j--; return list[j]?.op; };
 function checkRefs(list) {
-  return list.every((e, i) => (e.op !== 'atEndStep' || REF_OK.has(list[i - 1]?.op)) && !(e.op === 'attach' && e.ref === 'created' && list[i - 1]?.op !== 'token')
+  return list.every((e, i) => (e.op !== 'atEndStep' || REF_OK.has(prevRef(list, i))) && (e.op !== 'grantPerm' || REF_SET.has(prevRef(list, i))) && !(e.op === 'attach' && e.ref === 'created' && list[i - 1]?.op !== 'token')
     && !(e.op === 'flickerReturn' && !(list[i - 1]?.op === 'exile' && !list[i - 1].optional)));
 }
 
@@ -510,6 +515,8 @@ const TRIGGERS = [
   [/^Whenever ~ becomes blocked by a creature, (.+)$/i, () => ({ ev: 'blockedByCreature' })],
   // "blocks or becomes blocked by a creature" (ruling di Engulfing Slagwurm, 509.3b/509.3d): una volta per ogni creatura bloccata o che la blocca
   [/^Whenever ~ blocks or becomes blocked by a creature, (.+)$/i, () => ({ ev: 'blockPair' })],
+  // Crimine (700.13): una volta per magia o abilità che prende di mira un avversario, ciò che controlla o carte nel suo cimitero
+  [/^Whenever you commit a crime, (.+)$/i, () => ({ ev: 'crime' })],
 ];
 
 // ----------------------------------------------------------------- statiche
@@ -753,6 +760,20 @@ export function compileCard(card) {
         else if (p === 'persist' || p === 'undying') { out.keywords.add(p); out.triggers.push({ ev: 'dies', effects: [{ op: 'returnCounter', kind: p }], text: line }); }
         else out.keywords.add(p.startsWith('partner') ? 'partner' : p);
       }
+      return;
+    }
+    // Ninjutsu (702.49a): dalla mano, riportando in mano un tuo attaccante non bloccato ("Commander ninjutsu" resta a mano)
+    if ((m = l.match(/^Ninjutsu ((?:\{[^}]+\})+)$/i))) { out.abilities.push({ cost: { mana: m[1], tap: false, ninjutsu: true }, effects: [{ op: 'ninjutsu' }], fromHand: true, ninjutsu: true, text: line }); return; }
+    // 502.3: chi è attivo sceglie quali permanenti stappare; la scelta si segna sul permanente
+    if (/^You may choose not to untap ~ during your untap step$/i.test(l)) { out.mayStayTapped = true; return; }
+    // Rinforzo N (702.165a): "When this creature enters, put N +1/+1 counters on target creature. If that's another creature,
+    // it gains the following abilities until end of turn" (solo quelle stampate sotto il Rinforzo, 702.165c)
+    if ((m = l.match(/^Backup (\d+)$/i))) {
+      const below = lines.slice(lines.indexOf(line0) + 1);
+      const kws = [], other = [];
+      for (const b of below) { const ps = b.replace(/\.$/, '').split(/,\s*/).map((x) => x.toLowerCase()); if (ps.every((x) => KEYWORDS.includes(x))) kws.push(...ps); else other.push(b); }
+      out.triggers.push({ ev: 'etb', effects: [{ op: 'backup', n: Number(m[1]), kws, target: parseTarget('target creature'), ...(other.length ? { manualText: `Backup: ${other.join(' / ')}` } : {}) }], text: line });
+      if (other.length) out.guided.push(line);
       return;
     }
     // Stazione (702.184a): "Tap another untapped creature you control: Put a number of charge counters on this permanent equal to the tapped creature's power. Activate only as a sorcery"
@@ -1141,7 +1162,7 @@ export function compileCard(card) {
     if (['split', 'flip', 'aftermath'].includes(layout)) out.manual.push('(altra faccia)'); else out.guided.push('(altra faccia)');
   }
   out.landBack = landBack;
-  const anyAuto = out.spell || out.modes || out.keywords.size || out.mana.length || out.abilities.length || out.triggers.length || out.statics.length || out.aura || out.retrace || out.jumpStart || out.escape || out.ascend || out.startEngines || out.entersTapped || out.tappedUnless || out.shock || out.attackUnless || out.bloodthirst || out.stateSac || out.entersNamed || out.umbra || out.plot || out.foretell;
+  const anyAuto = out.spell || out.modes || out.keywords.size || out.mana.length || out.abilities.length || out.triggers.length || out.statics.length || out.aura || out.retrace || out.jumpStart || out.escape || out.ascend || out.startEngines || out.entersTapped || out.tappedUnless || out.shock || out.attackUnless || out.bloodthirst || out.stateSac || out.entersNamed || out.umbra || out.plot || out.foretell || out.mayStayTapped;
   out.level = !out.manual.length && !out.guided.length ? 'full' : anyAuto ? 'partial' : 'manual';
   cache.set(card.id, out);
   return out;

@@ -378,12 +378,13 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
     if (p.escapeN && (p.escapeExile || []).length < p.escapeN) { setGy(me); return setPend({ ...p, step: 'escape', escapeExile: p.escapeExile || [] }); }
     if (p.sacWhat && !p.sacrifice) return setPend({ ...p, step: 'sacrifice' });
     if (p.tapCre && !p.tapCreature) return setPend({ ...p, step: 'tapCreature' });
+    if (p.ninja && !p.ninjaReturn) return setPend({ ...p, step: 'ninjaReturn' });
     const specs = specsOf(p);
     if ((p.targets || []).length < specs.length) return setPend({ ...p, specs, targets: p.targets || [], step: 'targets' });
     setPend(null);
     const r = p.kind === 'cast'
       ? act({ type: 'cast', iid: p.iid, targets: p.targets || [], x: p.x || 0, mode: p.mode, discard: p.discard, sacrifice: p.sacrifice, kicked: p.kicked, evoke: p.evoke, dash: p.dash, escapeExile: p.escapeExile })
-      : act({ type: 'activate', iid: p.iid, idx: p.idx, targets: p.targets || [], x: p.x || 0, color: p.color, pair: p.pair, discard: p.discard, sacrifice: p.sacrifice, tapCreature: p.tapCreature, mode: p.mode });
+      : act({ type: 'activate', iid: p.iid, idx: p.idx, targets: p.targets || [], x: p.x || 0, color: p.color, pair: p.pair, discard: p.discard, sacrifice: p.sacrifice, tapCreature: p.tapCreature, ninjaReturn: p.ninjaReturn, mode: p.mode });
     if (r && !r.ok) setMsg(r.why);
     return undefined;
   };
@@ -404,7 +405,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
       kind: 'activate', iid, idx,
       colors: ab.mana?.choice ? ab.mana.choice : ab.mana?.pairs ? ab.mana.pairs.map((p) => p.join('')) : null,
       needX: c.loyalty === '-X' || c.loyalty === '+X', maxX: c.loyalty === '-X' ? s.objects[iid].loyalty : 20,
-      discardN: c.discard || 0, sacWhat: c.sacrifice || null, tapCre: !!c.tapCreature, modes: ab.modes || null,
+      discardN: c.discard || 0, sacWhat: c.sacrifice || null, tapCre: !!c.tapCreature, ninja: !!c.ninjutsu, modes: ab.modes || null,
     });
   };
   const nextSpec = pend?.step === 'targets' ? pend.specs[pend.targets.length]
@@ -456,6 +457,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
     }
     if (pend?.step === 'sacrifice') { if (R.sacrificeOptions(s, me, pend.sacWhat, pend.iid).includes(iid)) advance({ ...pend, sacrifice: iid }); return; }
     if (pend?.step === 'tapCreature') { if (o.controller === me && iid !== pend.iid && !o.tapped && R.is(s, iid, 'Creature')) advance({ ...pend, tapCreature: iid }); return; }
+    if (pend?.step === 'ninjaReturn') { if (R.unblockedAttackers(s, me).includes(iid)) advance({ ...pend, ninjaReturn: iid }); return; }
     if (nextSpec) { if (!addTarget({ iid })) setMsg('✕'); return; }
     // decisioni con scelta di carte
     if (d) {
@@ -556,7 +558,8 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
       || (d?.kind === 'legend' && d.options.includes(iid))
       || (d?.kind === 'auraAttach' && d.options.includes(iid))
       || (pend?.step === 'sacrifice' && R.sacrificeOptions(s, me, pend.sacWhat, pend.iid).includes(iid))
-      || (pend?.step === 'tapCreature' && o.controller === me && iid !== pend.iid && !o.tapped && creature && onField);
+      || (pend?.step === 'tapCreature' && o.controller === me && iid !== pend.iid && !o.tapped && creature && onField)
+      || (pend?.step === 'ninjaReturn' && R.unblockedAttackers(s, me).includes(iid));
     const playable = !onField && legal.some((a) => (a.type === 'cast' || a.type === 'playLand') && a.iid === iid);
     const usable = onField && o.controller === me && legal.some((a) => a.type === 'activate' && a.iid === iid);
     const chosen = atk[iid] || blk[iid] || pick.includes(iid) || pend?.discard?.includes(iid) || pend?.escapeExile?.includes(iid);
@@ -776,6 +779,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
     else if (pend.step === 'escape') prompt = `${nm} · ${t('costEscape')} (${pend.escapeExile.length}/${pend.escapeN})`;
     else if (pend.step === 'sacrifice') prompt = `${nm} · ${t('costSacrifice')}`;
     else if (pend.step === 'tapCreature') prompt = `${nm} · ${t('costTap')}`;
+    else if (pend.step === 'ninjaReturn') prompt = `${nm} · ${t('costNinjutsu')}`;
     else if (pend.step === 'targets') {
       prompt = t('chooseTarget', { what: nm });
       hint = nextSpec?.label;
@@ -1002,6 +1006,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
           <div className="panel g-tools">
             <div className="row between"><b>{nameOf(sel)}</b><span className="row"><button className="chip" onClick={() => setZoom({ iid: sel, right: true, pinned: true })}>ⓘ</button><button className="chip" onClick={() => setSel(null)}>✕</button></span></div>
             {legal.some((a) => a.type === 'unmorph' && a.iid === sel) && <button className="btn primary" onClick={() => { act({ type: 'unmorph', iid: sel }); setSel(null); }}>{t('unmorphIt')} <ManaCost cost={info(sel)?.morph?.cost} /></button>}
+            {selInfo.mayStayTapped && selObj.controller === me && <label className="row"><input type="checkbox" checked={!!selObj.keepTapped} onChange={(e) => act({ type: 'keepTapped', iid: sel, on: e.target.checked })} /> {t('keepTapped')}</label>}
             {selInfo.abilities.length > 0 && <div className="g-abilities">
               <small className="muted">{t('abilities')}</small>
               {selInfo.abilities.map((ab, idx) => {

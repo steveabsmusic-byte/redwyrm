@@ -97,6 +97,17 @@ export function botAction(R, s, pid) {
     return { type: 'pass' };
   }
 
+  // Ninjutsu: con la pila vuota, scambia l'attaccante non bloccato meno prezioso con un Ninja che vale di più
+  if (!s.stack.length && s.active === pid) {
+    for (const a of legal.filter((x) => x.type === 'activate')) {
+      const ab = R.info(s, a.iid).abilities[a.idx];
+      if (!ab.ninjutsu) continue;
+      const back = R.unblockedAttackers(s, pid).sort((x, y) => value(R, s, x) - value(R, s, y))[0];
+      const c = R.card(s, a.iid);
+      if (back != null && (Number.parseInt(c.p, 10) || 0) + (Number.parseInt(c.t, 10) || 0) + (c.mv || 0) > value(R, s, back)) return { type: 'activate', iid: a.iid, idx: a.idx, targets: [], ninjaReturn: back };
+    }
+  }
+
   if (R.canSorcery(s, pid)) {
     const land = legal.find((a) => a.type === 'playLand' && !a.face) || legal.find((a) => a.type === 'playLand');
     if (land) return land;
@@ -249,7 +260,7 @@ function pickTarget(R, s, pid, spec, effect, source) {
   const all = R.allTargets(s, spec, pid, source);
   if (!all.length) return spec.optional ? null : undefined;
   const op = effect?.op;
-  const helpful = (['pump', 'grant', 'counters', 'untap', 'draw', 'attach', 'gain', 'toHand', 'reanimate'].includes(op) && !(op === 'pump' && String(effect.p).startsWith('-')) && !(op === 'counters' && effect.minus))
+  const helpful = (['pump', 'grant', 'backup', 'counters', 'untap', 'draw', 'attach', 'gain', 'toHand', 'reanimate'].includes(op) && !(op === 'pump' && String(effect.p).startsWith('-')) && !(op === 'counters' && effect.minus))
     && !(op === 'attach' && effect.aura && source != null && !auraHelpful(R, s, source));
   let pool = all.filter((t) => (helpful ? mine(s, pid, t) : !mine(s, pid, t)));
   if (!pool.length) {

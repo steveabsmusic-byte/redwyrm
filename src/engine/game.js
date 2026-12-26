@@ -364,7 +364,7 @@ export class Rules {
     if (zone !== 'stack') o.faceDown = false;
     o.evoked = false;
     o.zc = (o.zc || 0) + 1; // nuovo oggetto a ogni cambio di zona (400.7)
-    Object.assign(o, { age: 0, echoDue: false, unearthed: false, prevent: null, time: 0, fade: 0, classLevel: 0, levelCtr: 0, named: {}, renowned: false, saddled: 0, dashed: false, stolen: false, plotted: null, foretold: null }); // "sellata" finisce se lascia il campo (702.171b)
+    Object.assign(o, { age: 0, echoDue: false, unearthed: false, prevent: null, time: 0, fade: 0, classLevel: 0, levelCtr: 0, named: {}, renowned: false, saddled: 0, dashed: false, stolen: false, plotted: null, foretold: null, keepTapped: false }); // "sellata" finisce se lascia il campo (702.171b)
     Object.assign(o, { zone, tapped: false, damage: 0, counters: 0, regen: 0, lore: 0, monstrous: false, kicked: false, loyalty: 0, mods: [], attacking: false, blocking: null, deathtouched: false, attachedTo: null, controller: o.owner, used: {}, kwCounters: [], face: zone === 'battlefield' ? o.face : 0, chosenColor: null });
     if (zone === 'battlefield') { s.battlefield.push(iid); o.sick = true; }
     else { const arr = s.players[o.owner][zone]; if (top) arr.push(iid); else arr.unshift(iid); }
@@ -679,6 +679,7 @@ export class Rules {
         return true;
       }
       case 'explores': return ev === 'explores' && mine;
+      case 'crime': return ev === 'crime' && mine;
       case 'oppCast': return ev === 'cast' && !mine;
       case 'anyCast': return ev === 'cast';
       case 'attacks': case 'etbOrAttack': return ev === 'attacks' && (tr.attached ? o.attachedTo === d.iid : d.iid === iid) && (!tr.saddled || o.saddled === s.turn) && (!tr.minAttackers || (s.combat?.attackers.length || 0) >= tr.minAttackers) && (!tr.alone || s.combat?.attackers.length === 1);
@@ -997,6 +998,7 @@ export class Rules {
     if (c.discard && s.players[pid].hand.length < c.discard) return false;
     if (c.sacrifice && !this.sacrificeOptions(s, pid, c.sacrifice, iid).length) return false;
     if (c.tapCreature && !this.creatures(s, pid).some((i) => i !== iid && !s.objects[i].tapped)) return false;
+    if (c.ninjutsu && !this.unblockedAttackers(s, pid).length) return false;
     if (c.tapOther && this.tapOtherChoice(s, pid, c, iid).length < (c.tapOther.n || 1)) return false;
     if (ab.yourTurn && s.active !== pid) return false;
     if (ab.upkeepOnly && (s.active !== pid || s.step !== 'upkeep')) return false;
@@ -1012,6 +1014,11 @@ export class Rules {
     if (ab.modes ? !ab.modes.some(okFx) : !okFx(ab.effects)) return false;
     return !!this.planPayment(s, pid, c.mana, 0, 0, c.tap ? iid : null);
   }
+  /** Attaccanti non bloccati di pid (509.1h): dopo la dichiarazione dei bloccanti, senza creature dichiarate a bloccarli. */
+  unblockedAttackers(s, pid) {
+    if (!s.combat?.blockersDeclared) return [];
+    return s.combat.attackers.filter((a) => s.objects[a]?.zone === 'battlefield' && s.objects[a].controller === pid && !(s.combat.blocks[a] || []).length);
+  }
   /** Equipaggio (702.122): creature stappate con forza totale ≥ N, scegliendo prima le più deboli. */
   crewChoice(s, pid, iid, n) {
     const cands = this.creatures(s, pid).filter((i) => i !== iid && !s.objects[i].tapped).sort((a, b) => this.power(s, a) - this.power(s, b));
@@ -1024,7 +1031,28 @@ export class Rules {
     return pick;
   }
   /** Ward (702.21): se una magia o abilità avversaria prende di mira un tuo permanente con Ward, neutralizzala a meno che paghi. */
+  /**
+   * Crimine (700.13): lanciare una magia, attivare un'abilità o mettere in pila un'abilità innescata che prende di mira un avversario,
+   * un permanente, una magia o un'abilità che controlla, o una carta nel suo cimitero. Uno solo per magia o abilità, anche con più
+   * bersagli, e contano solo i bersagli iniziali (release notes di Outlaws of Thunder Junction).
+   */
+  crimeCheck(s, item) {
+    const pid = item.controller;
+    const opp = (q) => q != null && q !== pid;
+    const crime = (item.targets || []).some((t) => {
+      if (!t) return false;
+      if (t.player != null) return opp(t.player);
+      if (t.stack != null) return opp(s.stack.find((z) => z.sid === t.stack)?.controller);
+      const o = t.iid != null && s.objects[t.iid];
+      if (!o) return false;
+      if (o.zone === 'battlefield') return opp(o.controller);
+      if (o.zone === 'graveyard') return opp(o.owner);
+      return false;
+    });
+    if (crime) this.fire(s, 'crime', { pid });
+  }
   wardCheck(s, item) {
+    this.crimeCheck(s, item);
     for (const t of item.targets || []) {
       const ob = t?.iid && s.objects[t.iid];
       if (!ob || ob.zone !== 'battlefield' || ob.controller === item.controller) continue;
@@ -1032,11 +1060,13 @@ export class Rules {
       const n = inf.ward;
       if (n) {
         s.stack.push({ sid: s.nextStack++, kind: 'ability', source: t.iid, cid: ob.cid, tokenName: ob.token?.n, controller: ob.controller, effects: [{ op: 'counter', target: { spell: true, ability: true, label: 'Ward' }, unless: n }], targets: [{ stack: item.sid }], text: `Ward {${n}}` });
+        this.crimeCheck(s, s.stack[s.stack.length - 1]); // l'innesco di Ward prende di mira una magia o abilità avversaria
         this.log(s, 'trigger', { pid: ob.controller, cid: ob.cid, name: ob.token?.n });
       }
       // "Ward—Pay N life" (702.21a): stesso innesco, il costo è in punti vita
       if (inf.wardLife) {
         s.stack.push({ sid: s.nextStack++, kind: 'ability', source: t.iid, cid: ob.cid, tokenName: ob.token?.n, controller: ob.controller, effects: [{ op: 'counter', target: { spell: true, ability: true, label: 'Ward' }, unlessLife: inf.wardLife }], targets: [{ stack: item.sid }], text: `Ward—Pay ${inf.wardLife} life` });
+        this.crimeCheck(s, s.stack[s.stack.length - 1]);
         this.log(s, 'trigger', { pid: ob.controller, cid: ob.cid, name: ob.token?.n });
       }
     }
@@ -1212,6 +1242,12 @@ export class Rules {
     const d = s.decision;
     if (s.players[pid]?.lost) return { ok: false, why: 'game_over' }; // chi ha lasciato la partita non agisce più (800.4a)
     if (a.type === 'manual') return this.manual(s, pid, a, !!d); // strumenti manuali: sempre disponibili, sempre registrati
+    if (a.type === 'keepTapped') { // preferenza per il prossimo passo di stap: non usa la priorità
+      const o = s.objects[a.iid];
+      if (!o || o.zone !== 'battlefield' || o.controller !== pid || !this.info(s, a.iid).mayStayTapped) return { ok: false, why: 'cant' };
+      o.keepTapped = !!a.on;
+      return { ok: true };
+    }
     if (s.players[pid]?.lost) return { ok: false, why: 'game_over' };
     if (a.type === 'concede') { s.players[pid].lost = true; this.log(s, 'lose', { pid }); this.checkWinner(s); if (s.winner == null && !s.decision) this.sba(s); return { ok: true }; }
     if (d) {
@@ -1377,6 +1413,7 @@ export class Rules {
     if (ab.effects && (specs.length !== targets.length || specs.some((sp, i) => !this.validTarget(s, sp, targets[i], pid, a.iid)))) return { ok: false, why: 'bad_targets', specs };
     if (c.discard && (!a.discard || a.discard.length !== c.discard || a.discard.some((i) => !s.players[pid].hand.includes(i)))) return { ok: false, why: 'choose_discard', n: c.discard };
     if (c.sacrifice && (!a.sacrifice || !this.sacrificeOptions(s, pid, c.sacrifice, a.iid).includes(a.sacrifice))) return { ok: false, why: 'choose_sacrifice' };
+    if (c.ninjutsu && !this.unblockedAttackers(s, pid).includes(a.ninjaReturn)) return { ok: false, why: 'choose_unblocked' };
     if (c.tapCreature && (!a.tapCreature || a.tapCreature === a.iid || s.objects[a.tapCreature]?.tapped || !this.creatures(s, pid).includes(a.tapCreature))) return { ok: false, why: 'choose_tap' };
     const plan = this.planPayment(s, pid, c.mana, 0, 0, c.tap ? a.iid : null);
     if (!plan) return { ok: false, why: 'cant_pay' };
@@ -1387,6 +1424,9 @@ export class Rules {
     if (c.removeCounters) o.counters -= c.removeCounters;
     if (c.removeNamed) o.named = { ...o.named, [c.removeNamed.kind]: o.named[c.removeNamed.kind] - c.removeNamed.n };
     if (c.tapCreature) s.objects[a.tapCreature].tapped = true;
+    // Ninjutsu (702.49a/c): si rivela la carta e si riporta in mano un attaccante non bloccato; il Ninja attaccherà lo stesso giocatore o permanente
+    const ninja = c.ninjutsu ? { target: { ...s.combat.targets[a.ninjaReturn] } } : undefined;
+    if (c.ninjutsu) { this.log(s, 'reveal', { pid, cid: o.cid }); this.move(s, a.ninjaReturn, 'hand'); }
     if (c.crew) for (const i of this.crewChoice(s, pid, a.iid, c.crew) || []) s.objects[i].tapped = true;
     if (c.saddle) for (const i of this.crewChoice(s, pid, a.iid, c.saddle) || []) s.objects[i].tapped = true;
     if (c.tapOther) {
@@ -1414,7 +1454,7 @@ export class Rules {
     }
     // Stazione: la forza della creatura tappata si legge alla risoluzione; se ha lasciato il campo vale l'ultima nota (release notes di Edge of Eternities)
     const station = ab.station && c.tapCreature ? { iid: a.tapCreature, zc: s.objects[a.tapCreature].zc || 0, power: this.power(s, a.tapCreature) } : undefined;
-    s.stack.push({ sid: s.nextStack++, kind: 'ability', source: a.iid, cid, tokenName, controller: pid, effects: ab.effects, text: ab.text, targets, x: a.x | 0, ...(station ? { station } : {}) });
+    s.stack.push({ sid: s.nextStack++, kind: 'ability', source: a.iid, cid, tokenName, controller: pid, effects: ab.effects, text: ab.text, targets, x: a.x | 0, ...(station ? { station } : {}), ...(ninja ? { ninja } : {}) });
     this.wardCheck(s, s.stack[s.stack.length - 1]);
     this.log(s, 'activate', { pid, cid, name: tokenName });
     s.passes = 0;
@@ -1477,7 +1517,7 @@ export class Rules {
     this.log(s, 'resolveAbility', { cid: it.cid, name: it.tokenName });
     if (!it.effects) { this.pushDecision(s, { kind: 'manualResolve', player: it.controller, cid: it.cid, text: [it.text], ability: true }); return; }
     if (it.optional) { this.pushDecision(s, { kind: 'may', player: it.controller, cid: it.cid, text: it.text, rest: { effects: it.effects, targets: it.targets, controller: it.controller, source: it.source, x: it.x, ctx: { eventIid: it.eventIid, eventPid: it.eventPid, lki: it.lki } } }); return; }
-    this.applyEffects(s, it.effects, it.targets, it.controller, it.source, it.x, { eventIid: it.eventIid, eventPid: it.eventPid, lki: it.lki, station: it.station });
+    this.applyEffects(s, it.effects, it.targets, it.controller, it.source, it.x, { eventIid: it.eventIid, eventPid: it.eventPid, lki: it.lki, station: it.station, ninja: it.ninja });
   }
   toOwnerZone(s, iid, zone) {
     const o = s.objects[iid];
@@ -1598,6 +1638,17 @@ export class Rules {
         case 'pump': if (subj?.iid) s.objects[subj.iid].mods.push({ p: signed(e.p, x), t: signed(e.t, x), kw: e.kw, kw2: e.kw2, eot: true }); break;
         case 'pumpAll': for (const iid of e.all ? s.battlefield.filter((i) => this.is(s, i, 'Creature')) : (e.theirs ? this.opps(s, controller).flatMap((q) => this.creatures(s, q)) : this.creatures(s, controller))) if (!(e.subtype && !this.matchesWord(s, iid, e.subtype)) && !(e.other && iid === source)) s.objects[iid].mods.push({ p: signed(e.p, x), t: signed(e.t, x), kw: e.kw, kw2: e.kw2, eot: true }); break;
         case 'grant': if (subj?.iid) s.objects[subj.iid].mods.push({ kw: e.kw, kw2: e.kw2, eot: true }); break;
+        // "It gains haste." senza durata (611.2a): dura finché l'oggetto resta sul campo (un nuovo oggetto non ne è toccato, 400.7)
+        case 'grantPerm': if (ctx.created?.length) for (const i of ctx.created) if (s.objects[i]?.zone === 'battlefield') s.objects[i].mods.push({ kw: e.kw, kw2: e.kw2 }); break;
+        // Rinforzo (702.165a): segnalini sul bersaglio; se è un'altra creatura ottiene fino alla fine del turno le abilità stampate sotto il Rinforzo
+        case 'backup': {
+          if (!subj?.iid || s.objects[subj.iid]?.zone !== 'battlefield') break;
+          s.objects[subj.iid].counters += this.plusCounters(s, subj.iid, n);
+          if (subj.iid === source) break;
+          for (const k2 of e.kws || []) s.objects[subj.iid].mods.push({ kw: k2, eot: true });
+          if (e.manualText) { pause({ kind: 'manualResolve', player: controller, cid: s.objects[source]?.cid ?? null, name: s.objects[source]?.token?.n, text: [e.manualText], step: true }); return; }
+          break;
+        }
         case 'counter': {
           const it = s.stack.find((z) => z.sid === t.stack);
           if (it && it.kind === 'spell' && this.info(s, it.iid).uncounterable) { this.log(s, 'uncounterable', { cid: s.objects[it.iid].cid }); break; }
@@ -1695,6 +1746,19 @@ export class Rules {
           this.makeToken(s, controller, { p: 0, t: 0, colors: ['B'], subtypes: 'Phyrexian Germ', kws: [] });
           const germ = s.battlefield.find((i) => !before.has(i));
           if (germ && s.objects[source]?.zone === 'battlefield') s.objects[source].attachedTo = germ;
+          break;
+        }
+        case 'ninjutsu': {
+          // 702.49a/c: dalla mano sul campo tappata e attaccante; 508.4: non è stata dichiarata attaccante (niente inneschi di attacco);
+          // 508.4a: se ciò che attaccherebbe non c'è più entra senza attaccare
+          const me = s.objects[source];
+          if (!me || me.zone !== 'hand' || me.owner !== controller) break;
+          this.move(s, source, 'battlefield');
+          this.enter(s, source, controller);
+          me.tapped = true;
+          const tg = ctx.ninja?.target;
+          const ok = s.combat && tg && (tg.player != null ? !s.players[tg.player].lost : s.objects[tg.iid]?.zone === 'battlefield');
+          if (ok && s.objects[source]?.zone === 'battlefield') { me.attacking = true; me.attackTarget = tg; s.combat.attackers.push(source); s.combat.targets[source] = tg; }
           break;
         }
         case 'station': {
@@ -2132,7 +2196,8 @@ export class Rules {
     for (const iid of s.battlefield) {
       const o = s.objects[iid];
       if (o.controller !== s.active) continue;
-      if (!this.kw(s, iid, 'noUntap')) this.untapObj(s, iid);
+      // "You may choose not to untap ~ during your untap step" (502.3: chi è attivo sceglie cosa stappare): la scelta segnata sul permanente
+      if (!this.kw(s, iid, 'noUntap') && !(o.keepTapped && this.info(s, iid).mayStayTapped)) this.untapObj(s, iid);
       o.sick = false;
     }
     this.log(s, 'turn', { pid: s.active, turn: s.turn });
@@ -2286,6 +2351,7 @@ export class Rules {
     while (q.length && s.players[q[0]].lost) q.shift();
     if (q.length) { s.decision = { kind: 'declareBlockers', player: q.shift() }; return; }
     if (!s.combat) return;
+    s.combat.blockersDeclared = true; // da qui un attaccante senza bloccanti è "unblocked" fino alla fine del combattimento (509.1h)
     const blocks = {};
     for (const [att, bs] of Object.entries(s.combat.blocks)) for (const b of bs) if (s.objects[b]?.zone === 'battlefield') blocks[b] = att;
     for (const b of Object.keys(blocks)) this.fire(s, 'blocks', { iid: b, pid: s.objects[b].controller });

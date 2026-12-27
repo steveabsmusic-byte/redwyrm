@@ -343,7 +343,7 @@ export class Rules {
         }
         if (s.diedTurn !== s.turn) { s.diedTurn = s.turn; s.diedN = 0; }
         s.diedN++; // creature morte in questo turno (riduzioni di costo "if a creature died this turn")
-        this.fire(s, 'creatureDies', { iid, pid: controller, token: !!o.token });
+        if (!s.diesFired?.has(iid)) this.fire(s, 'creatureDies', { iid, pid: controller, token: !!o.token });
       }
     }
     const from = this.zoneArr(s, o);
@@ -368,6 +368,19 @@ export class Rules {
     Object.assign(o, { zone, tapped: false, damage: 0, counters: 0, regen: 0, lore: 0, monstrous: false, kicked: false, loyalty: 0, mods: [], attacking: false, blocking: null, deathtouched: false, attachedTo: null, controller: o.owner, used: {}, kwCounters: [], face: zone === 'battlefield' ? o.face : 0, chosenColor: null });
     if (zone === 'battlefield') { s.battlefield.push(iid); o.sick = true; }
     else { const arr = s.players[o.owner][zone]; if (top) arr.push(iid); else arr.unshift(iid); }
+  }
+  /**
+   * Più permanenti che lasciano il campo nello stesso momento (distruzioni di massa, azioni di stato 704.3).
+   * 603.10a: gli inneschi "muore" guardano indietro nel tempo, quindi ogni permanente che se ne va insieme agli altri
+   * vede anche le loro morti (ruling di Zulaport Cutthroat): gli eventi "creatureDies" si generano prima di spostarli.
+   */
+  moveGroup(s, iids, zone) {
+    const list = iids.filter((i) => s.objects[i]?.zone === 'battlefield');
+    if (list.length < 2 || zone !== 'graveyard') { for (const i of list) this.move(s, i, zone); return; }
+    const dying = list.filter((i) => this.is(s, i, 'Creature') && !s.objects[i].unearthed);
+    s.diesFired = new Set(dying);
+    for (const i of dying) this.fire(s, 'creatureDies', { iid: i, pid: s.objects[i].controller, token: !!s.objects[i].token });
+    try { for (const i of list) if (s.objects[i]?.zone === 'battlefield') this.move(s, i, zone); } finally { s.diesFired = null; }
   }
   draw(s, pid, n = 1) {
     const p = s.players[pid];
@@ -540,7 +553,8 @@ export class Rules {
     p.pool = plan.pool;
     for (const t of plan.tap) {
       s.objects[t.iid].tapped = true;
-      if (t.pain) { this.loseLife(s, pid, t.pain); this.log(s, 'pain', { pid, cid: s.objects[t.iid].cid, n: t.pain }); }
+      // "~ deals N damage to you": è danno della terra (120.3a: il danno a un giocatore gli fa perdere vita), quindi la prevenzione vale
+      if (t.pain) { const n = this.dealDamage(s, t.iid, { player: pid }, t.pain); if (n) this.log(s, 'pain', { pid, cid: s.objects[t.iid].cid, n }); }
       // 605.3b: l'abilità di mana si risolve subito, effetto in più compreso
       if (t.oppGain) for (const op of this.opps(s, pid)) this.gainLife(s, op, t.oppGain);
     }
@@ -689,6 +703,8 @@ export class Rules {
       case 'becomesBlocked': return ev === 'becomesBlocked' && d.iid === iid;
       case 'blockedByCreature': return ev === 'blockedByCreature' && d.iid === iid;
       case 'blockPair': return (ev === 'blockedByCreature' || ev === 'blocksCreature') && d.iid === iid;
+      case 'blocksCreature': return ev === 'blocksCreature' && d.iid === iid; // 509.3b: una volta per ogni attaccante bloccato
+      case 'monstrous': return ev === 'monstrous' && d.iid === iid;
       case 'combatDamagePlayer': return ev === 'combatDamagePlayer' && (tr.attached ? o.attachedTo === d.iid : d.iid === iid) && !(tr.ifNotRenowned && o.renowned);
       default: return false;
     }
@@ -1053,6 +1069,14 @@ export class Rules {
   }
   wardCheck(s, item) {
     this.crimeCheck(s, item);
+    // "When ~ becomes the target of a spell or ability": l'innesco va sopra la magia o abilità (ruling di Phantasmal Bear).
+    // Se la stessa magia o abilità lo prende di mira più volte nessuna fonte dice quante volte si innesca: resta un passo guidato.
+    const cnt = {};
+    for (const t of item.targets || []) if (t?.iid != null && s.objects[t.iid]?.zone === 'battlefield') cnt[t.iid] = (cnt[t.iid] || 0) + 1;
+    for (const [iid, c] of Object.entries(cnt)) {
+      const ob = s.objects[iid];
+      for (const tr of this.info(s, iid).triggers) if (tr.ev === 'becomesTarget') this.queue(s, iid, c === 1 ? tr : { ...tr, effects: [{ op: 'manualStep', text: tr.text }] }, ob.controller, { eventIid: iid });
+    }
     for (const t of item.targets || []) {
       const ob = t?.iid && s.objects[t.iid];
       if (!ob || ob.zone !== 'battlefield' || ob.controller === item.controller) continue;
@@ -1581,7 +1605,8 @@ export class Rules {
         case 'adapt': {
           const ob = s.objects[source];
           if (!ob || ob.zone !== 'battlefield') break;
-          if (e.monstrous ? !ob.monstrous : ob.counters <= 0) { ob.counters += n; if (e.monstrous) ob.monstrous = true; }
+          // 701.37a / 701.46a: "put N +1/+1 counters" (valgono i raddoppiatori di segnalini); "becomes monstrous" solo se lo diventa ora
+          if (e.monstrous ? !ob.monstrous : ob.counters <= 0) { ob.counters += this.plusCounters(s, source, n); if (e.monstrous) { ob.monstrous = true; this.fire(s, 'monstrous', { iid: source, pid: ob.controller }); } }
           break;
         }
         case 'ifKicked': if (ctx.kicked || s.objects[source]?.kicked) { const r = { effects: [...e.then, ...effects.slice(k + 1)], targets: targets.slice(ti), controller, source, x, ctx }; this.continueRest(s, r); return; } break;
@@ -1597,7 +1622,8 @@ export class Rules {
         }
         case 'exile': if (subj?.iid) { this.move(s, subj.iid, 'exile'); if (s.objects[subj.iid]) ctx.exiled = [{ iid: subj.iid, zc: s.objects[subj.iid].zc || 0 }]; } break;
         case 'bounce': if (subj?.iid) this.move(s, subj.iid, 'hand'); break;
-        case 'destroyAll': case 'exileAll':
+        case 'destroyAll': case 'exileAll': {
+          const gone = [];
           for (const iid of [...s.battlefield]) {
             const w = e.what; const oc = s.objects[iid].controller;
             const ok = /^creatures$|^other creatures$/.test(w) ? this.is(s, iid, 'Creature') && !(w.startsWith('other') && iid === source)
@@ -1606,10 +1632,12 @@ export class Rules {
                   : w === 'planeswalkers' ? this.is(s, iid, 'Planeswalker') : w === 'artifacts and enchantments' ? this.is(s, iid, 'Artifact') || this.is(s, iid, 'Enchantment')
                     : w.startsWith('artifacts, creatures') ? this.is(s, iid, 'Artifact') || this.is(s, iid, 'Creature') || this.is(s, iid, 'Enchantment') : !this.is(s, iid, 'Land');
             if (!ok) continue;
-            if (e.op === 'exileAll') this.move(s, iid, 'exile');
-            else if (s.objects[iid]?.zone === 'battlefield' && !this.kw(s, iid, 'indestructible') && !this.useUmbra(s, iid)) this.move(s, iid, 'graveyard');
+            if (e.op === 'exileAll') gone.push(iid);
+            else if (s.objects[iid]?.zone === 'battlefield' && !this.kw(s, iid, 'indestructible') && !this.useUmbra(s, iid)) gone.push(iid);
           }
+          this.moveGroup(s, gone, e.op === 'exileAll' ? 'exile' : 'graveyard'); // tutti nello stesso momento
           break;
+        }
         case 'toHand': if (subj?.iid) this.move(s, subj.iid, 'hand'); break;
         case 'reanimate': if (subj?.iid) { this.move(s, subj.iid, 'battlefield'); this.enter(s, subj.iid, controller); if (e.tapped) s.objects[subj.iid].tapped = true; ctx.created = [subj.iid]; } break;
         case 'draw': this.draw(s, t ? t.player : controller, n); break;
@@ -1636,7 +1664,7 @@ export class Rules {
         case 'loseLifeSelf': this.loseLife(s, controller, n); break;
         case 'loseLifeAll': for (const p of s.players) if (!p.lost) this.loseLife(s, p.pid, n); break;
         case 'pump': if (subj?.iid) s.objects[subj.iid].mods.push({ p: signed(e.p, x), t: signed(e.t, x), kw: e.kw, kw2: e.kw2, eot: true }); break;
-        case 'pumpAll': for (const iid of e.all ? s.battlefield.filter((i) => this.is(s, i, 'Creature')) : (e.theirs ? this.opps(s, controller).flatMap((q) => this.creatures(s, q)) : this.creatures(s, controller))) if (!(e.subtype && !this.matchesWord(s, iid, e.subtype)) && !(e.other && iid === source)) s.objects[iid].mods.push({ p: signed(e.p, x), t: signed(e.t, x), kw: e.kw, kw2: e.kw2, eot: true }); break;
+        case 'pumpAll': for (const iid of e.attacking ? (s.combat?.attackers || []).filter((i) => s.objects[i]?.zone === 'battlefield') : e.all ? s.battlefield.filter((i) => this.is(s, i, 'Creature')) : (e.theirs ? this.opps(s, controller).flatMap((q) => this.creatures(s, q)) : this.creatures(s, controller))) if (!(e.subtype && !this.matchesWord(s, iid, e.subtype)) && !(e.other && iid === source)) s.objects[iid].mods.push({ p: signed(e.p, x), t: signed(e.t, x), kw: e.kw, kw2: e.kw2, eot: true }); break;
         case 'grant': if (subj?.iid) s.objects[subj.iid].mods.push({ kw: e.kw, kw2: e.kw2, eot: true }); break;
         // "It gains haste." senza durata (611.2a): dura finché l'oggetto resta sul campo (un nuovo oggetto non ne è toccato, 400.7)
         case 'grantPerm': if (ctx.created?.length) for (const i of ctx.created) if (s.objects[i]?.zone === 'battlefield') s.objects[i].mods.push({ kw: e.kw, kw2: e.kw2 }); break;
@@ -2105,6 +2133,7 @@ export class Rules {
     }
     for (let loop = 0; loop < 30; loop++) {
       let changed = false;
+      const dead = []; // 704.3: creature e planeswalker che muoiono per azioni di stato vanno al cimitero tutti insieme
       for (const iid of [...s.battlefield]) {
         const o = s.objects[iid];
         if (!o) continue;
@@ -2112,14 +2141,14 @@ export class Rules {
           const tough = this.toughness(s, iid);
           if (tough > 0 && (o.damage >= tough || (o.deathtouched && o.damage > 0)) && !this.kw(s, iid, 'indestructible') && (this.useRegen(s, iid) || this.useUmbra(s, iid))) { changed = true; continue; }
           if (tough <= 0 || ((o.damage >= tough || (o.deathtouched && o.damage > 0)) && !this.kw(s, iid, 'indestructible'))) {
-            this.log(s, 'dies', { cid: o.cid, name: o.token?.n }); this.move(s, iid, 'graveyard'); changed = true; continue;
+            this.log(s, 'dies', { cid: o.cid, name: o.token?.n }); dead.push(iid); changed = true; continue;
           }
         }
         const chs = this.info(s, iid).chapters;
         if (chs && (o.lore || 0) >= Math.max(...Object.keys(chs).map(Number)) && !s.stack.some((it) => it.source === iid) && !s.trigQueue.some((q) => q.source === iid) && s.decision?.q?.source !== iid) {
           this.move(s, iid, 'graveyard'); changed = true; continue;
         }
-        if (this.is(s, iid, 'Planeswalker') && !this.is(s, iid, 'Creature') && (o.loyalty || 0) <= 0) { this.log(s, 'dies', { cid: o.cid }); this.move(s, iid, 'graveyard'); changed = true; continue; }
+        if (this.is(s, iid, 'Planeswalker') && !this.is(s, iid, 'Creature') && (o.loyalty || 0) <= 0) { this.log(s, 'dies', { cid: o.cid }); dead.push(iid); changed = true; continue; }
         // Aura non attaccata a niente → cimitero (704.5m)
         // (non mentre si sceglie cosa incantare, 303.4f, né per le Aure che il motore non sa attaccare: restano e si gestiscono a mano)
         if (this.is(s, iid, 'Aura') && !o.awaitingAttach && !(this.info(s, iid).auraManual && !o.attachedTo)) {
@@ -2132,6 +2161,7 @@ export class Rules {
           if (!to || to.zone !== 'battlefield' || !this.is(s, o.attachedTo, 'Creature')) { o.attachedTo = null; changed = true; }
         }
       }
+      this.moveGroup(s, dead, 'graveyard');
       // inneschi di stato (603.8): "When you control no Islands, sacrifice ~"; non si innescano di nuovo finché il precedente è in attesa
       for (const iid of s.battlefield) {
         const st = this.info(s, iid).stateSac;
@@ -2216,6 +2246,8 @@ export class Rules {
       case 'draw':
         if (s.turn === 1 && !this.multi(s)) return true; // 103.7a: in una partita a due chi inizia salta la pescata del primo turno; 800.7: non a più giocatori
         if (s.players[act].lost) return false;
+        // "Skip your draw step" (614.10: il passo è sostituito da niente, quindi niente pescata né inneschi del passo, 614.10a)
+        if (s.battlefield.some((i) => s.objects[i].controller === act && this.info(s, i).statics.some((st) => st.kind === 'skipDraw'))) { this.log(s, 'skipDraw', { pid: act }); return true; }
         this.draw(s, act, 1); this.fire(s, 'drawStep', { pid: act }); return false;
       case 'main1':
         for (const i of [...s.battlefield]) if (s.objects[i].controller === act && this.info(s, i).chapters) this.addLore(s, i);

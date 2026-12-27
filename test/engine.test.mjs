@@ -1727,4 +1727,106 @@ t('"It gains haste." senza durata (611.2a): la creatura riportata ha rapidità f
   assert.equal(s.objects[bear].zone, 'battlefield');
   assert.ok(R.kw(s, bear, 'haste') && R.canAttack(s, bear));
 });
+
+// ---------- Grido di battaglia, terre che infliggono danno, salta la pescata, morti simultanee, "blocks a creature", bersaglio, mostruosità
+// testi Oracle letti su Scryfall: Zulaport Cutthroat (gnt/36), Phantasmal Bear (ddm/4), Ancient Tomb (uma/236); il resto sono carte di prova
+addCard({ n: 'Zulaport Cutthroat', mc: '{1}{B}', mv: 2, tl: 'Creature — Human Rogue Ally', ot: 'Whenever Zulaport Cutthroat or another creature you control dies, each opponent loses 1 life and you gain 1 life.', p: '1', t: '1', c: ['B'] });
+addCard({ n: 'Phantasmal Bear', mc: '{U}', mv: 1, tl: 'Creature — Bear Illusion', ot: 'When Phantasmal Bear becomes the target of a spell or ability, sacrifice it.', p: '2', t: '2', c: ['U'] });
+addCard({ n: 'Ancient Tomb', mc: '', mv: 0, tl: 'Land', ot: '{T}: Add {C}{C}. This land deals 2 damage to you.' });
+addCard({ n: 'Battle Cry Test', mc: '{2}{W}', mv: 3, tl: 'Creature — Human Soldier', ot: 'Battle cry (Whenever this creature attacks, each other attacking creature gets +1/+0 until end of turn.)', p: '2', t: '2', c: ['W'] });
+addCard({ n: 'Skip Draw Test', mc: '{B}{B}{B}', mv: 3, tl: 'Enchantment', ot: 'Skip your draw step.', c: ['B'] });
+addCard({ n: 'Wipe Test', mc: '{2}{W}{W}', mv: 4, tl: 'Sorcery', ot: 'Destroy all creatures.', c: ['W'] });
+addCard({ n: 'Block Pump Test', mc: '{1}{W}', mv: 2, tl: 'Creature — Human Soldier', ot: 'Whenever this creature blocks a creature, you gain 2 life.', p: '1', t: '4', c: ['W'] });
+addCard({ n: 'Monster Test', mc: '{2}{G}', mv: 3, tl: 'Creature — Beast', ot: '{3}{G}: Monstrosity 2. (If this creature isn\'t monstrous, put two +1/+1 counters on it and it becomes monstrous.)\nWhen this creature becomes monstrous, you gain 3 life.', p: '2', t: '2', c: ['G'] });
+addCard({ n: 'Monster X Test', mc: '{2}{G}', mv: 3, tl: 'Creature — Beast', ot: '{X}{X}{G}: Monstrosity X.\nWhen this creature becomes monstrous, you gain X life.', p: '2', t: '2', c: ['G'] });
+t('lettura: grido di battaglia, Ancient Tomb, salta la pescata, "or another creature", "blocks a creature", bersaglio, mostruoso', () => {
+  assert.deepEqual(compileCard(C('Battle Cry Test')).triggers[0].effects, [{ op: 'pumpAll', p: '+1', t: '+0', attacking: true, other: true }]);
+  assert.equal(compileCard(C('Battle Cry Test')).level, 'full');
+  assert.deepEqual(compileCard(C('Ancient Tomb')).mana, [{ produce: ['C', 'C'], pain: 2 }]);
+  assert.deepEqual(compileCard({ id: 'x-any-pain', n: 'Pain Any Test', tl: 'Land', ot: '{T}: Add one mana of any color. This land deals 3 damage to you.' }).mana, [{ choice: ['W', 'U', 'B', 'R', 'G'], pain: 3 }]);
+  assert.deepEqual(compileCard(C('Skip Draw Test')).statics, [{ kind: 'skipDraw' }]);
+  const z = compileCard(C('Zulaport Cutthroat'));
+  assert.equal(z.level, 'full'); assert.equal(z.triggers[0].ev, 'creatureDies'); assert.equal(z.triggers[0].yours, true); assert.ok(!z.triggers[0].other);
+  assert.equal(compileCard(C('Block Pump Test')).triggers[0].ev, 'blocksCreature');
+  const pb = compileCard(C('Phantasmal Bear'));
+  assert.equal(pb.level, 'full'); assert.deepEqual(pb.triggers[0].effects, [{ op: 'sacSelf' }]);
+  assert.equal(compileCard(C('Monster Test')).level, 'full');
+  const mx = compileCard(C('Monster X Test'));
+  assert.equal(mx.level, 'partial', 'la X della mostruosità resta guidata (701.37c)');
+  assert.equal(mx.triggers[0].effects[0].op, 'manualStep');
+});
+t('Grido di battaglia (702.91a): +1/+0 alle altre creature attaccanti, non a sé né a chi non attacca', () => {
+  const s = game({ [id('Plains')]: 26, [id('Battle Cry Test')]: 1, [id('Grizzly Bears')]: 3 }, { [id('Plains')]: 30 });
+  keepBoth(s); advance(s, 0, 'main1');
+  const bc = toBattlefield(s, 0, 'Battle Cry Test');
+  const b1 = toBattlefield(s, 0, 'Grizzly Bears'); const b2 = toBattlefield(s, 0, 'Grizzly Bears');
+  passBoth(s); passBoth(s);
+  assert.ok(R.act(s, 0, { type: 'declareAttackers', attackers: [bc, b1] }).ok);
+  resolveStack(s);
+  assert.equal(R.power(s, b1), 3); assert.equal(R.toughness(s, b1), 2);
+  assert.equal(R.power(s, bc), 2, 'non a sé'); assert.equal(R.power(s, b2), 2, 'non a chi non attacca');
+});
+t('Ancient Tomb: {C}{C} e 2 danni a chi la usa', () => {
+  const s = game({ [id('Plains')]: 28, [id('Ancient Tomb')]: 1, [id('Sol Ring')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s); advance(s, 0, 'main1');
+  toBattlefield(s, 0, 'Ancient Tomb');
+  const sr = toHand(s, 0, 'Sol Ring');
+  assert.ok(R.act(s, 0, { type: 'cast', iid: sr, targets: [] }).ok);
+  assert.equal(s.players[0].life, 18);
+});
+t('"Skip your draw step" (614.10): nessuna pescata nel passo di acquisizione', () => {
+  const s = game({ [id('Swamp')]: 29, [id('Skip Draw Test')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s); advance(s, 0, 'main1');
+  toBattlefield(s, 0, 'Skip Draw Test');
+  advance(s, 1, 'main1'); advance(s, 0, 'upkeep');
+  const n = s.players[0].hand.length;
+  advance(s, 0, 'main1');
+  assert.equal(s.players[0].hand.length, n);
+  assert.ok(s.log.some((e) => e.type === 'skipDraw'));
+});
+t('Zulaport Cutthroat: si innesca per sé e per ogni creatura che muore insieme a lei (603.10a, ruling)', () => {
+  const s = game({ [id('Plains')]: 25, [id('Zulaport Cutthroat')]: 1, [id('Grizzly Bears')]: 2, [id('Wipe Test')]: 1 }, { [id('Plains')]: 28, [id('Grizzly Bears')]: 2 });
+  keepBoth(s); advance(s, 0, 'main1');
+  for (let k = 0; k < 4; k++) toBattlefield(s, 0, 'Plains');
+  toBattlefield(s, 0, 'Zulaport Cutthroat'); toBattlefield(s, 0, 'Grizzly Bears'); toBattlefield(s, 0, 'Grizzly Bears');
+  toBattlefield(s, 1, 'Grizzly Bears');
+  const w = toHand(s, 0, 'Wipe Test');
+  assert.ok(R.act(s, 0, { type: 'cast', iid: w, targets: [] }).ok);
+  resolveStack(s);
+  assert.equal(s.players[1].life, 17, 'tre creature mie morte insieme: tre inneschi');
+  assert.equal(s.players[0].life, 23);
+});
+t('"blocks a creature" (509.3b) e Phantasmal Bear (si sacrifica quando diventa bersaglio)', () => {
+  const s = game({ [id('Forest')]: 28, [id('Grizzly Bears')]: 2 }, { [id('Plains')]: 28, [id('Block Pump Test')]: 1, [id('Phantasmal Bear')]: 1 });
+  keepBoth(s); advance(s, 0, 'main1');
+  const bear = toBattlefield(s, 0, 'Grizzly Bears');
+  const bl = toBattlefield(s, 1, 'Block Pump Test');
+  passBoth(s); passBoth(s);
+  assert.ok(R.act(s, 0, { type: 'declareAttackers', attackers: [bear] }).ok);
+  passBoth(s);
+  assert.ok(R.act(s, 1, { type: 'declareBlockers', blocks: { [bl]: bear } }).ok);
+  resolveStack(s);
+  assert.equal(s.players[1].life, 22);
+  const s2 = game({ [id('Mountain')]: 28, [id('Lightning Bolt')]: 2 }, { [id('Island')]: 28, [id('Phantasmal Bear')]: 1 });
+  keepBoth(s2); advance(s2, 0, 'main1');
+  toBattlefield(s2, 0, 'Mountain');
+  const pb = toBattlefield(s2, 1, 'Phantasmal Bear');
+  const b = toHand(s2, 0, 'Lightning Bolt');
+  assert.ok(R.act(s2, 0, { type: 'cast', iid: b, targets: [{ iid: pb }] }).ok);
+  passBoth(s2);
+  assert.equal(s2.objects[pb].zone, 'graveyard', 'l\'innesco si risolve prima del Fulmine');
+});
+t('Mostruosità (701.37a): segnalini con i raddoppiatori e "becomes monstrous" una sola volta', () => {
+  const s = game({ [id('Forest')]: 26, [id('Monster Test')]: 1, [id('Hardened Scales')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s); advance(s, 0, 'main1');
+  for (let k = 0; k < 8; k++) toBattlefield(s, 0, 'Forest');
+  toBattlefield(s, 0, 'Hardened Scales');
+  const m = toBattlefield(s, 0, 'Monster Test');
+  assert.ok(R.act(s, 0, { type: 'activate', iid: m, idx: 0, targets: [] }).ok);
+  resolveStack(s);
+  assert.equal(s.objects[m].counters, 3); assert.equal(s.players[0].life, 23);
+  assert.ok(R.act(s, 0, { type: 'activate', iid: m, idx: 0, targets: [] }).ok);
+  resolveStack(s);
+  assert.equal(s.objects[m].counters, 3); assert.equal(s.players[0].life, 23, 'già mostruoso: niente');
+});
 console.log(`\n${pass} test superati`);

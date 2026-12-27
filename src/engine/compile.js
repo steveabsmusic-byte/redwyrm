@@ -517,6 +517,14 @@ const TRIGGERS = [
   [/^Whenever ~ blocks or becomes blocked by a creature, (.+)$/i, () => ({ ev: 'blockPair' })],
   // Crimine (700.13): una volta per magia o abilità che prende di mira un avversario, ciò che controlla o carte nel suo cimitero
   [/^Whenever you commit a crime, (.+)$/i, () => ({ ev: 'crime' })],
+  // "~ or another creature you control dies": anche ~ stessa; con morti simultanee si innesca per ognuna (603.10a, ruling di Zulaport Cutthroat)
+  [/^Whenever ~ or another creature you control dies, (.+)$/i, () => ({ ev: 'creatureDies', yours: true })],
+  // 509.3b: "blocks a creature" si innesca una volta per ogni creatura attaccante che blocca ("that creature" = quell'attaccante)
+  [/^Whenever ~ blocks a creature, (.+)$/i, () => ({ ev: 'blocksCreature' })],
+  // diventare bersaglio di una magia o abilità (di chiunque): l'innesco va in pila sopra quella magia o abilità (ruling di Phantasmal Bear)
+  [/^When(?:ever)? ~ becomes the target of a spell or ability, (.+)$/i, () => ({ ev: 'becomesTarget' })],
+  // 701.37a: diventa mostruoso solo se la mostruosità si risolve con la creatura sul campo e non già mostruosa (ruling di Hydra Broodmaster)
+  [/^When(?:ever)? ~ becomes monstrous, (.+)$/i, () => ({ ev: 'monstrous' })],
 ];
 
 // ----------------------------------------------------------------- statiche
@@ -647,6 +655,8 @@ function parseStatic(l) {
   if (/^~ can block only creatures with flying$/i.test(l)) return { kind: 'selfKw', kw: 'blockFlyersOnly' };
   if (/^~ attacks each combat if able$/i.test(l)) return { kind: 'selfKw', kw: 'mustAttack' };
   if (/^~ doesn't untap during your untap step$/i.test(l)) return { kind: 'selfKw', kw: 'noUntap' };
+  // "Skip your draw step" (614.1b/614.10: sostituzione, il passo non avviene; 614.10a: niente di ciò che era previsto in quel passo)
+  if (/^Skip your draw step$/i.test(l)) return { kind: 'skipDraw' };
   return null;
 }
 
@@ -732,7 +742,7 @@ export function compileCard(card) {
     if (cyclingLine(l) || addCostLine(l)) return;
     // parole chiave: "Flying, vigilance"
     const parts = l.split(/,\s*|;\s*/).map((x) => x.toLowerCase());
-    if (parts.every((p) => KEYWORDS.includes(p) || EXTRA_KW.includes(p) || /^partner with /.test(p) || /^(ward \{\d+\}|toxic \d+|annihilator \d+|afflict \d+|bushido \d+|renown \d+|vanishing(?: \d+)?|mentor|exploit|job select|saddle \d+|fading \d+|fabricate \d+|protection from (white|blue|black|red|green|everything|creatures|artifacts))$/.test(p))) {
+    if (parts.every((p) => KEYWORDS.includes(p) || EXTRA_KW.includes(p) || /^partner with /.test(p) || /^(ward \{\d+\}|toxic \d+|annihilator \d+|afflict \d+|bushido \d+|renown \d+|vanishing(?: \d+)?|mentor|exploit|job select|battle cry|saddle \d+|fading \d+|fabricate \d+|protection from (white|blue|black|red|green|everything|creatures|artifacts))$/.test(p))) {
       for (const p of parts) {
         let k;
         if ((k = p.match(/^ward \{(\d+)\}$/))) out.ward = Number(k[1]);
@@ -750,6 +760,8 @@ export function compileCard(card) {
         // Sfruttare (702.110a): "When this creature enters, you may sacrifice a creature"; 702.110b: "exploits a creature" solo se lo sacrifichi alla risoluzione
         else if (p === 'exploit') out.triggers.push({ ev: 'etb', effects: [{ op: 'exploitCheck' }, { op: 'mayCost', cost: { sacrifice: { what: 'creature', another: false } }, then: [{ op: 'exploited' }] }], text: line });
         // Scegli il mestiere (702.182a): pedina Eroe 1/1 incolore, poi l'Equipaggiamento le si attacca
+        // Grido di battaglia (702.91a): "Whenever this creature attacks, each other attacking creature gets +1/+0 until end of turn"; 702.91b: ogni istanza si innesca da sola
+        else if (p === 'battle cry') out.triggers.push({ ev: 'attacks', effects: [{ op: 'pumpAll', p: '+1', t: '+0', attacking: true, other: true }], text: line });
         else if (p === 'job select') out.triggers.push({ ev: 'etb', effects: [{ op: 'token', n: 1, p: 1, t: 1, colors: [], subtypes: 'Hero', kws: [], artifact: false, tapped: false }, { op: 'attach', ref: 'created' }], text: line });
         // Sellare N (702.171a): tappa altre creature stappate con forza totale N o più; sellata fino alla fine del turno; solo come stregoneria
         else if ((k = p.match(/^saddle (\d+)$/))) out.abilities.push({ cost: { mana: '', tap: false, saddle: Number(k[1]) }, effects: [{ op: 'saddle' }], sorcery: true, text: line });
@@ -853,6 +865,9 @@ export function compileCard(card) {
     // abilità di mana con un effetto in più (605.1a, 605.3b: si risolve subito, senza pila): "Each opponent gains 1 life" (Grove of the Burnwillows)
     if ((m = l.match(/^\{T\}: Add \{([WUBRGC])\}(?: or \{([WUBRGC])\})?\. Each opponent gains (\d+) life$/))) { out.mana.push(m[2] ? { choice: [m[1], m[2]], oppGain: Number(m[3]) } : { produce: [m[1]], oppGain: Number(m[3]) }); return; }
     if ((m = l.match(/^\{T\}: Add \{([WUBRGC])\}(?: or \{([WUBRGC])\})?\. ~ deals (\d+) damage to you$/))) { out.mana.push(m[2] ? { choice: [m[1], m[2]], pain: Number(m[3]) } : { produce: [m[1]], pain: Number(m[3]) }); return; }
+    // stessa forma con più mana ("{T}: Add {C}{C}. This land deals 2 damage to you.", Ancient Tomb) o un mana di qualsiasi colore
+    if ((m = l.match(/^\{T\}: Add ((?:\{[WUBRGC]\}){2,})\. ~ deals (\d+) damage to you$/))) { out.mana.push({ produce: [...m[1].matchAll(/\{(\w)\}/g)].map((x) => x[1]), pain: Number(m[2]) }); return; }
+    if ((m = l.match(/^\{T\}: Add one mana of any color\. ~ deals (\d+) damage to you$/))) { out.mana.push({ choice: ['W', 'U', 'B', 'R', 'G'], pain: Number(m[1]) }); return; }
     // entrata
     if (/^~ can't be countered$/i.test(l)) { out.uncounterable = true; return; }
     if (/^You have no maximum hand size$/i.test(l)) { out.noMaxHand = true; return; }
@@ -895,6 +910,10 @@ export function compileCard(card) {
       let effText = tm[tm.length - 1];
       // "When this Equipment enters, attach it to target creature you control": "it" è l'Equipaggiamento stesso
       if (base.ev === 'etb' && /\bEquipment\b/.test(front)) effText = effText.replace(/^(you may )?attach it to /i, '$1attach ~ to ');
+      // "When ~ becomes the target of a spell or ability, sacrifice it": "it" è ~ (ruling di Phantasmal Bear)
+      if (base.ev === 'becomesTarget') effText = effText.replace(/^sacrifice it\.?$/i, 'sacrifice ~');
+      // 701.37c: la X dell'innesco è quella della mostruosità; il motore non la porta nell'innesco, quindi resta un passo guidato
+      if (base.ev === 'monstrous' && /\bX\b/.test(effText)) { out.triggers.push({ ...base, effects: [{ op: 'manualStep', text: effText }], text: line }); out.guided.push(line); return; }
       const oncePerTurn = /\.? ?This ability triggers only once each turn\.?$/i.test(effText);
       effText = effText.replace(/\.? ?This ability triggers only once each turn\.?$/i, '');
       if (oncePerTurn) base.oncePerTurn = true;

@@ -20,6 +20,8 @@ export function shuffle(arr) {
 
 let seq = 0;
 const inst = (id) => ({ key: `k${++seq}`, id, tapped: false });
+/** Stato di un permanente sul tavolo: si azzera quando lascia il campo (400.7: diventa un oggetto nuovo). */
+const fresh = (c) => { c.tapped = false; c.faceDown = false; c.counters = {}; delete c.x; delete c.y; return c; };
 
 /** Grimorio: ogni copia è un'istanza; il comandante sta nella zona di comando. */
 export function libraryOf(deck) {
@@ -47,6 +49,7 @@ export function newGame(deck, { onThePlay = true, life, multiplayer = defaultMul
     // 103.7a: solo in una partita a due chi gioca per primo salta la prima pescata; a più giocatori pescano tutti
     skipFirstDraw: onThePlay && !multiplayer,
     phase: 'mulligan', toBottom: 0, log: [],
+    poison: 0, events: [], undo: [], revealed: [],
   };
   draw(g, 7);
   return g;
@@ -91,6 +94,7 @@ export function startTurn(g, first = false) {
   g.turn++;
   g.landPlayed = false;
   for (const c of g.battlefield) c.tapped = false;
+  (g.events ||= []).push({ type: 'turn', turn: g.turn });
   if (!(first && g.skipFirstDraw)) draw(g, 1);
   return g;
 }
@@ -112,36 +116,165 @@ export function play(g, engine, key) {
   if (isLand(card)) {
     if (g.landPlayed) return { ok: false, why: 'land_played' };
     take(g, key);
-    g.battlefield.push(c);
+    enterBf(g, c, true);
     g.landPlayed = true;
+    ev(g, 'play', { id: c.id });
     return { ok: true };
   }
   take(g, key);
   if (/\b(Instant|Sorcery)\b/.test((card.tl || '').split(' // ')[0])) g.graveyard.push(c);
-  else g.battlefield.push(c);
+  else enterBf(g, c, false);
+  ev(g, 'cast', { id: c.id });
   return { ok: true };
 }
 export function castCommander(g, key) {
   const c = take(g, key);
   if (!c) return g;
   g.commanderCasts[c.id] = (g.commanderCasts[c.id] || 0) + 1;
-  g.battlefield.push(c);
+  enterBf(g, c, false);
+  ev(g, 'cast', { id: c.id });
   return g;
 }
-export function move(g, key, zone) {
+/**
+ * Sposta una carta in una zona: hand, battlefield, graveyard, exile, command, libraryTop, libraryBottom, shuffleIn.
+ * Una pedina fuori dal campo smette di esistere (704.5d). Sul campo si può indicare la posizione (x, y in %).
+ */
+export function move(g, key, zone, pos) {
+  const from = zoneOf(g, key);
+  if (from === 'battlefield' && zone === 'battlefield') { if (pos) setPos(g, key, pos.x, pos.y); return g; }
   const c = take(g, key);
   if (!c) return g;
-  c.tapped = false;
+  if (from === 'battlefield' || zone !== 'battlefield') fresh(c);
+  if (c.token && zone !== 'battlefield') { ev(g, 'tokenGone', { name: c.name }); return g; }
   if (zone === 'command') g.command.push(c);
   else if (zone === 'libraryBottom') g.library.push(c);
   else if (zone === 'libraryTop') g.library.unshift(c);
+  else if (zone === 'shuffleIn') { g.library.push(c); g.library = shuffle(g.library); }
+  else if (zone === 'battlefield') enterBf(g, c, pos?.land ?? null, pos?.x != null ? pos : null);
   else g[zone].push(c);
+  ev(g, 'move', { id: c.id, from, to: zone });
   return g;
 }
 export function toggleTap(g, key) {
   const c = g.battlefield.find((x) => x.key === key);
   if (c) c.tapped = !c.tapped;
   return g;
+}
+
+// ----------------------------------------------------------------- tavolo libero (posizioni, segnalini, pedine, grimorio, dadi, annulla)
+export const ZONES = zones;
+export function zoneOf(g, key) { return zones.find((z) => g[z].some((c) => c.key === key)) || (g.revealed?.some((c) => c.key === key) ? 'revealed' : null); }
+export function find(g, key) { for (const z of [...zones, 'revealed']) { const c = (g[z] || []).find((x) => x.key === key); if (c) return c; } return null; }
+/** Registro delle azioni: { type, ...dati } (i testi li traduce l'interfaccia). */
+export function ev(g, type, data = {}) { (g.events ||= []).push({ type, turn: g.turn, ...data }); if (g.events.length > 300) g.events.shift(); return g; }
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+/** Entra sul campo: le terre nella fascia bassa, il resto in quella alta, una accanto all'altra (poi si possono trascinare). */
+function enterBf(g, c, land, pos) {
+  if (pos) { c.x = clamp(pos.x, 0, 94); c.y = clamp(pos.y, 0, 86); }
+  else {
+    const low = land ?? false;
+    const band = g.battlefield.filter((o) => o.y != null && (low ? o.y >= 50 : o.y < 50));
+    const n = band.length;
+    c.x = 2 + (n % 12) * 8; c.y = (low ? 58 : 6) + Math.floor(n / 12) * 14;
+  }
+  g.battlefield.push(c);
+}
+export function setPos(g, key, x, y) {
+  const c = g.battlefield.find((o) => o.key === key);
+  if (c) { c.x = clamp(x, 0, 94); c.y = clamp(y, 0, 86); }
+  return g;
+}
+/** Segnalini su un permanente: kind = '+1/+1', '-1/-1' o un nome; delta può essere negativo (non si va sotto zero). */
+export function addCounter(g, key, kind, delta = 1) {
+  const c = g.battlefield.find((o) => o.key === key);
+  if (!c) return g;
+  const n = Math.max(0, ((c.counters ||= {})[kind] || 0) + delta);
+  if (n) c.counters[kind] = n; else delete c.counters[kind];
+  ev(g, 'counter', { id: c.id, name: c.name, kind, n });
+  return g;
+}
+export function toggleFace(g, key) {
+  const c = g.battlefield.find((o) => o.key === key);
+  if (c) { c.faceDown = !c.faceDown; ev(g, c.faceDown ? 'faceDown' : 'faceUp', { id: c.faceDown ? null : c.id }); }
+  return g;
+}
+export function untapAll(g) { for (const c of g.battlefield) c.tapped = false; ev(g, 'untapAll'); return g; }
+/** Pedina: { name, p, t } oppure copia di una carta (id). */
+export function createToken(g, { id = null, name = '', p = null, t = null } = {}, pos) {
+  const c = { ...inst(id), token: true, name: name || null, p, t, counters: {} };
+  enterBf(g, c, false, pos);
+  ev(g, 'token', { id, name });
+  return c;
+}
+export function shuffleLibrary(g) { g.library = shuffle(g.library); ev(g, 'shuffle'); return g; }
+export function mill(g, n) { let k = 0; for (; k < n && g.library.length; k++) g.graveyard.push(g.library.shift()); ev(g, 'mill', { n: k }); return g; }
+export function exileTop(g, n) { let k = 0; for (; k < n && g.library.length; k++) g.exile.push(g.library.shift()); ev(g, 'exileTop', { n: k }); return g; }
+export function drawN(g, n) { const before = g.hand.length; draw(g, n); ev(g, 'draw', { n: g.hand.length - before }); return g; }
+/**
+ * Scruta / sorveglia / guarda: le prime n carte passano in "revealed" (visibili solo a te); poi resolveLook le rimette:
+ * dest[key] = 'top' | 'bottom' | 'graveyard' | 'hand' | 'exile' | 'battlefield'; order = chiavi nell'ordine voluto in cima.
+ */
+export function look(g, n, kind = 'look') {
+  if (g.revealed.length) return g;
+  g.revealed = g.library.splice(0, n);
+  g.lookKind = kind;
+  ev(g, kind, { n: g.revealed.length });
+  return g;
+}
+/** Rivela dalla cima finché trovi una carta che soddisfa test (es. una terra): tutte restano visibili in "revealed". */
+export function revealUntil(g, test) {
+  if (g.revealed.length) return g;
+  const out = [];
+  while (g.library.length) { const c = g.library.shift(); out.push(c); if (test(c)) break; }
+  g.revealed = out; g.lookKind = 'reveal';
+  ev(g, 'revealUntil', { n: out.length, id: out.length && test(out[out.length - 1]) ? out[out.length - 1].id : null });
+  return g;
+}
+export function resolveLook(g, dest = {}, order = [], isLandFn = null) {
+  const rest = g.revealed;
+  g.revealed = [];
+  const top = [], bottom = [];
+  const byKey = new Map(rest.map((c) => [c.key, c]));
+  const keys = [...order.filter((k) => byKey.has(k)), ...rest.map((c) => c.key).filter((k) => !order.includes(k))];
+  for (const k of keys) {
+    const c = byKey.get(k);
+    const d = dest[k] || (g.lookKind === 'reveal' ? 'bottomRandom' : 'top');
+    if (d === 'top') top.push(c);
+    else if (d === 'bottom' || d === 'bottomRandom') bottom.push(c);
+    else if (d === 'battlefield') enterBf(g, c, isLandFn ? isLandFn(c) : null);
+    else if (d === 'command') g.command.push(c);
+    else g[d].push(c);
+  }
+  // "rivela finché": le carte non prese vanno in fondo in ordine casuale (scelta più comune sulle carte; si può cambiare a mano)
+  const rnd = g.lookKind === 'reveal' || Object.values(dest).includes('bottomRandom');
+  g.library = [...top, ...g.library, ...(rnd ? shuffle(bottom) : bottom)];
+  g.lookKind = null;
+  return g;
+}
+/** Cerca nel grimorio: la carta scelta va nella zona indicata, poi si mescola (come quasi tutti i tutor). */
+export function tutor(g, key, zone, { shuffleAfter = true, isLandFn = null } = {}) {
+  const i = g.library.findIndex((c) => c.key === key);
+  if (i < 0) return g;
+  const [c] = g.library.splice(i, 1);
+  if (zone === 'battlefield') enterBf(g, c, isLandFn ? isLandFn(c) : null); else if (zone === 'libraryTop') g.library.unshift(c); else g[zone].push(c);
+  if (shuffleAfter && zone !== 'libraryTop') g.library = shuffle(g.library);
+  ev(g, 'tutor', { id: c.id, to: zone });
+  return g;
+}
+/** Dado a N facce o moneta (n = 2): casuale con crypto, se disponibile. */
+export function roll(g, sides) { const v = rnd(sides) + 1; ev(g, sides === 2 ? 'coin' : 'roll', { sides, value: v }); return v; }
+
+/** Annulla: si salva lo stato prima di ogni azione (al massimo 60 passi). */
+const snap = (g) => JSON.stringify({ ...g, undo: undefined });
+export function checkpoint(g) { (g.undo ||= []).push(snap(g)); if (g.undo.length > 60) g.undo.shift(); return g; }
+export function undo(g) {
+  const prev = g.undo?.pop();
+  if (!prev) return false;
+  const keepUndo = g.undo;
+  for (const k of Object.keys(g)) delete g[k];
+  Object.assign(g, JSON.parse(prev), { undo: keepUndo });
+  ev(g, 'undo');
+  return true;
 }
 /** Tassa del comandante: +2 per ogni volta che è già stato lanciato dalla zona di comando. */
 export const commanderTax = (g, id) => 2 * (g.commanderCasts[id] || 0);

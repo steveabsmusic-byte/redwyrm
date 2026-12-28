@@ -991,11 +991,15 @@ export function compileCard(card) {
         if ((mm = eff.match(/^Add (two|three|four|five|X) mana of any one color$/))) { out.abilities.push({ cost, mana: { choice: ['W', 'U', 'B', 'R', 'G'], n: num(mm[1]) }, text: line, ...cond }); return; }
         if ((mm = eff.match(/^Add (two|three) mana in any combination of colors$/))) { out.abilities.push({ cost, mana: { combo: num(mm[1]) }, text: line, ...cond }); return; }
         if ((mm = eff.match(/^Add \{([WUBRG])\}\{([WUBRG])\}, \{([WUBRG])\}\{([WUBRG])\}, or \{([WUBRG])\}\{([WUBRG])\}$/))) { out.abilities.push({ cost, mana: { pairs: [[mm[1], mm[2]], [mm[3], mm[4]], [mm[5], mm[6]]] }, text: line }); return; }
-        const full = parseSentences(eff);
-        const effects = full || parsePartial(eff);
+        let full = parseSentences(eff);
+        let effects = full || parsePartial(eff);
         // 605.1a: senza bersagli un'abilità attivata che aggiunge mana può essere un'abilità di mana (non usa la pila, 605.3b):
-        // il motore la metterebbe in pila, quindi resta manuale; con un bersaglio non è un'abilità di mana e si risolve normalmente
-        if (effects?.some((e) => e.op === 'addManaChoice') && !effects.some((e) => e.target)) { out.manual.push(line); return; }
+        // il mana a scelta resta un passo manuale; con un bersaglio non è un'abilità di mana e si risolve normalmente
+        if (effects?.some((e) => e.op === 'addManaChoice') && !effects.some((e) => e.target)) {
+          full = null;
+          effects = effects.map((e) => (e.op === 'addManaChoice' ? { op: 'manualStep', text: e.options.length === 5 ? 'Add one mana of any color.' : `Add {${e.options[0]}} or {${e.options[1]}}.` } : e));
+          if (effects.every((e) => e.op === 'manualStep')) effects = null; // come parsePartial senza parti note
+        }
         const zone = cost.discardSelf ? { fromHand: true } : cost.exileSelfGy || effects?.[0]?.op === 'returnSelf' ? { fromGy: true } : {};
         out.abilities.push({ cost, effects, sorcery, once, text: line, ...cond, ...zone });
         if (!full) out.guided.push(line);

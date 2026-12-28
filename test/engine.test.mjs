@@ -1923,7 +1923,9 @@ t('"At end of combat" (511.2) e uscita dal combattimento alla fine della sottofa
 addCard({ n: 'Deathrite Shaman', mc: '{B/G}', mv: 1, tl: 'Creature — Elf Shaman', ot: '{T}: Exile target land card from a graveyard. Add one mana of any color.\n{B}, {T}: Exile target instant or sorcery card from a graveyard. Each opponent loses 2 life.\n{G}, {T}: Exile target creature card from a graveyard. You gain 2 life.', p: '1', t: '2', c: ['B', 'G'] });
 t('Deathrite Shaman: esilia la terra bersaglio e aggiunge un mana del colore scelto (605.1a)', () => {
   assert.equal(compileCard(C('Deathrite Shaman')).level, 'full');
-  assert.equal(compileCard({ id: 'x-rock-draw', n: 'Rock Draw Test', tl: 'Artifact', ot: '{1}, {T}: Add one mana of any color. Draw a card.' }).level, 'manual', 'senza bersaglio resta manuale');
+  const rd = compileCard({ id: 'x-rock-draw', n: 'Rock Draw Test', tl: 'Artifact', ot: '{1}, {T}: Add one mana of any color. Draw a card.' });
+  assert.equal(rd.level, 'partial', 'senza bersaglio il mana a scelta resta un passo manuale');
+  assert.equal(rd.abilities[0].effects[0].op, 'manualStep');
   const s = game({ [id('Forest')]: 29, [id('Deathrite Shaman')]: 1 }, { [id('Plains')]: 30 });
   keepBoth(s); advance(s, 0, 'main1');
   const dr = toBattlefield(s, 0, 'Deathrite Shaman');

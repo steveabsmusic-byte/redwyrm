@@ -1,7 +1,7 @@
 // Bot: sceglie un'azione legale per il giocatore pid. Euristiche semplici e leggibili.
 /** L'avversario da colpire: quello con meno punti vita (a parità, il primo nell'ordine di turno). */
 const focusOpp = (R, s, pid) => R.opps(s, pid).sort((a, b) => s.players[a].life - s.players[b].life)[0];
-const HARM = ['destroy', 'exile', 'damage', 'bounce', 'tap', 'counter', 'loseLife', 'discard', 'mill', 'sacrifice'];
+const HARM = ['destroy', 'exile', 'damage', 'bounce', 'tap', 'stun', 'counter', 'loseLife', 'discard', 'mill', 'sacrifice'];
 
 export function botAction(R, s, pid) {
   const d = s.decision;

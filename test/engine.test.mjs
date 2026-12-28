@@ -1829,4 +1829,110 @@ t('Mostruosità (701.37a): segnalini con i raddoppiatori e "becomes monstrous" u
   resolveStack(s);
   assert.equal(s.objects[m].counters, 3); assert.equal(s.players[0].life, 23, 'già mostruoso: niente');
 });
+
+// ---------- segnalini stordimento, tramare, "Its controller loses", fine del combattimento
+// testi Oracle letti su Scryfall: Countersquall (con/103), Revel Ruiner (snc/91), Sharae of Numbing Depths (woe/213)
+addCard({ n: 'Countersquall', mc: '{U}{B}', mv: 2, tl: 'Instant', ot: 'Counter target noncreature spell. Its controller loses 2 life.', c: ['U', 'B'] });
+addCard({ n: 'Revel Ruiner', mc: '{3}{B}', mv: 4, tl: 'Creature — Octopus Rogue', ot: 'Menace (This creature can\'t be blocked except by two or more creatures.)\nWhen Revel Ruiner enters, it connives. (Draw a card, then discard a card. If you discarded a nonland card, put a +1/+1 counter on this creature.)', p: '3', t: '1', c: ['B'] });
+addCard({ n: 'Sharae of Numbing Depths', mc: '{2}{W}{U}', mv: 4, tl: 'Legendary Creature — Merfolk Wizard', ot: 'When Sharae of Numbing Depths enters, tap target creature an opponent controls and put a stun counter on it.\nWhenever you tap one or more untapped creatures your opponents control, draw a card. This ability triggers only once each turn.', p: '2', t: '3', c: ['W', 'U'] });
+addCard({ n: 'Stun Test', mc: '{U}', mv: 1, tl: 'Instant', ot: 'Put two stun counters on target creature.', c: ['U'] });
+addCard({ n: 'End Combat Test', mc: '{1}{W}', mv: 2, tl: 'Creature — Human Soldier', ot: 'At end of combat, you gain 1 life.', p: '1', t: '1', c: ['W'] });
+addCard({ n: 'Second Main Test', mc: '{1}{W}', mv: 2, tl: 'Enchantment', ot: 'At the beginning of your second main phase, you gain 2 life.', c: ['W'] });
+t('lettura: stordimento, tramare, "Its controller loses", "At end of combat"', () => {
+  const cq = compileCard(C('Countersquall'));
+  assert.equal(cq.level, 'full'); assert.deepEqual(cq.spell[1], { op: 'loseLife', n: 2, ref: 'targetCtl' });
+  assert.equal(compileCard({ id: 'x-its-ctl', n: 'Its Ctl Test', tl: 'Instant', ot: 'Destroy target creature. Its controller loses 2 life.' }).level, 'partial', 'solo dopo una contromagia');
+  assert.deepEqual(compileCard(C('Revel Ruiner')).triggers[0].effects, [{ op: 'connive', n: 1 }]);
+  assert.equal(compileCard(C('Revel Ruiner')).level, 'full');
+  const sh = compileCard(C('Sharae of Numbing Depths'));
+  assert.equal(sh.triggers[0].effects[0].op, 'tap'); assert.equal(sh.triggers[0].effects[0].stun, 1); assert.ok(sh.triggers[0].effects[0].target.theirs);
+  assert.deepEqual(compileCard(C('Stun Test')).spell, [{ op: 'stun', n: 2, target: { label: 'target creature', types: ['Creature'] } }]);
+  assert.equal(compileCard(C('End Combat Test')).triggers[0].ev, 'endCombat');
+});
+t('Countersquall: neutralizza e il controllore della magia perde 2 punti vita (ruling)', () => {
+  const s = game({ [id('Mountain')]: 29, [id('Lightning Bolt')]: 1 }, { [id('Island')]: 27, [id('Swamp')]: 2, [id('Countersquall')]: 1 });
+  keepBoth(s); advance(s, 0, 'main1');
+  toBattlefield(s, 0, 'Mountain'); toBattlefield(s, 1, 'Island'); toBattlefield(s, 1, 'Swamp');
+  const b = toHand(s, 0, 'Lightning Bolt');
+  assert.ok(R.act(s, 0, { type: 'cast', iid: b, targets: [{ player: 1 }] }).ok);
+  R.act(s, 0, { type: 'pass' });
+  const cq = toHand(s, 1, 'Countersquall');
+  assert.ok(R.act(s, 1, { type: 'cast', iid: cq, targets: [{ stack: s.stack[0].sid }] }).ok);
+  resolveStack(s);
+  assert.equal(s.players[0].life, 18); assert.equal(s.players[1].life, 20, 'il Fulmine è neutralizzato');
+  assert.equal(s.objects[b].zone, 'graveyard');
+});
+t('Segnalini stordimento (122.1d): al posto di stapparsi si rimuove un segnalino', () => {
+  const s = game({ [id('Island')]: 29, [id('Stun Test')]: 1 }, { [id('Forest')]: 28, [id('Grizzly Bears')]: 2 });
+  keepBoth(s); advance(s, 0, 'main1');
+  toBattlefield(s, 0, 'Island');
+  const bear = toBattlefield(s, 1, 'Grizzly Bears');
+  s.objects[bear].tapped = true;
+  const st = toHand(s, 0, 'Stun Test');
+  assert.ok(R.act(s, 0, { type: 'cast', iid: st, targets: [{ iid: bear }] }).ok);
+  resolveStack(s);
+  assert.equal(s.objects[bear].named.stun, 2);
+  advance(s, 1, 'main1');
+  assert.ok(s.objects[bear].tapped, 'primo passo di stap: resta tappato'); assert.equal(s.objects[bear].named.stun, 1);
+  advance(s, 0, 'main1'); advance(s, 1, 'main1');
+  assert.ok(s.objects[bear].tapped); assert.equal(s.objects[bear].named.stun, 0);
+  advance(s, 0, 'main1'); advance(s, 1, 'main1');
+  assert.ok(!s.objects[bear].tapped, 'senza segnalini si stappa');
+  assert.ok(s.log.some((e) => e.type === 'stunRemoved'));
+});
+t('Tramare (701.50a): pesca, scarta, segnalino +1/+1 solo se la carta scartata non è una terra', () => {
+  for (const land of [false, true]) {
+    const s = game({ [id('Swamp')]: 26, [id('Revel Ruiner')]: 1, [id('Grizzly Bears')]: 3 }, { [id('Plains')]: 30 });
+    keepBoth(s); advance(s, 0, 'main1');
+    for (let k = 0; k < 4; k++) toBattlefield(s, 0, 'Swamp');
+    const g = toHand(s, 0, 'Grizzly Bears');
+    const rr = toHand(s, 0, 'Revel Ruiner');
+    const hand0 = s.players[0].hand.length;
+    assert.ok(R.act(s, 0, { type: 'cast', iid: rr, targets: [] }).ok);
+    resolveStack(s);
+    const d = s.decision;
+    assert.equal(d?.kind, 'discardEffect'); assert.equal(s.players[0].hand.length, hand0, 'ha pescato una carta (Revel Ruiner è uscita dalla mano)');
+    const pick = land ? s.players[0].hand.find((i) => R.is(s, i, 'Land')) : g;
+    assert.ok(R.act(s, 0, { type: 'discardEffect', iids: [pick] }).ok);
+    assert.equal(s.objects[rr].counters, land ? 0 : 1);
+    assert.equal(s.objects[pick].zone, 'graveyard');
+  }
+});
+t('"At end of combat" (511.2) e uscita dal combattimento alla fine della sottofase (511.3)', () => {
+  const s = game({ [id('Plains')]: 27, [id('End Combat Test')]: 1, [id('Second Main Test')]: 1, [id('Grizzly Bears')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s); advance(s, 0, 'main1');
+  toBattlefield(s, 0, 'End Combat Test'); toBattlefield(s, 0, 'Second Main Test');
+  const bear = toBattlefield(s, 0, 'Grizzly Bears');
+  passBoth(s); passBoth(s);
+  assert.ok(R.act(s, 0, { type: 'declareAttackers', attackers: [bear] }).ok);
+  let g = 40;
+  while (s.step !== 'combat_end' && g--) { const d = s.decision; if (d?.kind === 'declareBlockers') R.act(s, d.player, { type: 'declareBlockers', blocks: {} }); else passBoth(s); }
+  assert.equal(s.step, 'combat_end');
+  resolveStack(s);
+  assert.equal(s.players[0].life, 21, 'innesco di fine combattimento');
+  assert.ok(s.objects[bear].attacking, 'durante la fine del combattimento la creatura è ancora attaccante');
+  assert.equal(s.players[1].life, 18);
+  passBoth(s); resolveStack(s);
+  assert.equal(s.step, 'main2'); assert.ok(!s.objects[bear].attacking);
+  assert.equal(s.players[0].life, 23, '"At the beginning of your second main phase"');
+  // turno senza attaccanti: la sottofase di fine combattimento c'è comunque (508.8)
+  advance(s, 1, 'main1'); advance(s, 0, 'main2'); resolveStack(s);
+  assert.equal(s.players[0].life, 27, 'fine combattimento nel turno avversario (+1), nel mio senza attaccanti (+1), seconda fase principale (+2)');
+});
+// Deathrite Shaman (rvr/363): con un bersaglio non è un'abilità di mana (ruling 2016-06-08), si risolve dalla pila e il colore si sceglie alla risoluzione
+addCard({ n: 'Deathrite Shaman', mc: '{B/G}', mv: 1, tl: 'Creature — Elf Shaman', ot: '{T}: Exile target land card from a graveyard. Add one mana of any color.\n{B}, {T}: Exile target instant or sorcery card from a graveyard. Each opponent loses 2 life.\n{G}, {T}: Exile target creature card from a graveyard. You gain 2 life.', p: '1', t: '2', c: ['B', 'G'] });
+t('Deathrite Shaman: esilia la terra bersaglio e aggiunge un mana del colore scelto (605.1a)', () => {
+  assert.equal(compileCard(C('Deathrite Shaman')).level, 'full');
+  assert.equal(compileCard({ id: 'x-rock-draw', n: 'Rock Draw Test', tl: 'Artifact', ot: '{1}, {T}: Add one mana of any color. Draw a card.' }).level, 'manual', 'senza bersaglio resta manuale');
+  const s = game({ [id('Forest')]: 29, [id('Deathrite Shaman')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s); advance(s, 0, 'main1');
+  const dr = toBattlefield(s, 0, 'Deathrite Shaman');
+  const pl = s.players[1].library[0]; R.move(s, pl, 'graveyard');
+  assert.ok(R.act(s, 0, { type: 'activate', iid: dr, idx: 0, targets: [{ iid: pl }] }).ok);
+  passBoth(s);
+  const d = s.decision;
+  assert.equal(d?.kind, 'chooseColor'); assert.ok(d.mana);
+  assert.ok(R.act(s, 0, { type: 'chooseColor', color: 'G' }).ok);
+  assert.equal(s.players[0].pool.G, 1); assert.equal(s.objects[pl].zone, 'exile');
+});
 console.log(`\n${pass} test superati`);

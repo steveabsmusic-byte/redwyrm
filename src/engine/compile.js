@@ -235,6 +235,9 @@ function parseOne(s, N1) {
   if ((m = R(`(~|${TGT}) fights (${TGT})`))) return [{ op: 'fight', a: m[1] === '~' ? { self: true } : { target: parseTarget(m[1]) }, b: parseTarget(m[2]) }];
   // mana come effetto (rituali)
   if ((m = R('add ((?:\\{[WUBRGC]\\})+)'))) return [{ op: 'addMana', mana: [...m[1].matchAll(/\{(\w)\}/g)].map((z) => z[1]) }];
+  // mana a scelta come parte di un effetto che si risolve (Deathrite Shaman: l'abilità ha un bersaglio, quindi non è un'abilità di mana, 605.1a)
+  if ((m = R('add one mana of any color'))) return [{ op: 'addManaChoice', options: ['W', 'U', 'B', 'R', 'G'] }];
+  if ((m = R('add \\{([WUBRGC])\\} or \\{([WUBRGC])\\}'))) return [{ op: 'addManaChoice', options: [m[1], m[2]] }];
   // sacrifici
   if ((m = R(`(each opponent|each player|target player|target opponent) sacrifices ${N} (creature|artifact|enchantment|land|permanent|nonland permanent)s?`))) return [{ op: 'sacrifice', who: m[1].toLowerCase(), n: N1(m[2]), what: m[3].toLowerCase(), ...(/target/.test(m[1]) ? { target: parseTarget(m[1]) } : {}) }];
   if ((m = R(`sacrifice ${N} (creature|artifact|enchantment|land|permanent)s?`))) return [{ op: 'sacrifice', who: 'you', n: N1(m[1]), what: m[2].toLowerCase() }];
@@ -269,6 +272,15 @@ function parseOne(s, N1) {
   if ((m = R('return (?:it|that card) to the battlefield under its owner\'s control( at the beginning of the next end step)?'))) return [{ op: 'flickerReturn', delayed: !!m[1] }];
   // Esplorare (701.44a): rivela la prima carta; terra in mano, altrimenti segnalino +1/+1 e la carta può andare al cimitero
   if ((m = R('(~|it) explores'))) return [{ op: 'explore', ...obj(m[1]) }];
+  // Segnalini stordimento (122.1d): "tap target creature an opponent controls and put a stun counter on it" (Sharae of Numbing Depths):
+  // "it" è lo stesso bersaglio appena tappato, quindi un solo effetto con un solo bersaglio
+  if ((m = R(`tap (${OBJ}) and put ${N} stun counters? on (?:it|that creature)`)) && typeof N1(m[2]) === 'number') return [{ op: 'tap', stun: N1(m[2]), ...obj(m[1]) }];
+  if ((m = R(`put ${N} stun counters? on (${OBJ})`)) && typeof N1(m[1]) === 'number') return [{ op: 'stun', n: N1(m[1]), ...obj(m[2]) }];
+  // Tramare (701.50a): pesca una carta, poi scarta una carta; se hai scartato una carta non terra, un segnalino +1/+1 su chi trama
+  if ((m = R('~ connives'))) return [{ op: 'connive', n: 1 }];
+  // "Counter target noncreature spell. Its controller loses 2 life." (Countersquall): il controllore della magia bersaglio,
+  // anche se la magia non può essere neutralizzata (ruling di Countersquall, 2018-12-07)
+  if ((m = R('its controller loses (\\d+) life'))) return [{ op: 'loseLife', n: N1(m[1]), ref: 'targetCtl' }];
   // "It gains haste." senza durata dopo aver creato o riportato sul campo quell'oggetto (611.2a: dura finché resta lo stesso oggetto)
   if ((m = R(`(?:it|they|that creature|those creatures|that token|those tokens) gains? (${KW_RE})(?: and (${KW_RE}))?`))) return [{ op: 'grantPerm', kw: m[1].toLowerCase(), kw2: m[2]?.toLowerCase() }];
   void lc;
@@ -281,7 +293,9 @@ const REF_SET = new Set(['token', 'reanimate']); // effetti che segnano gli ogge
 const prevRef = (list, i) => { let j = i - 1; while (list[j]?.op === 'grantPerm') j--; return list[j]?.op; };
 function checkRefs(list) {
   return list.every((e, i) => (e.op !== 'atEndStep' || REF_OK.has(prevRef(list, i))) && (e.op !== 'grantPerm' || REF_SET.has(prevRef(list, i))) && !(e.op === 'attach' && e.ref === 'created' && list[i - 1]?.op !== 'token')
-    && !(e.op === 'flickerReturn' && !(list[i - 1]?.op === 'exile' && !list[i - 1].optional)));
+    && !(e.op === 'flickerReturn' && !(list[i - 1]?.op === 'exile' && !list[i - 1].optional))
+    // "Its controller" ha senso solo subito dopo "Counter target ... spell" (il controllore della magia bersaglio)
+    && !(e.ref === 'targetCtl' && !(list[i - 1]?.op === 'counter' && list[i - 1].target && !list[i - 1].optional && list[i - 1].unless == null)));
 }
 
 /** Azioni facoltative non di costo che il motore unisce al loro "If you do" (solo pescare: l'esito della scelta è sempre chiaro). */
@@ -525,6 +539,8 @@ const TRIGGERS = [
   [/^When(?:ever)? ~ becomes the target of a spell or ability, (.+)$/i, () => ({ ev: 'becomesTarget' })],
   // 701.37a: diventa mostruoso solo se la mostruosità si risolve con la creatura sul campo e non già mostruosa (ruling di Hydra Broodmaster)
   [/^When(?:ever)? ~ becomes monstrous, (.+)$/i, () => ({ ev: 'monstrous' })],
+  // 511.2: "at end of combat" si innesca all'inizio della sottofase di fine combattimento (di ogni combattimento, in ogni turno)
+  [/^At end of combat, (.+)$/i, () => ({ ev: 'endCombat' })],
 ];
 
 // ----------------------------------------------------------------- statiche
@@ -912,6 +928,8 @@ export function compileCard(card) {
       if (base.ev === 'etb' && /\bEquipment\b/.test(front)) effText = effText.replace(/^(you may )?attach it to /i, '$1attach ~ to ');
       // "When ~ becomes the target of a spell or ability, sacrifice it": "it" è ~ (ruling di Phantasmal Bear)
       if (base.ev === 'becomesTarget') effText = effText.replace(/^sacrifice it\.?$/i, 'sacrifice ~');
+      // "When ~ enters, it connives" (Raffine's Informant, Revel Ruiner): nell'innesco di ~ stessa "it" è ~
+      if (/^When(?:ever)? ~ (?:enters|attacks|blocks|dies|deals combat damage to a player|becomes tapped)\b[^,]*, it connives\.?$/i.test(line) && !/ or another /i.test(line)) effText = effText.replace(/^it connives/i, '~ connives');
       // 701.37c: la X dell'innesco è quella della mostruosità; il motore non la porta nell'innesco, quindi resta un passo guidato
       if (base.ev === 'monstrous' && /\bX\b/.test(effText)) { out.triggers.push({ ...base, effects: [{ op: 'manualStep', text: effText }], text: line }); out.guided.push(line); return; }
       const oncePerTurn = /\.? ?This ability triggers only once each turn\.?$/i.test(effText);
@@ -975,6 +993,9 @@ export function compileCard(card) {
         if ((mm = eff.match(/^Add \{([WUBRG])\}\{([WUBRG])\}, \{([WUBRG])\}\{([WUBRG])\}, or \{([WUBRG])\}\{([WUBRG])\}$/))) { out.abilities.push({ cost, mana: { pairs: [[mm[1], mm[2]], [mm[3], mm[4]], [mm[5], mm[6]]] }, text: line }); return; }
         const full = parseSentences(eff);
         const effects = full || parsePartial(eff);
+        // 605.1a: senza bersagli un'abilità attivata che aggiunge mana può essere un'abilità di mana (non usa la pila, 605.3b):
+        // il motore la metterebbe in pila, quindi resta manuale; con un bersaglio non è un'abilità di mana e si risolve normalmente
+        if (effects?.some((e) => e.op === 'addManaChoice') && !effects.some((e) => e.target)) { out.manual.push(line); return; }
         const zone = cost.discardSelf ? { fromHand: true } : cost.exileSelfGy || effects?.[0]?.op === 'returnSelf' ? { fromGy: true } : {};
         out.abilities.push({ cost, effects, sorcery, once, text: line, ...cond, ...zone });
         if (!full) out.guided.push(line);

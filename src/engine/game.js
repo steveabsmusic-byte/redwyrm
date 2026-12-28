@@ -661,7 +661,7 @@ export class Rules {
     const o = s.objects[iid];
     const mine = d.pid === o.controller;
     switch (tr.ev) {
-      case 'upkeep': case 'endstep': case 'beginCombat': case 'main1': case 'main2': case 'drawStep':
+      case 'upkeep': case 'endstep': case 'beginCombat': case 'main1': case 'main2': case 'drawStep': case 'endCombat':
         return ev === tr.ev && (!tr.yours || mine) && (!tr.opp || !mine) && (!tr.echo || !!o.echoDue) && (!tr.ifTime || (o.time || 0) > 0)
           && (!tr.attachedCtl || (!!o.attachedTo && s.objects[o.attachedTo]?.controller === d.pid));
       case 'gainLife': case 'youAttack': return ev === tr.ev && mine;
@@ -1649,15 +1649,16 @@ export class Rules {
           if (s.players[who]?.lost) break;
           const hand = s.players[who].hand;
           if (!hand.length || !n) break;
-          if (hand.length <= n) { for (const i of [...hand]) this.discardCard(s, i); break; }
-          pause({ kind: 'discardEffect', player: who, n });
+          if (hand.length <= n) { if (e.tally) ctx.conniveNonland = hand.filter((i) => !this.is(s, i, 'Land')).length; for (const i of [...hand]) this.discardCard(s, i); break; }
+          pause({ kind: 'discardEffect', player: who, n, ...(e.tally ? { tally: true } : {}) });
           return;
         }
         case 'discardHand': for (const i of [...s.players[controller].hand]) this.discardCard(s, i); break;
         case 'gain': this.gainLife(s, controller, n); break;
         case 'loseLife': {
           s.lastLost = 0;
-          const victims = e.each ? s.players.filter((p) => p.pid !== controller && !p.lost) : t ? [s.players[t.player]] : e.ref === 'eventPlayer' && ctx.eventPid != null ? [s.players[ctx.eventPid]] : [];
+          const victims = e.each ? s.players.filter((p) => p.pid !== controller && !p.lost) : t ? [s.players[t.player]] : e.ref === 'eventPlayer' && ctx.eventPid != null ? [s.players[ctx.eventPid]]
+            : e.ref === 'targetCtl' && ctx.targetCtl != null && !s.players[ctx.targetCtl]?.lost ? [s.players[ctx.targetCtl]] : [];
           for (const p of victims) { this.loseLife(s, p.pid, n); s.lastLost += n; }
           break;
         }
@@ -1679,6 +1680,7 @@ export class Rules {
         }
         case 'counter': {
           const it = s.stack.find((z) => z.sid === t.stack);
+          if (it) ctx.targetCtl = it.controller; // per "Its controller loses N life", anche se poi non viene neutralizzata
           if (it && it.kind === 'spell' && this.info(s, it.iid).uncounterable) { this.log(s, 'uncounterable', { cid: s.objects[it.iid].cid }); break; }
           if (it && it.kind === 'ability' && e.unless == null) { s.stack.splice(s.stack.indexOf(it), 1); this.log(s, 'countered', { cid: it.cid }); break; }
           if (it && e.unless != null) {
@@ -1692,7 +1694,27 @@ export class Rules {
           else if (it) { s.stack.splice(s.stack.indexOf(it), 1); this.toOwnerZone(s, it.iid, it.flashback ? 'exile' : 'graveyard'); this.log(s, 'countered', { cid: s.objects[it.iid].cid }); }
           break;
         }
-        case 'tap': if (subj?.iid) s.objects[subj.iid].tapped = true; break;
+        case 'tap':
+          if (subj?.iid) {
+            s.objects[subj.iid].tapped = true;
+            // "tap ... and put a stun counter on it": il segnalino va anche su una creatura già tappata (ruling di Sharae of Numbing Depths)
+            if (e.stun) this.addStun(s, subj.iid, e.stun);
+          }
+          break;
+        case 'stun': if (subj?.iid) this.addStun(s, subj.iid, n); break;
+        case 'connive': {
+          // 701.50a/d: chi controlla il permanente pesca N carte, poi scarta N carte, poi un segnalino +1/+1 per ogni carta non terra scartata.
+          // 701.50b: se ha già lasciato il campo trama comunque (pesca e scarta), ma il segnalino non va su niente (ruling di Raffine's Informant)
+          const me = s.objects[source];
+          ctx.conniveNonland = 0;
+          this.continueRest(s, { ...rest, effects: [{ op: 'draw', n: e.n }, { op: 'discard', n: e.n, who: 'you', tally: true }, { op: 'conniveCounters', iid: source, zc: me?.zone === 'battlefield' ? (me.zc || 0) : null }, ...rest.effects] });
+          return;
+        }
+        case 'conniveCounters': {
+          const me = s.objects[e.iid];
+          if (e.zc != null && me?.zone === 'battlefield' && (me.zc || 0) === e.zc && ctx.conniveNonland > 0) me.counters += this.plusCounters(s, e.iid, ctx.conniveNonland);
+          break;
+        }
         case 'untap': if (subj?.iid) this.untapObj(s, subj.iid); break;
         case 'untapAll': for (const iid of [...s.battlefield]) if (s.objects[iid].controller === controller && (e.what === 'permanents' || this.is(s, iid, e.what === 'lands' ? 'Land' : 'Creature'))) this.untapObj(s, iid); break;
         case 'tapAll': for (const q of this.opps(s, controller)) for (const iid of this.creatures(s, q)) s.objects[iid].tapped = true; break;
@@ -1758,7 +1780,9 @@ export class Rules {
             else if (!mine && ob.counters < 0) ob.counters--;
             if (mine && this.is(s, iid, 'Planeswalker')) ob.loyalty = (ob.loyalty || 0) + 1;
             if (mine && ob.levelCtr > 0) ob.levelCtr++; // segnalini livello dei tuoi permanenti
-            if (mine) for (const k of Object.keys(ob.named || {})) if (ob.named[k] > 0) ob.named = { ...ob.named, [k]: ob.named[k] + 1 }; // un segnalino di ogni tipo già presente (701.34a)
+            // un segnalino di ogni tipo già presente (701.34a), tranne gli stordimento sui tuoi permanenti (si può scegliere di non aggiungerli)
+            if (mine) for (const k of Object.keys(ob.named || {})) if (ob.named[k] > 0 && k !== 'stun') ob.named = { ...ob.named, [k]: ob.named[k] + 1 };
+            if (!mine && (ob.named?.stun || 0) > 0) ob.named = { ...ob.named, stun: ob.named.stun + 1 }; // stordimento sui permanenti avversari
           }
           for (const q of this.opps(s, controller)) if (s.players[q].poison) s.players[q].poison++;
           this.log(s, 'proliferate', { pid: controller });
@@ -1945,6 +1969,12 @@ export class Rules {
           break;
         }
         case 'addMana': for (const c of e.mana) s.players[controller].pool[c]++; break;
+        case 'addManaChoice': {
+          if (s.players[controller].lost) break;
+          if (e.options.length === 1) { s.players[controller].pool[e.options[0]]++; break; }
+          pause({ kind: 'chooseColor', player: controller, mana: true, cid: s.objects[source]?.cid ?? null, options: e.options });
+          return;
+        }
         case 'sacrifice': {
           const who = e.who === 'you' ? [controller] : e.who === 'each player' ? this.apnap(s) : t ? [t.player] : this.apnap(s).filter((q) => q !== controller);
           const pend = [];
@@ -2255,7 +2285,8 @@ export class Rules {
         return false;
       case 'combat_begin': this.fire(s, 'beginCombat', { pid: act }); return false;
       case 'attackers': {
-        if (s.players[act].lost || !this.creatures(s, act).some((i) => this.canAttack(s, i))) { s.combat = null; s.step = 'combat_end'; return false; }
+        // 508.8: nessun attaccante, si saltano bloccanti e danni ma la sottofase di fine combattimento avviene (e i suoi inneschi)
+        if (s.players[act].lost || !this.creatures(s, act).some((i) => this.canAttack(s, i))) { s.combat = null; s.step = 'combat_end'; return this.enterStep(s); }
         s.decision = { kind: 'declareAttackers', player: act };
         return false;
       }
@@ -2274,8 +2305,13 @@ export class Rules {
         if (!s.combat) return true;
         this.combatDamage(s, false); return false;
       case 'combat_end':
-        if (s.combat) for (const iid of s.battlefield) { const o = s.objects[iid]; o.attacking = false; o.blocking = null; o.attackTarget = null; }
-        s.combat = null; return false;
+        // 511.2: gli inneschi "at end of combat" all'inizio di questa sottofase; 511.3: le creature escono dal combattimento solo quando finisce (vedi main2)
+        this.fire(s, 'endCombat', { pid: act });
+        return false;
+      case 'main2':
+        this.leaveCombat(s);
+        this.fire(s, 'main2', { pid: act });
+        return false;
       case 'end':
         this.fire(s, 'endstep', { pid: act });
         // inneschi ritardati "all'inizio della prossima sottofase finale" (603.7): vanno in pila
@@ -2295,9 +2331,23 @@ export class Rules {
     }
   }
   /** Stappa un permanente: "becomes untapped" si innesca solo se era tappato. */
-  untapObj(s, iid) {
+  /** 511.3: alla fine della sottofase di fine combattimento tutte le creature escono dal combattimento. */
+  leaveCombat(s) {
+    for (const iid of s.battlefield) { const o = s.objects[iid]; if (o.attacking || o.blocking || o.attackTarget) { o.attacking = false; o.blocking = null; o.attackTarget = null; } }
+    s.combat = null;
+  }
+  /** Segnalini stordimento (122.1d); i raddoppiatori di segnalini valgono anche qui (122.6). */
+  addStun(s, iid, n) {
+    const o = s.objects[iid];
+    if (!o || o.zone !== 'battlefield' || !(n > 0)) return;
+    o.named = { ...(o.named || {}), stun: ((o.named || {}).stun || 0) + n * this.counterMult(s, o.controller) };
+    this.log(s, 'namedCounter', { cid: o.cid, kind: 'stun', n: o.named.stun });
+  }
+  untapObj(s, iid, manual = false) {
     const o = s.objects[iid];
     if (!o || !o.tapped) return;
+    // 122.1d: se un permanente con segnalini stordimento sta per stapparsi, invece si rimuove un segnalino stordimento (resta tappato, non "becomes untapped")
+    if (!manual && o.zone === 'battlefield' && (o.named?.stun || 0) > 0) { o.named = { ...o.named, stun: o.named.stun - 1 }; this.log(s, 'stunRemoved', { cid: o.cid }); return; }
     o.tapped = false;
     if (o.zone !== 'battlefield') return;
     // "Whenever ~ becomes untapped" riguarda solo il permanente stesso: si guardano solo i suoi inneschi
@@ -2553,6 +2603,8 @@ export class Rules {
       }
       case 'chooseColor': {
         if (a.type !== 'chooseColor' || !d.options.includes(a.color)) return { ok: false, why: 'bad' };
+        // mana di un colore a scelta aggiunto da un effetto che si risolve: va nella riserva e l'effetto continua
+        if (d.mana) { s.players[pid].pool[a.color]++; this.log(s, 'chooseColor', { pid, cid: d.cid, color: a.color }); this.closeDecision(s); this.continueRest(s, d.rest); return { ok: true }; }
         if (s.objects[d.iid]) s.objects[d.iid].chosenColor = a.color;
         this.log(s, 'chooseColor', { pid, cid: d.cid, color: a.color });
         this.closeDecision(s);
@@ -2592,6 +2644,7 @@ export class Rules {
       case 'discardEffect': {
         const p = s.players[pid];
         if (!a.iids || a.iids.length !== d.n || a.iids.some((i) => !p.hand.includes(i))) return { ok: false, why: 'choose_discard', n: d.n };
+        if (d.tally && d.rest?.ctx) d.rest.ctx.conniveNonland = a.iids.filter((i) => !this.is(s, i, 'Land')).length; // Tramare: carte non terra scartate
         for (const i of a.iids) this.discardCard(s, i);
         this.log(s, 'discardN', { pid, n: d.n });
         this.closeDecision(s);
@@ -2704,7 +2757,7 @@ export class Rules {
       case 'counter-': if (o) o.counters--; break;
       case 'loyalty+': if (o) o.loyalty = (o.loyalty || 0) + 1; break;
       case 'loyalty-': if (o) o.loyalty = (o.loyalty || 0) - 1; break;
-      case 'tap': if (o && o.controller === pid) { if (o.tapped) this.untapObj(s, t.iid); else o.tapped = true; } break;
+      case 'tap': if (o && o.controller === pid) { if (o.tapped) this.untapObj(s, t.iid, true); else o.tapped = true; } break;
       case 'ability': if (o && o.controller === pid) { this.log(s, 'manualAbility', { pid, cid: o.cid }); if (a.tap) o.tapped = true; } break;
       case 'token': this.makeToken(s, pid, { p: a.p | 0 || 1, t: a.t | 0 || 1, subtypes: 'Token', kws: [], colors: [] }); break;
       case 'mill': { const top = s.players[pid].library[0]; if (top) this.move(s, top, 'graveyard'); break; }

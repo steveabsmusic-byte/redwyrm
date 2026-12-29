@@ -1937,4 +1937,102 @@ t('Deathrite Shaman: esilia la terra bersaglio e aggiunge un mana del colore sce
   assert.ok(R.act(s, 0, { type: 'chooseColor', color: 'G' }).ok);
   assert.equal(s.players[0].pool.G, 1); assert.equal(s.objects[pl].zone, 'exile');
 });
+
+// ---------- lancio di una moneta (705.2), Scatenare (702.98a), Potenziamento (702.193), Divorare (702.82a), "this Spacecraft", esiliare la cima
+addCard({ n: 'Coin Test Machine', mc: '{1}', mv: 1, tl: 'Artifact', ot: '{T}: Flip a coin. If you win the flip, draw two cards. If you lose the flip, you lose 2 life.' });
+addCard({ n: 'Coin Thumb Test', mc: '{2}', mv: 2, tl: 'Artifact', ot: 'If you would flip a coin, instead flip two coins and ignore one.' });
+t('lancio di una moneta: vince o perde, e con un permanente che cambia i lanci resta a mano (705.2, 705.3)', () => {
+  const c = compileCard(C('Coin Test Machine'));
+  assert.equal(c.level, 'full');
+  assert.deepEqual(c.abilities[0].effects[0].win, [{ op: 'draw', n: 2 }]);
+  assert.equal(compileCard({ id: 'x-flip-t', n: 'Flip Target Test', tl: 'Sorcery', ot: 'Flip a coin. If you win the flip, destroy target creature.' }).level, 'manual', 'rami con bersaglio: resta manuale');
+  const seen = new Set();
+  for (let k = 0; k < 40 && seen.size < 2; k++) {
+    const s = game({ [id('Plains')]: 30, [id('Coin Test Machine')]: 1 }, { [id('Plains')]: 30 });
+    keepBoth(s); advance(s, 0, 'main1');
+    const m = toBattlefield(s, 0, 'Coin Test Machine');
+    const hand = s.players[0].hand.length;
+    assert.ok(R.act(s, 0, { type: 'activate', iid: m, idx: 0, targets: [] }).ok);
+    passBoth(s);
+    const won = s.players[0].hand.length === hand + 2;
+    assert.ok(won !== (s.players[0].life === 18), 'esattamente uno dei due rami');
+    seen.add(won);
+  }
+  assert.equal(seen.size, 2, 'in 40 lanci escono sia vittorie sia sconfitte');
+  const s = game({ [id('Plains')]: 28, [id('Coin Test Machine')]: 1, [id('Coin Thumb Test')]: 1 }, { [id('Plains')]: 30 });
+  keepBoth(s); advance(s, 0, 'main1');
+  const m = toBattlefield(s, 0, 'Coin Test Machine'); toBattlefield(s, 0, 'Coin Thumb Test');
+  assert.ok(R.act(s, 0, { type: 'activate', iid: m, idx: 0, targets: [] }).ok);
+  passBoth(s);
+  assert.equal(s.decision?.kind, 'manualResolve', 'con un effetto che cambia i lanci il lancio resta a mano');
+});
+addCard({ n: 'Unleash Test Hound', mc: '{1}{R}', mv: 2, tl: 'Creature — Dog', ot: 'Unleash (You may have this creature enter with a +1/+1 counter on it. It can\'t block as long as it has a +1/+1 counter on it.)', p: '2', t: '2', c: ['R'] });
+t('Scatenare: segnalino +1/+1 scelto mentre entra, poi non può bloccare (702.98a)', () => {
+  assert.equal(compileCard(C('Unleash Test Hound')).level, 'full');
+  const s = game({ [id('Mountain')]: 28, [id('Unleash Test Hound')]: 2 }, { [id('Mountain')]: 30 });
+  keepBoth(s); advance(s, 0, 'main1');
+  const [a, b] = [...s.players[0].library, ...s.players[0].hand].filter((i) => s.objects[i].cid === id('Unleash Test Hound'));
+  R.move(s, a, 'battlefield'); R.enter(s, a, 0);
+  assert.equal(s.decision?.kind, 'unleash');
+  assert.ok(R.act(s, 0, { type: 'unleash', counter: true }).ok);
+  R.move(s, b, 'battlefield'); R.enter(s, b, 0);
+  assert.ok(R.act(s, 0, { type: 'unleash', counter: false }).ok);
+  assert.equal(R.power(s, a), 3); assert.equal(R.power(s, b), 2);
+  const fake = toBattlefield(s, 1, 'Mountain');
+  s.objects[fake].mods.push({ animated: true });
+  assert.equal(R.canBlock(s, a, fake), false, 'con un segnalino +1/+1 non può bloccare');
+  assert.equal(R.canBlock(s, b, fake), true);
+});
+addCard({ n: 'Power Test Hero', mc: '{2}{R}', mv: 3, tl: 'Creature — Human Hero', ot: 'Power-up — {6}{R}: Put three +1/+1 counters on this creature.', p: '2', t: '2', c: ['R'] });
+t('Potenziamento: costo ridotto dal costo di mana nel turno in cui è entrata, una volta sola (702.193a/b)', () => {
+  const c = compileCard(C('Power Test Hero'));
+  assert.equal(c.level, 'full'); assert.ok(c.abilities[0].powerUp);
+  const s = game({ [id('Mountain')]: 26, [id('Power Test Hero')]: 1 }, { [id('Mountain')]: 30 });
+  keepBoth(s); advance(s, 0, 'main1');
+  for (let k = 0; k < 4; k++) toBattlefield(s, 0, 'Mountain');
+  const h = toHand(s, 0, 'Power Test Hero');
+  R.move(s, h, 'battlefield'); R.enter(s, h, 0);
+  assert.equal(R.powerUpCost(s, h, '{6}{R}'), '{4}', '{6}{R} meno {2}{R} = {4}');
+  assert.equal(R.powerUpCost(s, h, '{1}{W}'), '{W}', 'il {R} che non trova un simbolo uguale riduce il generico; il {W} resta');
+  assert.equal(R.powerUpCost(s, h, '{1}{R}'), '', 'mai sotto zero');
+  assert.ok(R.canActivate(s, 0, h, 0));
+  assert.ok(R.act(s, 0, { type: 'activate', iid: h, idx: 0, targets: [] }).ok);
+  passBoth(s);
+  assert.equal(s.objects[h].counters, 3);
+  assert.equal(R.canActivate(s, 0, h, 0), false, 'una volta sola');
+  s.objects[h].enteredTurn = s.turn - 2; s.objects[h].poweredUp = false;
+  assert.equal(R.powerUpCost(s, h, '{6}{R}'), '{6}{R}', 'in un turno successivo costo pieno');
+});
+addCard({ n: 'Devour Test Beast', mc: '{3}{G}{G}', mv: 5, tl: 'Creature — Beast', ot: 'Devour 2 (As this creature enters, you may sacrifice any number of creatures. This creature enters with twice that many +1/+1 counters on it.)\nWhenever another creature dies, you gain 1 life.', p: '4', t: '4', c: ['G'] });
+addCard({ n: 'Death Watch Test', mc: '{1}{B}', mv: 2, tl: 'Enchantment', ot: 'Whenever a creature dies, you gain 1 life.', c: ['B'] });
+t('Divorare: sacrifica quante creature vuoi mentre entra, N segnalini per ognuna (702.82a, ruling di Mycoloth)', () => {
+  assert.equal(compileCard(C('Devour Test Beast')).devour, 2);
+  const s = game({ [id('Forest')]: 25, [id('Devour Test Beast')]: 1, [id('Unleash Test Hound')]: 3, [id('Death Watch Test')]: 1 }, { [id('Forest')]: 30 });
+  keepBoth(s); advance(s, 0, 'main1');
+  const hounds = [...s.players[0].library, ...s.players[0].hand].filter((i) => s.objects[i].cid === id('Unleash Test Hound'));
+  for (const i of hounds) { R.move(s, i, 'battlefield'); s.objects[i].controller = 0; }
+  toBattlefield(s, 0, 'Death Watch Test');
+  const life = s.players[0].life;
+  const beast = toHand(s, 0, 'Devour Test Beast');
+  R.move(s, beast, 'battlefield'); R.enter(s, beast, 0);
+  assert.equal(s.decision?.kind, 'devour');
+  assert.ok(!s.decision.options.includes(beast), 'non può divorare se stessa');
+  assert.equal(hounds.length, 3, 'tre creature da divorare'); assert.ok(R.act(s, 0, { type: 'devour', iids: hounds.slice(0, 2) }).ok);
+  assert.equal(s.objects[beast].counters, 4);
+  assert.equal(s.objects[hounds[0]].zone, 'graveyard'); assert.equal(s.objects[hounds[2]].zone, 'battlefield');
+  resolveStack(s);
+  assert.equal(s.players[0].life, life + 2, 'solo l\'incantesimo vede le morti: la creatura che divora non era ancora sul campo');
+});
+t('"this Spacecraft" e "Exile the top card of your library"', () => {
+  const sp = compileCard({ id: 'x-ship', n: 'Ship Test', tl: 'Artifact — Spacecraft', ot: 'When this Spacecraft enters, destroy target noncreature permanent. Then this Spacecraft deals 4 damage to each creature.' });
+  assert.deepEqual(sp.triggers[0].effects.map((e) => e.op), ['destroy', 'damageEach']);
+  assert.equal(sp.level, 'full');
+  assert.deepEqual(parseEffect('Exile the top card of your library.'), [{ op: 'exileTop', n: 1 }]);
+  assert.deepEqual(parseEffect('Exile the top three cards of your library.'), [{ op: 'exileTop', n: 3 }]);
+  const s = game({ [id('Plains')]: 30 }, { [id('Plains')]: 30 });
+  keepBoth(s);
+  const top = s.players[0].library[0];
+  R.applyEffects(s, [{ op: 'exileTop', n: 1 }], [], 0, null, 0, {});
+  assert.equal(s.objects[top].zone, 'exile');
+});
 console.log(`\n${pass} test superati`);

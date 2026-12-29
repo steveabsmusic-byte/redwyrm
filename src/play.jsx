@@ -480,6 +480,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
         if (R.sacrificeOptions(s, me, { what: d.what, another: d.another }, d.except).includes(iid)) setPick((p) => (p.includes(iid) ? p.filter((x) => x !== iid) : p.length < d.n ? [...p, iid] : p));
         return;
       }
+      if (d.kind === 'devour') { if (d.options.includes(iid)) setPick((p) => (p.includes(iid) ? p.filter((x) => x !== iid) : [...p, iid])); return; }
       if (d.kind === 'legend') { if (d.options.includes(iid)) act({ type: 'legend', keep: iid }); return; }
       if (d.kind === 'auraAttach') { if (d.options.includes(iid)) act({ type: 'auraAttach', target: iid }); return; }
       if (d.kind === 'declareAttackers') {
@@ -555,6 +556,7 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
       || (d?.kind === 'declareAttackers' && ((o.controller === me && R.canAttack(s, iid)) || (atkFocus && oppWalkers.includes(iid))))
       || (d?.kind === 'declareBlockers' && ((o.controller === me && creature && !o.tapped) || (o.attacking && pending && R.defenderOf(s, iid) === me && R.canBlock(s, pending, iid))))
       || (d?.kind === 'sacrifice' && R.sacrificeOptions(s, me, { what: d.what, another: d.another }, d.except).includes(iid))
+      || (d?.kind === 'devour' && d.options.includes(iid))
       || (d?.kind === 'legend' && d.options.includes(iid))
       || (d?.kind === 'auraAttach' && d.options.includes(iid))
       || (pend?.step === 'sacrifice' && R.sacrificeOptions(s, me, pend.sacWhat, pend.iid).includes(iid))
@@ -837,6 +839,17 @@ function Board({ R, engine, ltext, t, onOpen, s, me, act, onExit, onRematch }) {
         buttons = <>
           <button className="btn" onClick={() => act({ type: 'shock', pay: false })}>{t('entersTapped')}</button>
           <button className="btn primary" onClick={() => act({ type: 'shock', pay: true })}>{t('payN', { n: d.n })}</button>
+        </>;
+        break;
+      case 'devour':
+        prompt = t('devourQ', { c: nameOfCid(d.cid), n: d.n });
+        buttons = <button className="btn primary" onClick={() => { act({ type: 'devour', iids: pick }); setPick([]); }}>{t('confirm')} ({pick.length})</button>;
+        break;
+      case 'unleash':
+        prompt = t('unleashQ', { c: nameOfCid(d.cid) });
+        buttons = <>
+          <button className="btn" onClick={() => act({ type: 'unleash', counter: false })}>{t('unleashNo')}</button>
+          <button className="btn primary" onClick={() => act({ type: 'unleash', counter: true })}>{t('unleashYes')}</button>
         </>;
         break;
       case 'scry':

@@ -283,6 +283,17 @@ function parseOne(s, N1) {
   if ((m = R('its controller loses (\\d+) life'))) return [{ op: 'loseLife', n: N1(m[1]), ref: 'targetCtl' }];
   // "It gains haste." senza durata dopo aver creato o riportato sul campo quell'oggetto (611.2a: dura finché resta lo stesso oggetto)
   if ((m = R(`(?:it|they|that creature|those creatures|that token|those tokens) gains? (${KW_RE})(?: and (${KW_RE}))?`))) return [{ op: 'grantPerm', kw: m[1].toLowerCase(), kw2: m[2]?.toLowerCase() }];
+  // "Exile the top card of your library" da sola (Mystic Forge): la carta va in esilio a faccia in su, senza altri permessi
+  if ((m = R(`exile the top (card|${N} cards) of your library`)) && (m[1].toLowerCase() === 'card' || typeof N1(m[2]) === 'number')) return [{ op: 'exileTop', n: m[1].toLowerCase() === 'card' ? 1 : N1(m[2]) }];
+  // Lancio di una moneta (705.2): chi lancia sceglie testa o croce; se indovina vince il lancio, altrimenti lo perde.
+  // "Flip a coin. If you win the flip, X. If you lose the flip, Y." (unite da joinFlip); i rami non possono avere bersagli
+  if ((m = s.match(/^FLIP⟦([^⟧]*)⟧⟦([^⟧]*)⟧$/))) {
+    const br = (t) => (t ? parseSentences(t) : []);
+    const win = br(m[1]), lose = br(m[2]);
+    const noT = (l) => l && l.every((e) => !e.target && e.op !== 'fight' && e.op !== 'mayCost' && e.op !== 'mayDo' && !e.optional);
+    const text = ['Flip a coin.', m[1] && `If you win the flip, ${m[1]}.`, m[2] && `If you lose the flip, ${m[2]}.`].filter(Boolean).join(' ');
+    return noT(win) && noT(lose) && (win.length || lose.length) ? [{ op: 'coinFlip', win, lose, text }] : null;
+  }
   void lc;
   return null;
 }
@@ -337,9 +348,26 @@ function joinIfYouDo(parts) {
   }
   return out;
 }
+/** "Flip a coin. If you win the flip, X. If you lose the flip, Y." → una frase sola (FLIP⟦X⟧⟦Y⟧). */
+function joinFlip(parts) {
+  const out = [];
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i].replace(/\.$/, '');
+    if (/^flip a coin$/i.test(p)) {
+      let win = '', lose = '', j = i + 1, m;
+      while (j < parts.length && j <= i + 2 && (m = parts[j].replace(/\.$/, '').match(/^If you (win|lose) the flip, (.+)$/i))) {
+        if (m[1].toLowerCase() === 'win' && !win) win = m[2]; else if (m[1].toLowerCase() === 'lose' && !lose) lose = m[2]; else break;
+        j++;
+      }
+      if (j > i + 1 && !/⟦|⟧/.test(win + lose)) { out.push(`FLIP⟦${win}⟧⟦${lose}⟧`); i = j - 1; continue; }
+    }
+    out.push(parts[i]);
+  }
+  return out;
+}
 /** Più frasi di fila: tutte devono essere riconosciute. */
 export function parseSentences(text) {
-  const parts = joinIfYouDo(joinDig(joinImpulse(text.replace(/\s+/g, ' '))).split(/\.\s+(?=[A-Z~•])/).map((x) => x.trim().replace(/^Then,? /i, '')).filter(Boolean));
+  const parts = joinFlip(joinIfYouDo(joinDig(joinImpulse(text.replace(/\s+/g, ' '))).split(/\.\s+(?=[A-Z~•])/).map((x) => x.trim().replace(/^Then,? /i, '')).filter(Boolean)));
   const out = [];
   for (const p of parts) {
     let e = parseEffect(p);
@@ -355,7 +383,7 @@ export function parseSentences(text) {
  * Le frasi che dipendono da una parte manuale ("If you do", "Otherwise", "It"...) restano con lei.
  */
 export function parsePartial(text) {
-  const parts = joinIfYouDo(joinDig(joinImpulse(text.replace(/\s+/g, ' '))).split(/\.\s+(?=[A-Z~•])/).map((x) => x.trim()).filter(Boolean));
+  const parts = joinFlip(joinIfYouDo(joinDig(joinImpulse(text.replace(/\s+/g, ' '))).split(/\.\s+(?=[A-Z~•])/).map((x) => x.trim()).filter(Boolean)));
   const out = [];
   let known = 0;
   for (const p0 of parts) {
@@ -389,7 +417,7 @@ function normalize(text, name) {
   let t = (text || '').replace(/\([^)]*\)/g, '').replace(/[ \t]+/g, ' ').replace(/ +([.,:])/g, '$1');
   const names = [name, name.split(',')[0], name.split(' of ')[0]].filter((n) => n && n.length > 2 && n.split(' ').length <= 6).sort((a, b) => b.length - a.length);
   for (const n of [...new Set(names)]) t = t.split(n).join('~');
-  t = t.replace(/\bthis (creature|spell|enchantment|artifact|land|permanent|token|equipment|aura|vehicle|planeswalker|card|siege|battle|class)\b/gi, '~');
+  t = t.replace(/\bthis (creature|spell|enchantment|artifact|land|permanent|token|equipment|aura|vehicle|planeswalker|card|siege|battle|class|spacecraft)\b/gi, '~');
   return t.replace(/−/g, '-');
 }
 
@@ -758,7 +786,7 @@ export function compileCard(card) {
     if (cyclingLine(l) || addCostLine(l)) return;
     // parole chiave: "Flying, vigilance"
     const parts = l.split(/,\s*|;\s*/).map((x) => x.toLowerCase());
-    if (parts.every((p) => KEYWORDS.includes(p) || EXTRA_KW.includes(p) || /^partner with /.test(p) || /^(ward \{\d+\}|toxic \d+|annihilator \d+|afflict \d+|bushido \d+|renown \d+|vanishing(?: \d+)?|mentor|exploit|job select|battle cry|saddle \d+|fading \d+|fabricate \d+|protection from (white|blue|black|red|green|everything|creatures|artifacts))$/.test(p))) {
+    if (parts.every((p) => KEYWORDS.includes(p) || EXTRA_KW.includes(p) || /^partner with /.test(p) || /^(ward \{\d+\}|toxic \d+|annihilator \d+|afflict \d+|bushido \d+|renown \d+|vanishing(?: \d+)?|mentor|exploit|job select|battle cry|unleash|devour \d+|saddle \d+|fading \d+|fabricate \d+|protection from (white|blue|black|red|green|everything|creatures|artifacts))$/.test(p))) {
       for (const p of parts) {
         let k;
         if ((k = p.match(/^ward \{(\d+)\}$/))) out.ward = Number(k[1]);
@@ -777,6 +805,11 @@ export function compileCard(card) {
         else if (p === 'exploit') out.triggers.push({ ev: 'etb', effects: [{ op: 'exploitCheck' }, { op: 'mayCost', cost: { sacrifice: { what: 'creature', another: false } }, then: [{ op: 'exploited' }] }], text: line });
         // Scegli il mestiere (702.182a): pedina Eroe 1/1 incolore, poi l'Equipaggiamento le si attacca
         // Grido di battaglia (702.91a): "Whenever this creature attacks, each other attacking creature gets +1/+0 until end of turn"; 702.91b: ogni istanza si innesca da sola
+        // Scatenare (702.98a): può entrare con un segnalino +1/+1 in più; non può bloccare finché ha un segnalino +1/+1 (uno qualsiasi, ruling di Tesak)
+        else if (p === 'unleash') out.unleash = true;
+        // Divorare N (702.82a): mentre entra si sacrificano quante creature si vuole, N segnalini +1/+1 per ognuna.
+        // Con forza o costituzione stampata non positiva (o variabile) resta a mano: le azioni di stato potrebbero agire prima della scelta
+        else if ((k = p.match(/^devour (\d+)$/))) { if (Number(face.t ?? card.t) > 0) out.devour = Number(k[1]); else out.manual.push(line); }
         else if (p === 'battle cry') out.triggers.push({ ev: 'attacks', effects: [{ op: 'pumpAll', p: '+1', t: '+0', attacking: true, other: true }], text: line });
         else if (p === 'job select') out.triggers.push({ ev: 'etb', effects: [{ op: 'token', n: 1, p: 1, t: 1, colors: [], subtypes: 'Hero', kws: [], artifact: false, tapped: false }, { op: 'attach', ref: 'created' }], text: line });
         // Sellare N (702.171a): tappa altre creature stappate con forza totale N o più; sellata fino alla fine del turno; solo come stregoneria
@@ -788,6 +821,17 @@ export function compileCard(card) {
         else if (p === 'persist' || p === 'undying') { out.keywords.add(p); out.triggers.push({ ev: 'dies', effects: [{ op: 'returnCounter', kind: p }], text: line }); }
         else out.keywords.add(p.startsWith('partner') ? 'partner' : p);
       }
+      return;
+    }
+    // Potenziamento (702.193a): "Power-up — [Costo]: [Effetto]" = abilità attivata, una volta sola; se il permanente è entrato
+    // in questo turno il costo si riduce del suo costo di mana (702.193b). Simboli ibridi, phyrexiani o {X}: resta a mano
+    if ((m = l.match(/^Power-up — ((?:\{[^}]+\})+): (.+)$/))) {
+      const plain = (mc) => /^(?:\{(?:\d+|[WUBRGC])\})*$/.test(mc || '');
+      if (!plain(m[1]) || !plain(face.mc ?? card.mc) || !(face.mc ?? card.mc)) { out.manual.push(line); return; }
+      const full = parseSentences(m[2]);
+      const effects = full || parsePartial(m[2]);
+      out.abilities.push({ cost: { mana: m[1], tap: false }, effects, powerUp: true, text: line });
+      if (!full) out.guided.push(line);
       return;
     }
     // Ninjutsu (702.49a): dalla mano, riportando in mano un tuo attaccante non bloccato ("Commander ninjutsu" resta a mano)
@@ -1206,7 +1250,7 @@ export function compileCard(card) {
     if (['split', 'flip', 'aftermath'].includes(layout)) out.manual.push('(altra faccia)'); else out.guided.push('(altra faccia)');
   }
   out.landBack = landBack;
-  const anyAuto = out.spell || out.modes || out.keywords.size || out.mana.length || out.abilities.length || out.triggers.length || out.statics.length || out.aura || out.retrace || out.jumpStart || out.escape || out.ascend || out.startEngines || out.entersTapped || out.tappedUnless || out.shock || out.attackUnless || out.bloodthirst || out.stateSac || out.entersNamed || out.umbra || out.plot || out.foretell || out.mayStayTapped;
+  const anyAuto = out.spell || out.modes || out.keywords.size || out.mana.length || out.abilities.length || out.triggers.length || out.statics.length || out.aura || out.retrace || out.jumpStart || out.escape || out.ascend || out.startEngines || out.entersTapped || out.tappedUnless || out.shock || out.attackUnless || out.bloodthirst || out.stateSac || out.entersNamed || out.umbra || out.plot || out.foretell || out.mayStayTapped || out.unleash || out.devour;
   out.level = !out.manual.length && !out.guided.length ? 'full' : anyAuto ? 'partial' : 'manual';
   cache.set(card.id, out);
   return out;

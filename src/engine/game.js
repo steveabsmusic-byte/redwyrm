@@ -364,7 +364,7 @@ export class Rules {
     if (zone !== 'stack') o.faceDown = false;
     o.evoked = false;
     o.zc = (o.zc || 0) + 1; // nuovo oggetto a ogni cambio di zona (400.7)
-    Object.assign(o, { age: 0, echoDue: false, unearthed: false, prevent: null, time: 0, fade: 0, classLevel: 0, levelCtr: 0, named: {}, renowned: false, saddled: 0, dashed: false, stolen: false, plotted: null, foretold: null, keepTapped: false }); // "sellata" finisce se lascia il campo (702.171b)
+    Object.assign(o, { age: 0, echoDue: false, unearthed: false, prevent: null, time: 0, fade: 0, classLevel: 0, levelCtr: 0, named: {}, renowned: false, saddled: 0, dashed: false, stolen: false, plotted: null, foretold: null, keepTapped: false, poweredUp: false, enteredTurn: null }); // "sellata" finisce se lascia il campo (702.171b)
     Object.assign(o, { zone, tapped: false, damage: 0, counters: 0, regen: 0, lore: 0, monstrous: false, kicked: false, loyalty: 0, mods: [], attacking: false, blocking: null, deathtouched: false, attachedTo: null, controller: o.owner, used: {}, kwCounters: [], face: zone === 'battlefield' ? o.face : 0, chosenColor: null });
     if (zone === 'battlefield') { s.battlefield.push(iid); o.sick = true; }
     else { const arr = s.players[o.owner][zone]; if (top) arr.push(iid); else arr.unshift(iid); }
@@ -570,6 +570,7 @@ export class Rules {
     const info = this.info(s, iid);
     o.controller = controller;
     o.used = {};
+    o.enteredTurn = s.turn; // "entered this turn" (Potenziamento, 702.193a)
     // Aura messa sul campo senza essere lanciata (303.4f): chi la controlla sceglie cosa incantare, senza prendere di mira;
     // se non c'è niente di legale resta nella zona da cui veniva (303.4g)
     if (this.is(s, iid, 'Aura') && !o.attachedTo && info.aura && !o.token) {
@@ -624,6 +625,13 @@ export class Rules {
     for (const en of info.entersNamed || []) o.named = { ...(o.named || {}), [en.kind]: ((o.named || {})[en.kind] || 0) + en.n * this.counterMult(s, controller) };
     if (info.echo) o.echoDue = true; // Eco: va pagata al prossimo mantenimento di chi lo controlla
     if (this.is(s, iid, 'Planeswalker')) o.loyalty = Number.parseInt(this.card(s, iid)?.l, 10) || 0;
+    // Scatenare (702.98a): chi lo controlla sceglie mentre entra se metterci un segnalino +1/+1 in più (ruling di Tesak: da qualsiasi zona)
+    // Divorare (702.82a): la scelta si fa mentre entra (ruling di Mycoloth); solo creature già sul campo, non se stessa
+    if (info.devour && this.is(s, iid, 'Creature')) {
+      const options = this.sacrificeOptions(s, controller, { what: 'creature', another: true }, iid);
+      if (options.length) this.pushDecision(s, { kind: 'devour', player: controller, iid, cid: o.cid, zc: o.zc || 0, n: info.devour, options });
+    }
+    if (info.unleash) this.pushDecision(s, { kind: 'unleash', player: controller, iid, cid: o.cid, zc: o.zc || 0 });
     if (info.shock && !tapped) { o.tapped = true; this.pushDecision(s, { kind: 'shock', player: controller, iid, n: info.shock, cid: o.cid }); }
     for (const tr of info.triggers) if (tr.ev === 'etb' || tr.ev === 'etbOrAttack') this.queue(s, iid, tr, controller, { eventIid: iid });
     if (info.chapters) this.addLore(s, iid);
@@ -644,7 +652,7 @@ export class Rules {
   fire(s, ev, data = {}) {
     for (const iid of [...s.battlefield]) {
       const o = s.objects[iid];
-      if (!o) continue;
+      if (!o || iid === s.devouring) continue;
       const info = this.info(s, iid);
       info.triggers.forEach((tr, k) => {
         if (!this.matches(s, iid, tr, ev, data)) return;
@@ -1006,6 +1014,7 @@ export class Rules {
       if (typeof c.loyalty === 'number' && c.loyalty < 0 && (o.loyalty || 0) < -c.loyalty) return false;
     }
     if (ab.once && o.used?.[idx] === s.turn) return false;
+    if (ab.powerUp && o.poweredUp) return false; // 702.193a: una volta sola (per questo oggetto)
     if (ab.maxSpeed && !this.maxSpeed(s, pid)) return false; // 702.178a
     if (c.tap && !this.canTap(s, iid)) return false;
     if (c.life && s.players[pid].life < c.life) return false;
@@ -1028,7 +1037,25 @@ export class Rules {
     if (this.splitSecond(s)) return false;
     const okFx = (fx) => !fx || !this.targetSpecs(fx).some((sp) => !sp.optional && !this.allTargets(s, sp, pid, iid).length);
     if (ab.modes ? !ab.modes.some(okFx) : !okFx(ab.effects)) return false;
-    return !!this.planPayment(s, pid, c.mana, 0, 0, c.tap ? iid : null);
+    return !!this.planPayment(s, pid, ab.powerUp ? this.powerUpCost(s, iid, c.mana) : c.mana, 0, 0, c.tap ? iid : null);
+  }
+  /**
+   * Costo del Potenziamento (702.193b): se il permanente è entrato in questo turno, il generico del suo costo di mana riduce il generico,
+   * ogni simbolo colorato o incolore riduce un simbolo uguale e quello in eccesso riduce un mana generico.
+   */
+  powerUpCost(s, iid, mana) {
+    const o = s.objects[iid];
+    if (!o || o.enteredTurn !== s.turn) return mana;
+    const syms = (mc) => [...(mc || '').matchAll(/\{([^}]+)\}/g)].map((z) => z[1]);
+    const cost = syms(mana);
+    let generic = cost.filter((z) => /^\d+$/.test(z)).reduce((a, z) => a + Number(z), 0);
+    const colored = cost.filter((z) => !/^\d+$/.test(z));
+    for (const z of syms(this.card(s, iid)?.mc)) {
+      if (/^\d+$/.test(z)) { generic -= Number(z); continue; }
+      const k = colored.indexOf(z);
+      if (k >= 0) colored.splice(k, 1); else generic -= 1;
+    }
+    return (generic > 0 ? `{${generic}}` : '') + colored.map((z) => `{${z}}`).join('');
   }
   /** Attaccanti non bloccati di pid (509.1h): dopo la dichiarazione dei bloccanti, senza creature dichiarate a bloccarli. */
   unblockedAttackers(s, pid) {
@@ -1439,8 +1466,9 @@ export class Rules {
     if (c.sacrifice && (!a.sacrifice || !this.sacrificeOptions(s, pid, c.sacrifice, a.iid).includes(a.sacrifice))) return { ok: false, why: 'choose_sacrifice' };
     if (c.ninjutsu && !this.unblockedAttackers(s, pid).includes(a.ninjaReturn)) return { ok: false, why: 'choose_unblocked' };
     if (c.tapCreature && (!a.tapCreature || a.tapCreature === a.iid || s.objects[a.tapCreature]?.tapped || !this.creatures(s, pid).includes(a.tapCreature))) return { ok: false, why: 'choose_tap' };
-    const plan = this.planPayment(s, pid, c.mana, 0, 0, c.tap ? a.iid : null);
+    const plan = this.planPayment(s, pid, ab.powerUp ? this.powerUpCost(s, a.iid, c.mana) : c.mana, 0, 0, c.tap ? a.iid : null);
     if (!plan) return { ok: false, why: 'cant_pay' };
+    if (ab.powerUp) o.poweredUp = true;
     this.pay(s, pid, plan);
     if (c.tap) o.tapped = true;
     if (c.life) this.loseLife(s, pid, c.life);
@@ -1914,6 +1942,24 @@ export class Rules {
           if (me.time === 0) this.queue(s, source, { ev: 'lastTime', effects: [{ op: 'sacSelf' }], text: 'Vanishing' }, me.controller, {});
           break;
         }
+        case 'exileTop': {
+          const lib = s.players[controller].library;
+          const top = lib.slice(0, n);
+          for (const i of top) this.move(s, i, 'exile');
+          if (top.length) this.log(s, 'exileTop', { pid: controller, n: top.length });
+          break;
+        }
+        case 'coinFlip': {
+          // 705.2: chi lancia la moneta sceglie testa o croce e vince se indovina (esito 1 su 2). Con un permanente che cambia
+          // i lanci o ne dipende (705.3, "If you would flip a coin...", "Whenever you win a coin flip...") in una riga che il motore non capisce, il lancio resta a mano
+          const alters = s.battlefield.some((i) => { const inf = this.info(s, i); return [...inf.manual, ...inf.guided].some((l) => /\bflip/i.test(l) && !/(?:^|[,:] )flip a coin\b/i.test(l)); });
+          if (alters) { pause({ kind: 'manualResolve', player: controller, cid: s.objects[source]?.cid ?? null, name: s.objects[source]?.token?.n, text: [e.text], step: true }); return; }
+          const won = rnd(2) === 0;
+          this.log(s, won ? 'flipWin' : 'flipLose', { pid: controller });
+          const r = { effects: [...(won ? e.win : e.lose), ...effects.slice(k + 1)], targets: targets.slice(ti), controller, source, x, ctx };
+          this.continueRest(s, r);
+          return;
+        }
         case 'manualStep': {
           // frase che il motore non sa eseguire: il giocatore la applica con gli strumenti manuali, poi si continua
           pause({ kind: 'manualResolve', player: controller, cid: s.objects[source]?.cid ?? null, name: s.objects[source]?.token?.n, text: [e.text], step: true });
@@ -2371,6 +2417,7 @@ export class Rules {
   canBlock(s, blocker, attacker) {
     const b = s.objects[blocker];
     if (!b || b.tapped || !this.is(s, blocker, 'Creature') || this.kw(s, blocker, 'cantBlock')) return false;
+    if (this.info(s, blocker).unleash && b.counters > 0) return false; // Scatenare (702.98a): non può bloccare finché ha un segnalino +1/+1
     if (this.kw(s, attacker, 'unblockable')) return false;
     if (this.kw(s, blocker, 'blockFlyersOnly') && !this.kw(s, attacker, 'flying')) return false;
     if (this.kw(s, attacker, 'flying') && !(this.kw(s, blocker, 'flying') || this.kw(s, blocker, 'reach'))) return false;
@@ -2660,6 +2707,28 @@ export class Rules {
         if (next) { s.decision = { ...d, player: next.pid, n: next.n, what: next.what, pending: d.pending.slice(1) }; return { ok: true }; }
         this.closeDecision(s);
         this.continueRest(s, d.rest);
+        return { ok: true };
+      }
+      case 'devour': {
+        if (a.type !== 'devour') return { ok: false, why: 'bad' };
+        const ob = s.objects[d.iid];
+        const live = this.sacrificeOptions(s, pid, { what: 'creature', another: true }, d.iid);
+        const pick = [...new Set(a.iids || [])].filter((i) => d.options.includes(i) && live.includes(i));
+        if (pick.length && ob?.zone === 'battlefield' && (ob.zc || 0) === d.zc) {
+          // sacrificate tutte insieme (ruling di Mycoloth); la creatura che divora non era ancora sul campo: i suoi inneschi non le vedono
+          s.devouring = d.iid;
+          try { this.moveGroup(s, pick, 'graveyard'); } finally { s.devouring = null; }
+          ob.counters += this.plusCounters(s, d.iid, d.n * pick.length);
+          this.log(s, 'devour', { pid, cid: d.cid, n: pick.length });
+        }
+        this.closeDecision(s);
+        return { ok: true };
+      }
+      case 'unleash': {
+        if (a.type !== 'unleash') return { ok: false, why: 'bad' };
+        const ob = s.objects[d.iid];
+        if (a.counter && ob?.zone === 'battlefield' && (ob.zc || 0) === d.zc) { ob.counters += this.plusCounters(s, d.iid, 1); this.log(s, 'unleash', { pid, cid: d.cid }); }
+        this.closeDecision(s);
         return { ok: true };
       }
       case 'shock': {

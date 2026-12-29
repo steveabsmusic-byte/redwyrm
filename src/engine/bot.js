@@ -50,6 +50,10 @@ export function botAction(R, s, pid) {
         return { type: 'chooseColor', color: d.options.sort((a, b) => count[b] - count[a])[0] };
       }
       case 'shock': return { type: 'shock', pay: s.players[pid].life > 10 };
+      // Scatenare: il segnalino in più se la vita è al sicuro (senza segnalino la creatura può ancora bloccare)
+      // Divorare: solo le creature di poco valore (pedine 1/1 e simili)
+      case 'devour': return { type: 'devour', iids: d.options.filter((i) => value(R, s, i) <= 2) };
+      case 'unleash': return { type: 'unleash', counter: s.players[pid].life > 10 };
       case 'may': return { type: 'may', yes: true };
       case 'legend': return { type: 'legend', keep: d.options[d.options.length - 1] };
       case 'auraAttach': {

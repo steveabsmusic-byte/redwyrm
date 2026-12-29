@@ -21,10 +21,12 @@ const tpl = (l) => l.replace(/\{[^}]+\}/g, '{M}').replace(/\b\d+\b/g, 'N').repla
 function coverage(list, collect) {
   const lv = { full: 0, partial: 0, manual: 0 };
   const pats = new Map();
+  const unlock = new Map(); // carte "in parte" a cui manca una sola frase (escluse le bifronte): quale frase le renderebbe automatiche
   for (const c of list) {
     const r = compileCard(c);
     lv[r.level]++;
     if (!collect) continue;
+    const mine = new Set();
     for (const l of [...r.manual, ...r.guided]) {
       let body = l, kind = 'S';
       const tm = l.match(/^((?:When|Whenever|At)\b[^,]+), (.+)$/);
@@ -34,10 +36,13 @@ function coverage(list, collect) {
       if (isManual && tm) { body = tm[1]; kind = 'T'; } else if (isManual && am && /\{|Sacrifice|Tap|Discard|Pay|Exile|Remove|Put/.test(am[1])) { body = am[1]; kind = 'C'; }
       else if (tm) { body = tm[2]; kind = 'E'; } else if (am && /\{|Sacrifice|Tap|Discard|Pay|Exile|Remove/.test(am[1])) { body = am[2]; kind = 'E'; }
       const keys = kind === 'E' ? body.split(/\.\s+(?=[A-Z~•])/).map((x) => x.replace(/\.$/, '').trim()).filter((x) => x && !HANDLED.test(x) && !parseEffect(x)) : kind === 'S' ? [l] : [body];
-      for (const k of keys) { const key = `${kind}: ${tpl(k)}`; const e = pats.get(key) || { n: 0, ex: c.n }; e.n++; pats.set(key, e); }
+      for (const k of keys) { const key = `${kind}: ${tpl(k)}`; const e = pats.get(key) || { n: 0, ex: c.n }; e.n++; pats.set(key, e); mine.add(key); }
+    }
+    if (r.level !== 'full' && !r.manual.includes('(altra faccia)') && !r.guided.includes('(altra faccia)') && mine.size === 1) {
+      const key = [...mine][0]; const e = unlock.get(key) || { n: 0, ex: c.n }; e.n++; unlock.set(key, e);
     }
   }
-  return { lv, pats };
+  return { lv, pats, unlock };
 }
 const pct = (lv) => { const t = lv.full + lv.partial + lv.manual; return `automatiche ${(100 * lv.full / t).toFixed(1)}% · in parte ${(100 * lv.partial / t).toFixed(1)}% · manuali ${(100 * lv.manual / t).toFixed(1)}%`; };
 const top10 = coverage(pop.slice(0, 10000), false);
@@ -46,6 +51,9 @@ console.log(`COPERTURA top 10000: ${pct(top10.lv)}`);
 console.log(`COPERTURA tutte (${pop.length}): ${pct(all.lv)}`);
 console.log('FRASI NON CAPITE PIÙ FREQUENTI (S = riga, E = effetto, T = innesco sconosciuto, C = costo sconosciuto):');
 for (const [k, v] of [...all.pats.entries()].sort((a, b) => b[1].n - a[1].n).slice(0, arg('top', 80))) console.log(`  ${v.n}× ${k.slice(0, 150)} [${v.ex}]`);
+
+console.log('FRASI CHE RENDEREBBERO AUTOMATICHE PIÙ CARTE (carte non bifronte a cui manca solo quella frase):');
+for (const [k, v] of [...all.unlock.entries()].sort((a, b) => b[1].n - a[1].n).slice(0, arg('top', 80))) console.log(`  sblocca ${v.n}× ${k.slice(0, 150)} [${v.ex}]`);
 
 // ---------- riduzioni e aumenti di costo non ancora capiti (tutte, non solo le più frequenti)
 {

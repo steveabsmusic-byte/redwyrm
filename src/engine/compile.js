@@ -188,6 +188,8 @@ function parseOne(s, N1) {
   if ((m = R(`(${OBJ}) gets? ([+-]\\d+|[+-]X)\\/([+-]\\d+|[+-]X) until end of turn`))) return [{ op: 'pump', p: m[2], t: m[3], ...obj(m[1]) }];
   if ((m = R(`(${OBJ}) gets? ([+-]\\d+|[+-]X)\\/([+-]\\d+|[+-]X) and gains? (${KW_RE})(?: and (${KW_RE}))? until end of turn`))) return [{ op: 'pump', p: m[2], t: m[3], kw: m[4].toLowerCase(), kw2: m[5]?.toLowerCase(), ...obj(m[1]) }];
   if ((m = R(`(${OBJ}) gains? (${KW_RE})(?:,? and (${KW_RE}))? until end of turn`))) return [{ op: 'grant', kw: m[2].toLowerCase(), kw2: m[3]?.toLowerCase(), ...obj(m[1]) }];
+  // "~ gets +1/+0 until end of turn and can't be blocked this turn" (Merfolk Cave-Diver)
+  if ((m = R(`(${OBJ}) gets? ([+-]\\d+|[+-]X)\\/([+-]\\d+|[+-]X) until end of turn and can't be blocked this turn`))) return [{ op: 'pump', p: m[2], t: m[3], kw: 'unblockable', ...obj(m[1]) }];
   if ((m = R(`(${OBJ}) can't block this turn`))) return [{ op: 'grant', kw: 'cantBlock', ...obj(m[1]) }];
   if ((m = R('creatures you control get ([+-]\\d+|[+-]X)\\/([+-]\\d+|[+-]X) until end of turn'))) return [{ op: 'pumpAll', p: m[1], t: m[2] }];
   if ((m = R(`creatures you control get ([+-]\\d+)\\/([+-]\\d+) and gain (${KW_RE})(?: and (${KW_RE}))? until end of turn`))) return [{ op: 'pumpAll', p: m[1], t: m[2], kw: m[3].toLowerCase(), kw2: m[4]?.toLowerCase() }];
@@ -500,6 +502,8 @@ const TRIGGERS = [
   [/^Whenever ~ becomes blocked, (.+)$/i, () => ({ ev: 'becomesBlocked' })],
   [/^Whenever an opponent casts a spell, (.+)$/i, () => ({ ev: 'oppCast' })],
   [/^Whenever a player casts a spell, (.+)$/i, () => ({ ev: 'anyCast' })],
+  [/^Whenever a player casts a noncreature spell, (.+)$/i, () => ({ ev: 'anyCast', filter: 'noncreature' })],
+  [/^Whenever an opponent casts a noncreature spell, (.+)$/i, () => ({ ev: 'oppCast', filter: 'noncreature' })],
   // inizio di passi e fasi di ogni giocatore ("first main phase" è il nuovo nome di "precombat main phase")
   [/^At the beginning of each player's upkeep, (.+)$/i, () => ({ ev: 'upkeep' })],
   [/^At the beginning of the upkeep of enchanted creature's controller, (.+)$/i, () => ({ ev: 'upkeep', attachedCtl: true })],
@@ -674,6 +678,8 @@ function parseStatic(l) {
   if ((m = l.match(new RegExp(`^(?:Metalcraft — )?~ gets ([+-]\\d+)\\/([+-]\\d+)(?: and has (${KW_RE}))? as long as you control (\\w+) or more (artifacts|creatures|lands|enchantments)$`, 'i')))) return { kind: 'selfPump', p: +m[1], t: +m[2], kw: m[3]?.toLowerCase(), cond: { type: m[5].replace(/s$/, ''), min: num(m[4]) } };
   if ((m = l.match(new RegExp(`^(?:Metalcraft — )?As long as you control (\\w+) or more (artifacts|creatures|lands|enchantments), ~ gets ([+-]\\d+)\\/([+-]\\d+)(?: and has (${KW_RE}))?$`, 'i')))) return { kind: 'selfPump', p: +m[3], t: +m[4], kw: m[5]?.toLowerCase(), cond: { type: m[2].replace(/s$/, ''), min: num(m[1]) } };
   if ((m = l.match(new RegExp(`^(?:Metalcraft — )?As long as you control (\\w+) or more (artifacts|creatures|lands|enchantments), ~ has (${KW_RE})(?: and (${KW_RE}))?$`, 'i')))) return { kind: 'selfPump', p: 0, t: 0, kw: m[3].toLowerCase(), kw2: m[4]?.toLowerCase(), cond: { type: m[2].replace(/s$/, ''), min: num(m[1]) } };
+  // Soglia: "~ gets +3/+3 as long as seven or more cards are in your graveyard" (anche "as long as there are seven or more cards in your graveyard")
+  if ((m = l.match(new RegExp(`^~ gets ([+-]\\d+)\\/([+-]\\d+)(?: and has (${KW_RE}))? as long as (?:there are (\\w+) or more cards in your graveyard|(\\w+) or more cards are in your graveyard)$`, 'i'))) && nw(m[4] || m[5])) return { kind: 'selfPump', p: +m[1], t: +m[2], kw: m[3]?.toLowerCase(), cond: { gy: nw(m[4] || m[5]) } };
   // benedizione della città (702.131c): "~ gets +3/+0 as long as you have the city's blessing", "~ has flying as long as ..."
   if ((m = l.match(new RegExp(`^~ gets ([+-]\\d+)\\/([+-]\\d+)(?: and has (${KW_RE}))? as long as you have the city's blessing$`, 'i')))) return { kind: 'selfPump', p: +m[1], t: +m[2], kw: m[3]?.toLowerCase(), cond: { blessing: true } };
   if ((m = l.match(new RegExp(`^As long as you have the city's blessing, ~ gets ([+-]\\d+)\\/([+-]\\d+)(?: and has (${KW_RE}))?$`, 'i')))) return { kind: 'selfPump', p: +m[1], t: +m[2], kw: m[3]?.toLowerCase(), cond: { blessing: true } };
@@ -861,6 +867,7 @@ export function compileCard(card) {
     if (/^If ~ is in your opening hand, you may begin the game with it on the battlefield$/i.test(l)) { out.leyline = true; return; }
     if ((m = l.match(/^\{T\}: Add one mana of any (?:color|type) that a land (an opponent|you) controls? could produce$/))) { out.mana.push({ landColors: m[1] === 'you' ? 'you' : 'opp' }); return; }
     if ((m = l.match(/^~ can't be blocked by creatures with power (\d+) or less$/i))) { out.minBlockerPower = Number(m[1]) + 1; return; }
+    if ((m = l.match(/^~ can't be blocked by creatures with power (\d+) or greater$/i))) { out.maxBlockerPower = Number(m[1]) - 1; return; }
     if ((m = l.match(/^~ can't be blocked except by (?:two|three) or more creatures$/i))) { out.keywords.add('menace'); return; }
     if ((m = l.match(/^Kicker ((?:\{[^}]+\})+)$/i))) { out.kicker = m[1]; return; }
     if ((m = l.match(/^(Morph|Megamorph|Disguise) ((?:\{[^}]+\})+)$/i))) { out.morph = { cost: m[2], mega: /mega/i.test(m[1]), disguise: /disguise/i.test(m[1]) }; return; }
@@ -937,6 +944,12 @@ export function compileCard(card) {
     if (/^~ enters(?: the battlefield)? tapped unless you control two or more basic lands$/i.test(l)) { out.tappedUnless = { basics: 2 }; return; }
     if (/^~ enters(?: the battlefield)? tapped unless you control a basic land$/i.test(l)) { out.tappedUnless = { basics: 1 }; return; }
     if (/^~ enters(?: the battlefield)? tapped unless you control a legendary creature$/i.test(l)) { out.tappedUnless = { legendaryCreature: true }; return; }
+    if (/^~ enters(?: the battlefield)? tapped unless you control a planeswalker$/i.test(l)) { out.tappedUnless = { planeswalker: true }; return; }
+    // "unless a player has 13 or less life" (Razortrap Gorge): un giocatore qualsiasi, anche chi la controlla
+    if ((m = l.match(/^~ enters(?: the battlefield)? tapped unless a player has (\d+) or less life$/i))) { out.tappedUnless = { anyLifeMax: Number(m[1]) }; return; }
+    // "unless your opponents control eight or more lands" (Turbulent Moor): le terre di tutti gli avversari insieme, già sul campo
+    // (ruling: le terre che entrano insieme a questa non contano)
+    if ((m = l.match(/^~ enters(?: the battlefield)? tapped unless your opponents control (two|three|four|five|six|seven|eight|nine|ten|\d+) or more lands$/i))) { out.tappedUnless = { oppLands: num(m[1]) }; return; }
     if ((m = l.match(/^As ~ enters(?: the battlefield)?, choose a color(?: other than (white|blue|black|red|green))?$/i))) { out.chooseColor = { except: m[1] ? COLOR[m[1].toLowerCase()] : null }; return; }
     if ((m = l.match(/^\{T\}: Add \{([WUBRGC])\} or one mana of the chosen color$/))) { out.mana.push({ produce: [m[1]] }, { chosen: true }); return; }
     if (/^\{T\}: Add one mana of the chosen color$/.test(l)) { out.mana.push({ chosen: true }); return; }
@@ -1012,6 +1025,8 @@ export function compileCard(card) {
         eff = eff.replace(/\.? ?Activate only if you have the city's blessing\.?/i, '').trim();
         let mm0;
         const ifControl = (mm0 = eff.match(/Activate only if you control an? (Plains|Island|Swamp|Mountain|Forest|artifact|creature|enchantment|legendary creature)\.?/i)) ? mm0[1] : null;
+        const ifGy = (mm0 = eff.match(/Activate only if (?:there are (\w+) or more cards in your graveyard|(\w+) or more cards are in your graveyard)\.?/i)) ? nw(mm0[1] || mm0[2]) : null;
+        if (ifGy) eff = eff.replace(/\.? ?Activate only if (?:there are \w+ or more cards in your graveyard|\w+ or more cards are in your graveyard)\.?/i, '').trim();
         const ifCount = (mm0 = eff.match(/Activate only if you control (three|four|five|two) or more (artifacts|creatures|lands|enchantments)\.?/i)) ? { type: mm0[2].replace(/s$/, ''), min: num(mm0[1]) } : null;
         const spend = eff.match(/\s*Spend this mana only [^.]+\.?/i)?.[0].trim() || null;
         eff = eff.replace(/\.? ?Activate only if you control (?:three|four|five|two) or more [a-z]+\.?/i, '').replace(/\.? ?Activate only (as a sorcery|once each turn|during your turn|if you control an? [a-z ]+?)\.?(?=\s|$)/gi, '').replace(/\s*Spend this mana only [^.]+\.?/i, '').trim().replace(/\.$/, '');
@@ -1022,9 +1037,9 @@ export function compileCard(card) {
         const tapOnly = cost.tapOther && cost.tapOther.n === 1 && !cost.tap && !cost.mana && !cost.life && !cost.sacrifice && !cost.sacSelf && !cost.discard && !cost.removeCounters && !cost.removeNamed;
         if (tapOnly && (mm = eff.match(/^Add ((?:\{[WUBRGC]\})+)$/))) out.manaTapOther.push({ ...cost.tapOther, produce: [...mm[1].matchAll(/\{(\w)\}/g)].map((x) => x[1]) });
         if (tapOnly && /^Add one mana of any color$/.test(eff)) out.manaTapOther.push({ ...cost.tapOther, choice: ['W', 'U', 'B', 'R', 'G'] });
-        const cond = { ...(upkeepOnly ? { upkeepOnly: true } : {}), ...(beforeAttackers ? { beforeAttackers: true } : {}), ...(yourTurn ? { yourTurn: true } : {}), ...(ifControl ? { ifControl } : {}), ...(ifCount ? { ifCount } : {}), ...(ifBlessing ? { ifBlessing: true } : {}) };
+        const cond = { ...(upkeepOnly ? { upkeepOnly: true } : {}), ...(beforeAttackers ? { beforeAttackers: true } : {}), ...(yourTurn ? { yourTurn: true } : {}), ...(ifControl ? { ifControl } : {}), ...(ifCount ? { ifCount } : {}), ...(ifBlessing ? { ifBlessing: true } : {}), ...(ifGy ? { ifGy } : {}) };
         // {T}: Add ... senza altri costi né condizioni → fonte di mana normale (anche col promemoria sul mana)
-        const plainTap = cost.tap && !cost.mana && !cost.life && !cost.sacrifice && !cost.sacSelf && !cost.discard && !cost.removeCounters && !cost.removeNamed && !cost.tapOther && !cost.tapCreature && !cost.energy && !yourTurn && !ifBlessing && !ifControl && !ifCount && !upkeepOnly && !beforeAttackers;
+        const plainTap = cost.tap && !cost.mana && !cost.life && !cost.sacrifice && !cost.sacSelf && !cost.discard && !cost.removeCounters && !cost.removeNamed && !cost.tapOther && !cost.tapCreature && !cost.energy && !yourTurn && !ifBlessing && !ifGy && !ifControl && !ifCount && !upkeepOnly && !beforeAttackers;
         if (plainTap && (mm = eff.match(/^Add ((?:\{[WUBRGC]\})+)$/))) { out.mana.push({ produce: [...mm[1].matchAll(/\{(\w)\}/g)].map((x) => x[1]) }); return; }
         if (plainTap && /^Add one mana of any color$/.test(eff)) { out.mana.push({ choice: ['W', 'U', 'B', 'R', 'G'] }); return; }
         if (plainTap && (mm = eff.match(/^Add \{([WUBRGC])\} or \{([WUBRGC])\}$/))) { out.mana.push({ choice: [mm[1], mm[2]] }); return; }

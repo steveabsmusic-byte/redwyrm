@@ -266,7 +266,7 @@ export class Rules {
         res.base = n; if (!st.powerOnly) res.baseT = n;
       } else if (st.kind === 'selfPump') {
         if (st.per) { const n = this.countType(s, o.controller, st.per, iid); res.p += st.p * n; res.t += st.t * n; }
-        else if (st.cond && (st.cond.blessing ? !!s.players[o.controller]?.blessing : this.countType(s, o.controller, st.cond.type) >= st.cond.min)) { res.p += st.p; res.t += st.t; if (st.kw) res.kws.push(st.kw); if (st.kw2) res.kws.push(st.kw2); }
+        else if (st.cond && (st.cond.blessing ? !!s.players[o.controller]?.blessing : st.cond.gy ? s.players[o.controller].graveyard.length >= st.cond.gy : this.countType(s, o.controller, st.cond.type) >= st.cond.min)) { res.p += st.p; res.t += st.t; if (st.kw) res.kws.push(st.kw); if (st.kw2) res.kws.push(st.kw2); }
       }
     }
     return res;
@@ -595,6 +595,9 @@ export class Rules {
       else if (u.basics) tapped = lands.filter((i) => /\bBasic\b/.test(this.typeLine(s, i))).length < u.basics;
       else if (u.types) tapped = !lands.some((i) => u.types.some((ty) => new RegExp(`\\b${ty}\\b`).test(this.typeLine(s, i))));
       else if (u.legendaryCreature) tapped = !s.battlefield.some((i) => s.objects[i].controller === controller && this.is(s, i, 'Legendary') && this.is(s, i, 'Creature'));
+      else if (u.planeswalker) tapped = !s.battlefield.some((i) => i !== iid && s.objects[i].controller === controller && this.is(s, i, 'Planeswalker'));
+      else if (u.anyLifeMax != null) tapped = !s.players.some((p) => !p.lost && p.life <= u.anyLifeMax);
+      else if (u.oppLands) tapped = s.battlefield.filter((i) => i !== iid && s.objects[i].controller !== controller && !s.players[s.objects[i].controller].lost && this.is(s, i, 'Land')).length < u.oppLands;
     }
     if (info.chooseType) {
       // proposte: i tipi di creatura più presenti tra le carte del giocatore
@@ -702,8 +705,8 @@ export class Rules {
       }
       case 'explores': return ev === 'explores' && mine;
       case 'crime': return ev === 'crime' && mine;
-      case 'oppCast': return ev === 'cast' && !mine;
-      case 'anyCast': return ev === 'cast';
+      case 'oppCast': return ev === 'cast' && !mine && !(tr.filter === 'noncreature' && d.creature);
+      case 'anyCast': return ev === 'cast' && !(tr.filter === 'noncreature' && d.creature);
       case 'attacks': case 'etbOrAttack': return ev === 'attacks' && (tr.attached ? o.attachedTo === d.iid : d.iid === iid) && (!tr.saddled || o.saddled === s.turn) && (!tr.minAttackers || (s.combat?.attackers.length || 0) >= tr.minAttackers) && (!tr.alone || s.combat?.attackers.length === 1);
       case 'attacksOrBlocks': return (ev === 'attacks' || ev === 'blocks') && d.iid === iid;
       case 'blocks': return ev === 'blocks' && d.iid === iid;
@@ -1031,6 +1034,7 @@ export class Rules {
     if (c.energy && (s.players[pid].energy || 0) < c.energy) return false;
     if (ab.ifCount && this.countType(s, pid, ab.ifCount.type) < ab.ifCount.min) return false;
     if (ab.ifBlessing && !s.players[pid].blessing) return false;
+    if (ab.ifGy && s.players[pid].graveyard.length < ab.ifGy) return false;
     if (ab.ifControl && !s.battlefield.some((i) => s.objects[i].controller === pid && this.matchesWord(s, i, ab.ifControl))) return false;
     if (c.crew && this.crewChoice(s, pid, iid, c.crew) == null) return false;
     if (c.saddle && this.crewChoice(s, pid, iid, c.saddle) == null) return false; // Sellare: stesse regole di scelta (altre creature stappate, forza totale)
@@ -2430,6 +2434,8 @@ export class Rules {
     for (const [kw, land] of [['swampwalk', 'Swamp'], ['islandwalk', 'Island'], ['forestwalk', 'Forest'], ['mountainwalk', 'Mountain'], ['plainswalk', 'Plains']]) {
       if (this.kw(s, attacker, kw) && s.battlefield.some((i) => s.objects[i].controller === s.objects[blocker].controller && this.matchesWord(s, i, land))) return false;
     }
+    const maxP = this.info(s, attacker).maxBlockerPower;
+    if (maxP != null && this.power(s, blocker) > maxP) return false;
     const minP = this.info(s, attacker).minBlockerPower;
     if (minP && this.power(s, blocker) < minP) return false;
     if (this.protectedFrom(s, attacker, blocker)) return false;

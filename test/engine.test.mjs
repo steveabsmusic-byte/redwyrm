@@ -2035,4 +2035,31 @@ t('"this Spacecraft" e "Exile the top card of your library"', () => {
   R.applyEffects(s, [{ op: 'exileTop', n: 1 }], [], 0, null, 0, {});
   assert.equal(s.objects[top].zone, 'exile');
 });
+
+// ---------- frasi che rendono automatiche più carte (dal resoconto della build): terre, Soglia, blocchi, magie non creatura
+addCard({ n: 'Gorge Life Test', tl: 'Land', ot: 'This land enters tapped unless a player has 13 or less life.\n{T}: Add {B} or {R}.' });
+addCard({ n: 'Threshold Test Bear', mc: '{1}{G}', mv: 2, tl: 'Creature — Bear', ot: 'Threshold — This creature gets +3/+3 as long as seven or more cards are in your graveyard.', p: '1', t: '1', c: ['G'] });
+addCard({ n: 'Small Blockers Test', mc: '{1}{U}', mv: 2, tl: 'Creature — Human', ot: 'This creature can\'t be blocked by creatures with power 2 or greater.', p: '1', t: '1', c: ['U'] });
+addCard({ n: 'Noncreature Watch Test', mc: '{U}', mv: 1, tl: 'Enchantment', ot: 'Whenever an opponent casts a noncreature spell, you gain 1 life.', c: ['U'] });
+t('terre "a player has N or less life", Soglia, "power N or greater", "opponent casts a noncreature spell"', () => {
+  for (const n of ['Gorge Life Test', 'Threshold Test Bear', 'Small Blockers Test', 'Noncreature Watch Test']) assert.equal(compileCard(C(n)).level, 'full', n);
+  const s = game({ [id('Forest')]: 27, [id('Gorge Life Test')]: 1, [id('Threshold Test Bear')]: 1, [id('Small Blockers Test')]: 1 }, { [id('Mountain')]: 29, [id('Noncreature Watch Test')]: 1 });
+  keepBoth(s); advance(s, 0, 'main1');
+  const g1 = toHand(s, 0, 'Gorge Life Test');
+  R.move(s, g1, 'battlefield'); R.enter(s, g1, 0);
+  assert.equal(s.objects[g1].tapped, true, 'tutti a 20 vita: entra tappata');
+  R.move(s, g1, 'hand'); s.players[1].life = 13; R.move(s, g1, 'battlefield'); R.enter(s, g1, 0);
+  assert.equal(s.objects[g1].tapped, false, 'un giocatore (anche l\'avversario) a 13: entra stappata');
+  const bear = toBattlefield(s, 0, 'Threshold Test Bear');
+  assert.equal(R.power(s, bear), 1);
+  for (const i of s.players[0].library.filter((x) => s.objects[x].cid === id('Forest')).slice(0, 7)) R.move(s, i, 'graveyard');
+  assert.equal(R.power(s, bear), 4, 'con sette carte nel cimitero +3/+3');
+  const sneak = toBattlefield(s, 0, 'Small Blockers Test');
+  assert.equal(R.canBlock(s, bear, sneak), false, 'forza 4: non può bloccarla');
+  const w = toBattlefield(s, 1, 'Noncreature Watch Test');
+  const life = s.players[1].life;
+  R.fire(s, 'cast', { pid: 0, creature: true, spell: bear }); R.fire(s, 'cast', { pid: 0, creature: false, spell: g1 });
+  assert.equal(s.trigQueue.filter((q) => q.source === w).length, 1, 'solo la magia non creatura');
+  void life;
+});
 console.log(`\n${pass} test superati`);

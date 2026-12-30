@@ -114,3 +114,32 @@ button { font: inherit; color: inherit; }
 .lc-big { padding: 14px; border-radius: 14px; border: 1px solid #343846; background: #1f2128; font-size: 17px; font-weight: 700; cursor: pointer; }
 .lc-big.primary { background: #3fb6e8; color: #000; border-color: #3fb6e8; }
 .lc-back { color: #8fb8d8; text-align: center; text-decoration: none; padding: 6px; }
+
+/* eliminazione: il drago entra dall'alto e sputa fuoco verso il lato del giocatore */
+.lc-fx { pointer-events: none; z-index: 5; overflow: hidden; }
+.lc-heat { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 80%, rgba(255, 190, 60, .85), rgba(220, 50, 10, .6) 45%, rgba(40, 0, 0, .85) 100%); opacity: 0; animation: lc-heat 4.2s ease-in-out forwards; }
+.lc-dragon { position: absolute; left: 50%; top: 2%; height: calc(var(--ih) * .44); max-width: calc(var(--iw) * .96); transform: translate(-50%, -140%); filter: drop-shadow(0 6px 14px rgba(0, 0, 0, .7)); animation: lc-swoop 4.2s cubic-bezier(.2, .8, .25, 1) forwards; }
+.lc-wings { transform-origin: 0 34px; animation: lc-flap .5s ease-in-out infinite alternate; }
+.lc-eye { animation: lc-glow .4s ease-in-out infinite alternate; }
+.lc-maw { animation: lc-glow .18s linear infinite alternate; }
+.lc-flame { position: absolute; left: 50%; top: calc(2% + var(--ih) * .44 * .8); width: calc(var(--iw) * 1.1); height: calc(var(--ih) * .66); transform: translateX(-50%) scaleY(0); transform-origin: 50% 0; clip-path: polygon(47% 0, 53% 0, 100% 100%, 0 100%); animation: lc-breath 4.2s ease-out forwards; mix-blend-mode: screen; }
+.lc-flame i { position: absolute; inset: 0; background: radial-gradient(ellipse 18% 30% at 50% 4%, #fffbe0, transparent 70%), linear-gradient(to bottom, #fff2a8 0%, #ffbf2e 22%, #ff6a12 55%, rgba(190, 20, 0, .0) 100%); animation: lc-flicker .12s linear infinite alternate; }
+.lc-flame i:nth-child(2) { transform: scaleX(.7); opacity: .8; animation-duration: .17s; filter: hue-rotate(-12deg); }
+.lc-flame i:nth-child(3) { transform: scaleX(1.25); opacity: .45; animation-duration: .23s; }
+.lc-dead { position: absolute; left: 0; right: 0; bottom: 14%; display: flex; flex-direction: column; align-items: center; gap: 4px; color: #fff; text-shadow: 0 3px 12px #000, 0 0 24px #ff5a1a; opacity: 0; animation: lc-dead 4.2s ease-out forwards; }
+.lc-dead b { font-size: calc(min(var(--ih), var(--iw)) * .28); line-height: 1; }
+.lc-dead span { font-size: calc(min(var(--ih), var(--iw)) * .075); font-weight: 800; letter-spacing: .04em; text-transform: uppercase; text-align: center; padding: 0 6%; }
+.lc-fx.cause-poison .lc-flame i { filter: hue-rotate(75deg) saturate(1.4); }
+.lc-fx.cause-poison .lc-heat { filter: hue-rotate(80deg); }
+@keyframes lc-swoop { 0% { transform: translate(-50%, -140%) scale(.6); } 16% { transform: translate(-50%, 0) scale(1.05); } 20%, 62% { transform: translate(-50%, 0) scale(1); } 64% { transform: translate(-50%, -3%) scale(1.02); } 100% { transform: translate(-50%, -150%) scale(.7); } }
+@keyframes lc-breath { 0%, 18% { transform: translateX(-50%) scaleY(0); opacity: 0; } 24% { transform: translateX(-50%) scaleY(1.05); opacity: 1; } 60% { transform: translateX(-50%) scaleY(1); opacity: 1; } 72%, 100% { transform: translateX(-50%) scaleY(1); opacity: 0; } }
+@keyframes lc-heat { 0%, 20% { opacity: 0; } 30% { opacity: .95; } 62% { opacity: .8; } 100% { opacity: 0; } }
+@keyframes lc-flicker { from { transform: scaleX(.94) translateY(0); } to { transform: scaleX(1.06) translateY(1.5%); } }
+@keyframes lc-flap { from { transform: scaleY(1); } to { transform: scaleY(.78); } }
+@keyframes lc-glow { from { opacity: .7; } to { opacity: 1; } }
+@keyframes lc-dead { 0%, 55% { opacity: 0; transform: scale(.4); } 66% { opacity: 1; transform: scale(1.12); } 72%, 90% { opacity: 1; transform: scale(1); } 100% { opacity: 0; transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) {
+  .lc-dragon, .lc-flame, .lc-wings, .lc-eye, .lc-maw, .lc-flame i { animation: none; }
+  .lc-dragon { transform: translate(-50%, 0); }
+  .lc-flame { display: none; }
+}

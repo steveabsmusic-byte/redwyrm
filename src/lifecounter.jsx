@@ -30,6 +30,49 @@ const EXTRA = [
 ];
 const landscapeNow = () => typeof matchMedia === 'function' && matchMedia('(orientation: landscape)').matches;
 const isOut = (p) => p.life <= 0 || (p.c.poison || 0) >= 10 || Object.values(p.cmd).some((v) => v >= 21);
+// perché è uscito: 10 segnalini veleno, 21 danni dallo stesso comandante, punti vita a 0 o meno (le stesse soglie di isOut)
+const outCause = (p) => ((p.c.poison || 0) >= 10 ? 'poison' : Object.values(p.cmd).some((v) => v >= 21) ? 'cmd' : 'life');
+
+/** Drago di Redwyrm (disegno originale): entra dall'alto e sputa fuoco sul riquadro del giocatore eliminato. */
+function Dragon() {
+  return (
+    <svg className="lc-dragon" viewBox="-100 -12 200 152" aria-hidden="true">
+      <defs>
+        <linearGradient id="lcdHead" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#c62a1c" /><stop offset="1" stopColor="#6e0f0b" /></linearGradient>
+        <linearGradient id="lcdWing" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#7d1610" /><stop offset="1" stopColor="#2b0605" /></linearGradient>
+        <radialGradient id="lcdMouth"><stop offset="0" stopColor="#fff3b0" /><stop offset=".5" stopColor="#ffb21e" /><stop offset="1" stopColor="#e4400c" /></radialGradient>
+      </defs>
+      <g className="lc-wings">
+        {[1, -1].map((k) => (
+          <g key={k} transform={`scale(${k},1)`}>
+            <path d="M-16 34 L-98 -8 L-86 14 L-99 22 L-80 32 L-94 44 L-66 46 L-74 60 L-40 54 Z" fill="url(#lcdWing)" stroke="#1d0303" strokeWidth="1.5" strokeLinejoin="round" />
+            <path d="M-16 34 L-86 14 M-16 34 L-80 32 M-16 34 L-66 46" stroke="#a5261b" strokeWidth="1.2" fill="none" />
+          </g>
+        ))}
+      </g>
+      <path d="M-17 -12 L17 -12 L23 40 L-23 40 Z" fill="#82150f" />
+      {[1, -1].map((k) => (
+        <g key={k} transform={`scale(${k},1)`}>
+          <path d="M-22 24 Q-50 4 -44 -10 Q-34 6 -13 20 Z" fill="#efdcae" stroke="#7a6640" strokeWidth="1" />
+          <path d="M-28 40 Q-40 44 -36 56 Q-30 48 -24 47 Z" fill="#5a0d09" />
+        </g>
+      ))}
+      <path d="M-31 26 Q-34 52 -21 76 L-15 101 Q0 109 15 101 L21 76 Q34 52 31 26 Q0 12 -31 26 Z" fill="url(#lcdHead)" stroke="#2b0605" strokeWidth="2" strokeLinejoin="round" />
+      <path d="M-12 66 Q0 62 12 66 M-10 78 Q0 74 10 78" stroke="#5a0d09" strokeWidth="1.6" fill="none" />
+      {[1, -1].map((k) => (
+        <g key={k} transform={`scale(${k},1)`}>
+          <path d="M-29 37 L-6 49 L-5 44 Z" fill="#3b0806" />
+          <ellipse className="lc-eye" cx="-15" cy="53" rx="6.5" ry="3.2" fill="#ffd23f" />
+          <ellipse cx="-15" cy="53" rx="1.3" ry="3" fill="#1d0303" />
+          <ellipse cx="-6" cy="94" rx="2.2" ry="1.6" fill="#2b0605" />
+        </g>
+      ))}
+      <ellipse className="lc-maw" cx="0" cy="109" rx="12" ry="7" fill="url(#lcdMouth)" />
+      <path d="M-14 104 L-10 130 Q0 137 10 130 L14 104 Q0 113 -14 104 Z" fill="#6e0f0b" stroke="#2b0605" strokeWidth="2" strokeLinejoin="round" />
+      <path d="M-11 103 l2 6 l2 -6 M7 103 l2 6 l2 -6 M-9 112 l2 -5 l2 5 M5 112 l2 -5 l2 5" fill="#fff8e6" />
+    </svg>
+  );
+}
 const blankProfile = (i) => ({ name: '', color: COLORS[i], partner: false, art: null });
 
 function fresh(cfg) {
@@ -37,7 +80,11 @@ function fresh(cfg) {
 }
 function initial() {
   const s = load(KEY);
-  if (s?.cfg?.profiles) return s;
+  // stato salvato valido; uno rovinato (o di una versione intermedia) non deve bloccare la pagina: si riparte da zero
+  if (s?.cfg?.profiles && Array.isArray(s.game?.players) && s.game.players.length >= 2 && s.game.players.length <= 5) {
+    const cfg = { n: s.game.players.length, life0: 40, cmdLosesLife: true, straight: false, ...s.cfg, counters: { poison: true, tax: true, energy: false, exp: false, ...(s.cfg.counters || {}) }, profiles: Array.from({ length: 5 }, (_, i) => ({ ...blankProfile(i), ...(s.cfg.profiles[i] || {}) })) };
+    return { cfg, game: { ...s.game, players: s.game.players.map((p) => ({ life: Number.isFinite(p?.life) ? p.life : cfg.life0, c: { ...(p?.c || {}) }, cmd: { ...(p?.cmd || {}) } })) } };
+  }
   // dalla versione precedente: nomi e "2 comandanti"
   const o = load(OLD_KEY);
   const oc = o?.cfg || {};
@@ -79,6 +126,22 @@ export function LifeCounter() {
   const [full, setFull] = useState(false);
   useEffect(() => { const mq = matchMedia('(orientation: landscape)'); const f = () => setLand(mq.matches); mq.addEventListener?.('change', f); return () => mq.removeEventListener?.('change', f); }, []);
   const dt = useRef({});
+  // eliminazioni: quando un giocatore esce arriva il drago (solo nel passaggio da "in gioco" a "fuori", non all'apertura)
+  const [kill, setKill] = useState({});
+  const prevOut = useRef(null);
+  useEffect(() => {
+    const now = game.players.map(isOut);
+    const prev = prevOut.current;
+    prevOut.current = now;
+    if (!prev || prev.length !== now.length) return;
+    now.forEach((o, i) => {
+      if (!o || prev[i]) return;
+      const at = Date.now() + i;
+      setKill((k) => ({ ...k, [i]: { at, cause: outCause(game.players[i]) } }));
+      buzz([40, 60, 40, 60, 260]);
+      setTimeout(() => setKill((k) => { if (k[i]?.at !== at) return k; const o2 = { ...k }; delete o2[i]; return o2; }), 4200);
+    });
+  }, [game]);
   useEffect(() => { setFull(!store({ cfg, game })); }, [cfg, game]);
   // schermo sempre acceso
   useEffect(() => {
@@ -112,7 +175,7 @@ export function LifeCounter() {
   const setProfile = (i, pr) => setCfg((c) => ({ ...c, profiles: c.profiles.map((x, k) => (k === i ? pr : x)) }));
 
   const rot = (i) => (cfg.straight ? 0 : SEATS[land ? 'landscape' : 'portrait'][n][i]);
-  const start = (c) => { setCfg(c); setGame(fresh(c)); setMode({}); setDelta({}); setSheet(null); };
+  const start = (c) => { setCfg(c); setGame(fresh(c)); setMode({}); setDelta({}); setKill({}); setSheet(null); };
   const reset = () => { if (confirm(t('sbResetQ'))) start(cfg); };
   const pickFirst = () => {
     setSheet(null);
@@ -177,6 +240,14 @@ export function LifeCounter() {
                 )))}
               </div>
             </div>
+            {kill[i] && (
+              <div key={kill[i].at} className={`lc-in lc-fx r${rot(i)} cause-${kill[i].cause}`} aria-live="polite">
+                <div className="lc-heat" />
+                <div className="lc-flame"><i /><i /><i /></div>
+                <Dragon />
+                <div className="lc-dead"><b>☠</b><span>{t(`sbDeath_${kill[i].cause}`, { p: name(i) })}</span></div>
+              </div>
+            )}
           </section>
         );
       })}
